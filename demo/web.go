@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"sort"
@@ -17,15 +18,18 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-//go:embed templates/*.html lexicons/*.json
+//go:embed templates/*.html lexicons/*.json static/*
 var webFiles embed.FS
 
-var webTemplates = template.Must(template.New("app.html").ParseFS(webFiles, "templates/*.html"))
+var webTemplates = template.Must(template.New("app.html").Funcs(template.FuncMap{
+	"humanTime": humanTime,
+	"fullTime":  fullTime,
+	"shortDID":  shortDID,
+}).ParseFS(webFiles, "templates/*.html"))
 
 type postView struct {
 	Post
-	Handle    string
-	CanDelete bool
+	Handle string
 }
 
 type readerView struct {
@@ -33,10 +37,12 @@ type readerView struct {
 	Read   bool
 	Write  bool
 	Denied bool
+	Member bool
 }
 
 type webPage struct {
 	Title        string
+	Path         string
 	Viewer       *Viewer
 	OwnSpace     *ManagedSpace
 	Author       *ManagedSpace
@@ -49,36 +55,101 @@ type webPage struct {
 	Status       SyncState
 	Warning      string
 	Message      string
+	MessageKind  string
 }
 
 func (a *App) registerWeb(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", a.showTimeline)
 	mux.HandleFunc("GET /authors/{did}", a.showAuthor)
 	mux.HandleFunc("GET /allowlist", a.showAllowlist)
+	mux.HandleFunc("GET /app.css", func(w http.ResponseWriter, _ *http.Request) {
+		serveWebAsset(w, "static/app.css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /app.js", func(w http.ResponseWriter, _ *http.Request) {
+		serveWebAsset(w, "static/app.js", "text/javascript; charset=utf-8")
+	})
+	mux.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, _ *http.Request) {
+		serveWebAsset(w, "static/logo.svg", "image/svg+xml")
+	})
 	mux.HandleFunc("POST /space", a.createSpace)
 	mux.HandleFunc("POST /posts", a.createPost)
-	mux.HandleFunc("POST /posts/delete", a.deletePost)
 	mux.HandleFunc("POST /allowlist/add", a.addReader)
 	mux.HandleFunc("POST /allowlist/remove", a.removeReader)
 	mux.HandleFunc("GET /lexicons/{file}", a.serveLexicon)
+	mux.HandleFunc("/", a.showNotFound)
 }
+
+const pageCSP = "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 func webHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", "Cookie")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", pageCSP)
+}
+
+func serveWebAsset(w http.ResponseWriter, name, contentType string) {
+	data, err := webFiles.ReadFile(name)
+	if err != nil {
+		webError(w, "We could not load the page files.", http.StatusInternalServerError)
+		return
+	}
+	webHeaders(w)
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(data)
+}
+
+func errorTitle(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "Check the request"
+	case http.StatusUnauthorized:
+		return "Sign in required"
+	case http.StatusForbidden:
+		return "That action was blocked"
+	case http.StatusNotFound:
+		return "Page not found"
+	case http.StatusConflict:
+		return "That is not possible right now"
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		return "Temporarily unavailable"
+	default:
+		return "Something went wrong"
+	}
 }
 
 func webError(w http.ResponseWriter, message string, status int) {
+	var buffer bytes.Buffer
+	data := struct {
+		Title     string
+		Message   string
+		Status    string
+		ShowLogin bool
+	}{
+		Title:     errorTitle(status),
+		Message:   message,
+		Status:    fmt.Sprintf("%d %s", status, http.StatusText(status)),
+		ShowLogin: status == http.StatusUnauthorized,
+	}
+	if err := webTemplates.ExecuteTemplate(&buffer, "error.html", data); err != nil {
+		webHeaders(w)
+		http.Error(w, message, status)
+		return
+	}
 	webHeaders(w)
-	http.Error(w, message, status)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buffer.Bytes())
+}
+
+func (a *App) showNotFound(w http.ResponseWriter, _ *http.Request) {
+	webError(w, "The page you asked for is not here. Check the address or return to the timeline.", http.StatusNotFound)
 }
 
 func (a *App) renderWeb(w http.ResponseWriter, page webPage) {
 	var buffer bytes.Buffer
 	if err := webTemplates.ExecuteTemplate(&buffer, "app.html", page); err != nil {
-		webError(w, "The app cannot show this page. Refresh to try again.", http.StatusInternalServerError)
+		webError(w, "We could not show this page. Reload the page to try again.", http.StatusInternalServerError)
 		return
 	}
 	webHeaders(w)
@@ -102,7 +173,7 @@ func (a *App) requireWebMutation(w http.ResponseWriter, r *http.Request) (*Viewe
 	}
 	viewer, err := a.currentViewer(r)
 	if err != nil {
-		webError(w, "The app cannot confirm your sign-in. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not confirm your sign-in. Try again.", http.StatusServiceUnavailable)
 		return nil, nil, false
 	}
 	if viewer == nil {
@@ -125,7 +196,7 @@ func (a *App) requireWebMutation(w http.ResponseWriter, r *http.Request) (*Viewe
 func (a *App) webViewer(w http.ResponseWriter, r *http.Request) (*Viewer, Grant, bool) {
 	viewer, err := a.currentViewer(r)
 	if err != nil {
-		webError(w, "The app cannot confirm your sign-in. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not confirm your sign-in. Try again.", http.StatusServiceUnavailable)
 		return nil, Grant{}, false
 	}
 	if viewer == nil {
@@ -147,14 +218,20 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title string) (webPage
 	if err != nil {
 		return webPage{}, err
 	}
-	page := webPage{Title: title, Viewer: viewer, Status: status, Rebuilding: rebuilding}
+	page := webPage{Title: title, Path: r.URL.Path, Viewer: viewer, Status: status, Rebuilding: rebuilding}
 	switch r.URL.Query().Get("notice") {
 	case "pending":
-		page.Message = "The PDS accepted your change. Refresh this page after the archive receives it."
+		page.Message = "Your post was saved. Reload the page after a moment to see it."
+		page.MessageKind = "info"
 	case "space":
-		page.Message = "Your space is ready. The archive will load its posts."
+		page.Message = "Your space is ready. New posts will appear after you reload."
+		page.MessageKind = "info"
 	case "reader":
 		page.Message = "Reader access changed."
+		page.MessageKind = "info"
+	case "space-error":
+		page.Message = "You are signed in, but the app could not create your space automatically. Use the button below to try again."
+		page.MessageKind = "warning"
 	}
 	if viewer != nil {
 		space, err := a.ownSpace(r.Context(), viewer.DID)
@@ -191,7 +268,7 @@ func (a *App) allWebSpaces(ctx context.Context) ([]ManagedSpace, error) {
 	return spaces, rows.Err()
 }
 
-func (a *App) archivedPosts(ctx context.Context, space ManagedSpace, viewer *Viewer) ([]postView, error) {
+func (a *App) archivedPosts(ctx context.Context, space ManagedSpace) ([]postView, error) {
 	rows, err := a.store.DB.QueryContext(ctx, `SELECT p.space,p.did,p.collection,p.rkey,p.text,p.created_at
 		FROM posts p JOIN author_state s ON s.did=p.did
 		WHERE p.space=? AND p.did=? AND p.collection=? AND s.active=1 AND s.deleted=0
@@ -203,7 +280,7 @@ func (a *App) archivedPosts(ctx context.Context, space ManagedSpace, viewer *Vie
 	defer rows.Close()
 	var posts []postView
 	for rows.Next() {
-		post := postView{Handle: space.Handle, CanDelete: viewer.DID == space.Owner}
+		post := postView{Handle: space.Handle}
 		if err := rows.Scan(&post.Space, &post.DID, &post.Collection, &post.Rkey, &post.Text, &post.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -231,12 +308,13 @@ func (a *App) showTimeline(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := a.newWebPage(r, viewer, "Private posts")
+	page, err := a.newWebPage(r, viewer, "Timeline")
 	if err != nil {
-		webError(w, "The app cannot read the archive. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not load posts. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	if viewer == nil {
+		page.Title = "Private posts"
 		a.renderWeb(w, page)
 		return
 	}
@@ -248,21 +326,21 @@ func (a *App) showTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	spaces, err := a.allWebSpaces(r.Context())
 	if err != nil {
-		webError(w, "The app cannot read the archive. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not load posts. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	for _, space := range spaces {
 		allowed, err := a.canRead(r.Context(), viewer, space)
 		if err != nil {
-			page.Warning = "The app cannot confirm current reader access for some posts, so it hides them. Refresh to try again."
+			page.Warning = "We could not check who can read some posts, so we hid them. Reload the page to try again."
 			continue
 		}
 		if !allowed {
 			continue
 		}
-		posts, err := a.archivedPosts(r.Context(), space, viewer)
+		posts, err := a.archivedPosts(r.Context(), space)
 		if err != nil {
-			webError(w, "The app cannot read the archive. Try again.", http.StatusServiceUnavailable)
+			webError(w, "We could not load posts. Try again.", http.StatusServiceUnavailable)
 			return
 		}
 		page.Spaces = append(page.Spaces, space)
@@ -308,7 +386,7 @@ func (a *App) showAuthor(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, err := a.canRead(r.Context(), viewer, space)
 	if err != nil {
-		webError(w, "The app cannot confirm reader access. Refresh to try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not check who can read this page. Reload the page to try again.", http.StatusServiceUnavailable)
 		return
 	}
 	if !allowed {
@@ -317,14 +395,20 @@ func (a *App) showAuthor(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := a.newWebPage(r, viewer, "Author posts")
 	if err != nil {
-		webError(w, "The app cannot read the archive. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not load posts. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	page.Author = &space
+	switch {
+	case space.Owner == viewer.DID:
+		page.Title = "Your posts"
+	case space.Handle != "":
+		page.Title = "@" + space.Handle
+	}
 	if !page.Rebuilding {
-		page.Posts, err = a.archivedPosts(r.Context(), space, viewer)
+		page.Posts, err = a.archivedPosts(r.Context(), space)
 		if err != nil {
-			webError(w, "The app cannot read the archive. Try again.", http.StatusServiceUnavailable)
+			webError(w, "We could not load posts. Try again.", http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -344,9 +428,9 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 		webError(w, "Sign in to manage your readers.", http.StatusUnauthorized)
 		return
 	}
-	page, err := a.newWebPage(r, viewer, "Your readers")
+	page, err := a.newWebPage(r, viewer, "Reader access")
 	if err != nil {
-		webError(w, "The app cannot read your space. Try again.", http.StatusServiceUnavailable)
+		webError(w, "We could not load your space. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	page.Allowlist = true
@@ -360,7 +444,7 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 		api.Client = a.client
 		members, err := nativeMembers(r.Context(), api, page.OwnSpace.Space)
 		if err != nil {
-			webError(w, "The PDS did not return your current readers. Refresh to try again.", http.StatusServiceUnavailable)
+			webError(w, "We could not load the current reader list. Reload the page to try again.", http.StatusServiceUnavailable)
 			return
 		}
 		listed := make(map[string]bool)
@@ -370,15 +454,15 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 			}
 			denied, err := a.readerDenied(r.Context(), page.OwnSpace.Space, member.DID)
 			if err != nil {
-				webError(w, "The app cannot read reader access. Try again.", http.StatusServiceUnavailable)
+				webError(w, "We could not load the reader list. Try again.", http.StatusServiceUnavailable)
 				return
 			}
-			page.Members = append(page.Members, readerView{DID: member.DID, Read: member.Read, Write: member.Write, Denied: denied})
+			page.Members = append(page.Members, readerView{DID: member.DID, Read: member.Read, Write: member.Write, Denied: denied, Member: true})
 			listed[member.DID] = true
 		}
 		rows, err := a.store.DB.QueryContext(r.Context(), `SELECT did FROM reader_denials WHERE space=? ORDER BY did`, page.OwnSpace.Space)
 		if err != nil {
-			webError(w, "The app cannot read reader access. Try again.", http.StatusServiceUnavailable)
+			webError(w, "We could not load the reader list. Try again.", http.StatusServiceUnavailable)
 			return
 		}
 		for rows.Next() {
@@ -395,7 +479,7 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 		if err != nil {
-			webError(w, "The app cannot read reader access. Try again.", http.StatusServiceUnavailable)
+			webError(w, "We could not load the reader list. Try again.", http.StatusServiceUnavailable)
 			return
 		}
 		sort.Slice(page.Members, func(i, j int) bool { return page.Members[i].DID < page.Members[j].DID })
@@ -414,10 +498,10 @@ func (a *App) createSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.createOwnSpace(r.Context(), api, viewer); err != nil {
 		if errors.Is(err, errSpaceDeleted) {
-			webError(w, "Your demo space was permanently deleted. Its address cannot be reused.", http.StatusConflict)
+			webError(w, "Your space was permanently deleted and cannot be recreated.", http.StatusConflict)
 			return
 		}
-		webError(w, "The app cannot confirm that your space is ready. Your existing posts did not change. Try again.", http.StatusBadGateway)
+		webError(w, "We could not confirm that your space is ready. Your existing posts did not change. Try again.", http.StatusBadGateway)
 		return
 	}
 	http.Redirect(w, r, "/?notice=space", http.StatusSeeOther)
@@ -446,7 +530,7 @@ func (a *App) createPost(w http.ResponseWriter, r *http.Request) {
 		CID string `json:"cid"`
 	}
 	if err := nativeRPC(r.Context(), api, "com.atproto.space.createRecord", nil, input, &result); err != nil || result.URI == "" || result.CID == "" {
-		webError(w, "The PDS did not confirm your post. Refresh before you submit it again to avoid a duplicate.", http.StatusBadGateway)
+		webError(w, "Your post was not confirmed. Reload before submitting again to avoid a duplicate.", http.StatusBadGateway)
 		return
 	}
 	http.Redirect(w, r, "/?notice=pending", http.StatusSeeOther)
@@ -456,29 +540,59 @@ func validPostText(text string) bool {
 	return utf8.ValidString(text) && strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 280
 }
 
-func (a *App) deletePost(w http.ResponseWriter, r *http.Request) {
-	a.policyMu.Lock()
-	defer a.policyMu.Unlock()
-	viewer, api, ok := a.requireWebMutation(w, r)
-	if !ok {
-		return
-	}
-	space, err := a.ownSpace(r.Context(), viewer.DID)
+func parseRecordTime(raw string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		webError(w, "Your space is not available.", http.StatusNotFound)
-		return
+		return time.Time{}, false
 	}
-	rkey, err := syntax.ParseRecordKey(r.PostForm.Get("rkey"))
-	if err != nil || r.PostForm.Get("space") != space.Space {
-		webError(w, "You can delete only posts in your own space.", http.StatusForbidden)
-		return
+	return t.UTC(), true
+}
+
+func fullTime(raw string) string {
+	t, ok := parseRecordTime(raw)
+	if !ok {
+		return raw
 	}
-	input := deletePostInput{Space: space.Space, Repo: viewer.DID, Collection: a.cfg.PostCollection, Rkey: rkey.String()}
-	if err := nativeRPC(r.Context(), api, "com.atproto.space.deleteRecord", nil, input, nil); err != nil {
-		webError(w, "The PDS did not confirm deletion. Refresh or try to delete the post again.", http.StatusBadGateway)
-		return
+	return t.Format("2 Jan 2006, 15:04 UTC")
+}
+
+func pluralAgo(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit + " ago"
 	}
-	http.Redirect(w, r, "/?notice=pending", http.StatusSeeOther)
+	return fmt.Sprintf("%d %ss ago", n, unit)
+}
+
+func humanTime(raw string) string {
+	t, ok := parseRecordTime(raw)
+	if !ok {
+		return raw
+	}
+	age := time.Since(t)
+	if age < 0 {
+		return fullTime(raw)
+	}
+	switch {
+	case age < time.Minute:
+		return "just now"
+	case age < time.Hour:
+		return pluralAgo(int(age/time.Minute), "minute")
+	case age < 24*time.Hour:
+		return pluralAgo(int(age/time.Hour), "hour")
+	case age < 7*24*time.Hour:
+		return pluralAgo(int(age/(24*time.Hour)), "day")
+	default:
+		return t.Format("2 Jan 2006")
+	}
+}
+
+func shortDID(did string) string {
+	id := strings.TrimPrefix(did, "did:plc:")
+	id = strings.TrimPrefix(id, "did:web:")
+	if len(id) <= 16 {
+		return id
+	}
+	return id[:8] + "…" + id[len(id)-6:]
 }
 
 func (a *App) addReader(w http.ResponseWriter, r *http.Request)    { a.mutateReader(w, r, true) }
@@ -503,17 +617,17 @@ func (a *App) mutateReader(w http.ResponseWriter, r *http.Request, add bool) {
 	} else if add {
 		handle, err := syntax.ParseHandle(strings.TrimPrefix(raw, "@"))
 		if err != nil {
-			webError(w, "Enter a valid handle or DID.", http.StatusBadRequest)
+			webError(w, "Enter a valid handle or account ID.", http.StatusBadRequest)
 			return
 		}
 		identity, err := a.dir.LookupHandle(r.Context(), handle)
 		if err != nil || identity == nil {
-			webError(w, "The app cannot find this handle. Enter the reader's DID or try again.", http.StatusBadRequest)
+			webError(w, "We could not find that handle. Enter the reader's account ID or try again.", http.StatusBadRequest)
 			return
 		}
 		did = identity.DID.String()
 	} else {
-		webError(w, "Use the reader's DID to remove access.", http.StatusBadRequest)
+		webError(w, "Use the reader's full account ID to remove access.", http.StatusBadRequest)
 		return
 	}
 	if did == viewer.DID {
@@ -521,7 +635,7 @@ func (a *App) mutateReader(w http.ResponseWriter, r *http.Request, add bool) {
 		return
 	}
 	if err := a.changeReader(r.Context(), api, space, did, add); err != nil {
-		webError(w, "The app cannot confirm the reader change. If the app saved a local block, it stays. Refresh your reader list before retrying.", http.StatusBadGateway)
+		webError(w, "We could not confirm the reader change. The app will keep blocking a reader it could not verify. Reload the page before retrying.", http.StatusBadGateway)
 		return
 	}
 	http.Redirect(w, r, "/allowlist?notice=reader", http.StatusSeeOther)
@@ -541,12 +655,12 @@ func (a *App) serveLexicon(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := webFiles.ReadFile("lexicons/" + name)
 	if err != nil {
-		webError(w, "The app cannot read the schema.", http.StatusInternalServerError)
+		webError(w, "We could not load the schema.", http.StatusInternalServerError)
 		return
 	}
 	data = []byte(strings.NewReplacer("SPACE_TYPE_NSID", a.cfg.SpaceType, "POST_COLLECTION_NSID", a.cfg.PostCollection).Replace(string(data)))
 	if !json.Valid(data) {
-		webError(w, "The app cannot read the schema.", http.StatusInternalServerError)
+		webError(w, "We could not load the schema.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

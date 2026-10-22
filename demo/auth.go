@@ -29,7 +29,7 @@ func newOAuth(cfg Config, store *Store, dir identity.Directory) (*oauth.ClientAp
 	scopes := []string{
 		"atproto",
 		"space:" + cfg.SpaceType + "?authority=*&skey=self&action=read",
-		"space:" + cfg.SpaceType + "?authority=self&skey=self&collection=" + cfg.PostCollection + "&action=read_self&action=create&action=delete&manage=create&manage=update",
+		"space:" + cfg.SpaceType + "?authority=self&skey=self&collection=" + cfg.PostCollection + "&action=read_self&action=create&manage=create&manage=update",
 	}
 	config := oauth.NewPublicConfig(cfg.PublicURL+"/oauth-client-metadata.json", cfg.PublicURL+"/oauth/callback", scopes)
 	config.UserAgent = "space-sync-demo"
@@ -101,7 +101,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	viewer, err := a.currentViewer(r)
 	if err != nil {
 		a.policyMu.RUnlock()
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -116,12 +116,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	// by the request. The SDK still verifies the returned account identity.
 	authServer, err := a.oauth.Resolver.ResolveAuthServerURL(r.Context(), a.cfg.PDSURL)
 	if err != nil {
-		http.Error(w, "The account service did not answer. Try signing in again.", http.StatusBadGateway)
+		webError(w, "Your account provider did not answer. Try signing in again.", http.StatusBadGateway)
 		return
 	}
 	browser, err := randomAuthToken()
 	if err != nil {
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	ctx := context.WithValue(r.Context(), authBrowserKey, authTokenHash(browser))
@@ -130,7 +130,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	redirect, err := a.oauth.StartAuthFlow(ctx, authServer)
 	if err != nil {
-		http.Error(w, "The account service could not start sign-in. Try again.", http.StatusBadGateway)
+		webError(w, "Your account provider could not start sign-in. Try again.", http.StatusBadGateway)
 		return
 	}
 	a.setAuthCookie(w, oauthCookieName, browser, authRequestLifetime)
@@ -141,34 +141,34 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	// Never expose callback parameters or SDK errors. They can contain secrets
 	// or untrusted text from an authorization server.
 	if len(r.URL.RawQuery) > 16<<10 {
-		http.Error(w, "The sign-in response was too large. Start sign-in again.", http.StatusBadRequest)
+		webError(w, "The sign-in response was too large. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
 	params, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		http.Error(w, "The sign-in response was not valid. Start sign-in again.", http.StatusBadRequest)
+		webError(w, "The sign-in response was not valid. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
 	for _, name := range []string{"state", "iss", "code", "error"} {
 		if len(params[name]) > 1 {
-			http.Error(w, "The sign-in response was not valid. Start sign-in again.", http.StatusBadRequest)
+			webError(w, "The sign-in response was not valid. Start sign-in again.", http.StatusBadRequest)
 			return
 		}
 	}
 	state := params.Get("state")
 	browser := authCookieToken(r, oauthCookieName)
 	if state == "" || len(state) > 256 || browser == "" {
-		http.Error(w, "This browser did not start this sign-in. Start sign-in again.", http.StatusBadRequest)
+		webError(w, "This browser did not start this sign-in. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
 	cookie, err := randomAuthToken()
 	if err != nil {
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	csrf, err := randomAuthToken()
 	if err != nil {
-		http.Error(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	consent := consentContext{
@@ -179,7 +179,7 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	a.policyMu.Lock()
 	defer a.policyMu.Unlock()
 	if err := a.store.claimAuthRequest(ctx, state, consent.browserHash); err != nil {
-		http.Error(w, "This sign-in expired or belongs to another browser. Start sign-in again.", http.StatusBadRequest)
+		webError(w, "This sign-in expired or belongs to another browser. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
 	defer a.store.DeleteAuthRequestInfo(ctx, state)
@@ -188,19 +188,29 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var rejection *oauth.AuthRequestCallbackError
 		if errors.As(err, &rejection) && rejection.ErrorCode == "invalid_scope" {
-			http.Error(w, "The account service rejected the requested permissions. Publish the space declaration "+a.cfg.SpaceType+" and configure its _lexicon DNS record before signing in. See demo/README.md for setup instructions.", http.StatusBadRequest)
+			webError(w, "Your account provider rejected the requested permissions. The app may not be set up for this provider yet. See demo/README.md for setup.", http.StatusBadRequest)
 			return
 		}
-		http.Error(w, "Sign-in did not finish. Start sign-in again. If it fails again, check the account service and app setup.", http.StatusBadRequest)
+		webError(w, "Sign-in did not finish. Try again. If it still fails, check your account provider and the app setup.", http.StatusBadRequest)
 		return
 	}
 	// ProcessCallback verifies the account DID and saves through saveConsent,
 	// which rejects any account whose actual PDS differs from configuration.
+	var handle string
 	if ident, err := a.dir.LookupDID(ctx, data.AccountDID); err == nil && ident.Handle != "" {
-		_, _ = a.store.DB.ExecContext(ctx, `UPDATE oauth_browsers SET handle=? WHERE token_hash=?`, ident.Handle.String(), consent.cookieHash)
+		handle = ident.Handle.String()
+		_, _ = a.store.DB.ExecContext(ctx, `UPDATE oauth_browsers SET handle=? WHERE token_hash=?`, handle, consent.cookieHash)
 	}
 	a.setAuthCookie(w, sessionCookieName, cookie, browserSessionLifetime)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	created, spaceErr := a.ensureOwnSpace(ctx, data.AccountDID.String(), handle)
+	notice := ""
+	switch {
+	case created:
+		notice = "?notice=space"
+	case spaceErr != nil:
+		notice = "?notice=space-error"
+	}
+	http.Redirect(w, r, "/"+notice, http.StatusSeeOther)
 }
 
 func (a *App) currentViewer(r *http.Request) (*Viewer, error) {
@@ -226,24 +236,24 @@ WHERE b.token_hash=? AND b.expires_at>?`, authTokenHash(token), time.Now().Unix(
 // the appropriate policy lock while checking and performing their operation.
 func (a *App) requireCSRF(w http.ResponseWriter, r *http.Request, viewer *Viewer) bool {
 	if viewer == nil {
-		http.Error(w, "Sign in before you change anything.", http.StatusUnauthorized)
+		webError(w, "Sign in before you change anything.", http.StatusUnauthorized)
 		return false
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "Use the form to make this change.", http.StatusMethodNotAllowed)
+		webError(w, "Use the form to make this change.", http.StatusMethodNotAllowed)
 		return false
 	}
 	if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origins[0] != a.cfg.PublicURL) {
-		http.Error(w, "Use the form on this site to make this change.", http.StatusForbidden)
+		webError(w, "Use the form on this site to make this change.", http.StatusForbidden)
 		return false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		http.Error(w, "Use the form on this site to make this change.", http.StatusForbidden)
+		webError(w, "Use the form on this site to make this change.", http.StatusForbidden)
 		return false
 	}
 	if err := r.ParseForm(); err != nil || len(r.PostForm["csrf"]) != 1 || viewer.CSRF == "" ||
 		subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(viewer.CSRF)) != 1 {
-		http.Error(w, "The form expired. Reload the page and try again.", http.StatusForbidden)
+		webError(w, "The form expired. Reload the page and try again.", http.StatusForbidden)
 		return false
 	}
 	return true
@@ -297,7 +307,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	viewer, err := a.currentViewer(r)
 	if err != nil {
 		a.policyMu.Unlock()
-		http.Error(w, "Sign-out failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-out failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	if !a.requireCSRF(w, r, viewer) {
@@ -310,7 +320,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	err = a.store.endBrowserSession(r.Context(), viewer)
 	a.policyMu.Unlock()
 	if err != nil {
-		http.Error(w, "Sign-out failed. Try again.", http.StatusInternalServerError)
+		webError(w, "Sign-out failed. Try again.", http.StatusInternalServerError)
 		return
 	}
 	a.setAuthCookie(w, sessionCookieName, "", 0)

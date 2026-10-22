@@ -236,11 +236,11 @@ The app binds saved data to the PDS URL, public app URL, and both schema names. 
 
 Open the public app URL and sign in through OAuth. Use an account on the configured PDS. The app rejects accounts whose PDS does not match the configured PDS.
 
-Each author creates one space with the key `self`. The author can create and delete their own posts. Posts contain text only, with a limit of 280 Unicode characters. Writes go to the PDS first. The current view includes at most 100 posts.
+Each author gets one space with the key `self`. The app creates it automatically after a successful sign-in when the account has no space. If creation cannot be confirmed, the timeline shows a `Create my space` button as a fallback. This demo creates posts but does not delete them. Posts contain text only, with a limit of 280 Unicode characters. Writes go to the PDS first. The current view includes at most 100 posts.
 
-Do not delete the native space to remove a post. Native space deletion is permanent for this demo. The app refuses to recreate its deleted address.
+Do not delete the native space. Native space deletion is permanent for this demo. The app refuses to recreate its deleted address.
 
-Use the Refresh link after synchronization brings each write into the local view. The app shows a pending notice while writes await archive updates.
+Reload the page after synchronization brings each write into the local view. The app shows a pending notice while writes await archive updates.
 
 The pages use these routes:
 

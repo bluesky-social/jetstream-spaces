@@ -74,13 +74,6 @@ type createPostInput struct {
 	Record     textRecord `json:"record"`
 }
 
-type deletePostInput struct {
-	Space      string `json:"space"`
-	Repo       string `json:"repo"`
-	Collection string `json:"collection"`
-	Rkey       string `json:"rkey"`
-}
-
 func initWebStore(ctx context.Context, store *Store) error {
 	_, err := store.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS reader_denials (
 		space TEXT NOT NULL, did TEXT NOT NULL, PRIMARY KEY(space,did))`)
@@ -321,6 +314,38 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	}
 	a.notifySpaceAvailable(ctx, expected)
 	return nil
+}
+
+// ensureOwnSpace creates the account's demo space when it does not exist yet.
+// Login still succeeds if creation cannot be confirmed; the timeline keeps the
+// manual create action as a fallback. A permanently deleted space is never
+// recreated.
+func (a *App) ensureOwnSpace(ctx context.Context, did, handle string) (bool, error) {
+	if _, err := a.ownSpace(ctx, did); err == nil {
+		return false, nil
+	} else if !isMissingSpace(err) {
+		return false, err
+	}
+	deleted, err := a.ownSpaceDeleted(ctx, did)
+	if err != nil {
+		return false, err
+	}
+	if deleted {
+		return false, nil
+	}
+	session, _, err := a.userSession(ctx, did)
+	if err != nil {
+		return false, err
+	}
+	api := session.APIClient()
+	api.Client = a.client
+	if err := a.createOwnSpace(ctx, api, &Viewer{DID: did, Handle: handle}); err != nil {
+		if errors.Is(err, errSpaceDeleted) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (a *App) notifySpaceAvailable(ctx context.Context, space string) {

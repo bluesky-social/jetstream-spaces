@@ -1,0 +1,29 @@
+{{define "error.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{{.Title}} | Spaces demo</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    {{template "brand" .}}
+  </div>
+</header>
+<main id="main" class="error-wrap">
+  <div class="card error-card">
+    <p class="error-code">{{.Status}}</p>
+    <h1>{{.Title}}</h1>
+    <p class="lead">{{.Message}}</p>
+    <p class="error-actions">
+      <a class="button button-primary" href="/">Back to timeline</a>
+      {{if .ShowLogin}}<a class="button button-secondary" href="/login">Sign in</a>{{end}}
+    </p>
+  </div>
+</main>
+</body>
+</html>{{end}}

@@ -156,7 +156,7 @@ func (a *App) Handler() http.Handler {
 		// no-referrer makes ordinary form posts send Origin: null. Keep the
 		// origin for CSRF checks without disclosing URL paths or query strings.
 		w.Header().Set("Referrer-Policy", "strict-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", pageCSP)
 		mux.ServeHTTP(w, r)
 	})
 }

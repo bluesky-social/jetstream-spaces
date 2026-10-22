@@ -21,7 +21,7 @@ import (
 	"github.com/jcalabro/atmos/xrpc"
 )
 
-const projectionUnavailableMessage = "Archive is temporarily unavailable; retrying from the saved cursor."
+const projectionUnavailableMessage = "Updates are temporarily unavailable. The app will retry automatically."
 
 func projectionTemporary(err error) bool {
 	// A decoder's unexpected EOF is not proof of a temporary source outage.
@@ -531,7 +531,7 @@ func (a *App) projectionRebuilds(ctx context.Context, wake <-chan struct{}) erro
 				return errors.New("history rebuild failed: invalid archive data or local persistence failure; all feeds remain paused")
 			}
 			a.syncMu.Lock()
-			a.syncState.Error = "History rebuild is temporarily unavailable; all feeds remain paused."
+			a.syncState.Error = "Posts are temporarily unavailable while the app updates its saved copy. Reload the page to check again."
 			a.syncMu.Unlock()
 		}
 		select {

@@ -200,9 +200,8 @@ func TestWebArchiveHidesInactiveDeletedAndOtherWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	viewer := &Viewer{DID: webReaderDID}
-	posts, err := app.archivedPosts(ctx, space, viewer)
-	if err != nil || len(posts) != 1 || posts[0].Text != "owner post" || posts[0].CanDelete {
+	posts, err := app.archivedPosts(ctx, space)
+	if err != nil || len(posts) != 1 || posts[0].Text != "owner post" {
 		t.Fatalf("incorrect projected posts: %+v %v", posts, err)
 	}
 	for _, state := range []struct {
@@ -215,7 +214,7 @@ func TestWebArchiveHidesInactiveDeletedAndOtherWriters(t *testing.T) {
 			if _, err := app.store.DB.Exec(`UPDATE author_state SET active=?,deleted=? WHERE did=?`, state.active, state.deleted, webOwnerDID); err != nil {
 				t.Fatal(err)
 			}
-			posts, err := app.archivedPosts(ctx, space, viewer)
+			posts, err := app.archivedPosts(ctx, space)
 			if err != nil || len(posts) != 0 {
 				t.Fatalf("hidden author leaked posts: %+v %v", posts, err)
 			}
@@ -243,7 +242,7 @@ func TestWebRebuildPauseHidesAllAuthorsWithoutDeletingPosts(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, space := range spaces {
-			posts, err := app.archivedPosts(ctx, space, &Viewer{DID: space.Owner})
+			posts, err := app.archivedPosts(ctx, space)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,9 +276,6 @@ func TestWebTemplateEscapesPostsAndNames(t *testing.T) {
 	body := w.Body.String()
 	if strings.Contains(body, "<script>") || strings.Contains(body, "<img src=x") || !strings.Contains(body, "&lt;script&gt;") {
 		t.Fatal("unescaped post content in HTML")
-	}
-	if strings.Contains(body, `action="/posts/delete"`) {
-		t.Fatal("reader received an owner delete form")
 	}
 	if w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("private HTML must not be cached")
@@ -344,7 +340,7 @@ func TestWebMutationsRequireBrowserSignIn(t *testing.T) {
 	app := webTestApp(t)
 	mux := http.NewServeMux()
 	app.registerWeb(mux)
-	for _, path := range []string{"/space", "/posts", "/posts/delete", "/allowlist/add", "/allowlist/remove"} {
+	for _, path := range []string{"/space", "/posts", "/allowlist/add", "/allowlist/remove"} {
 		t.Run(path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader("csrf=not-a-session&text=post&reader="+webReaderDID))
 			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")

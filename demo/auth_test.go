@@ -869,3 +869,79 @@ func TestAuthSlowRevocationDoesNotBlockAnotherAccountsLogout(t *testing.T) {
 		t.Fatalf("second account retained browsers or pending logins: %d %d", browsers, requests)
 	}
 }
+
+func TestAuthLoginCreatesMissingSpace(t *testing.T) {
+	s, _ := authTestStore(t)
+	sd := authTestData(t)
+	_, _, _ = authTestConsent(t, s, sd)
+	ctx := t.Context()
+	if err := initWebStore(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProjection(ctx, s, "http://127.0.0.1:3002"); err != nil {
+		t.Fatal(err)
+	}
+	app := authTestApp(t, s)
+	expected := "at://" + sd.AccountDID.String() + "/space/com.example.privatefeed/self"
+	var calls []string
+	app.client = &http.Client{Transport: authTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/xrpc/com.atproto.simplespace.createSpace":
+			return authTestResponse(`{"uri":"` + expected + `"}`), nil
+		case "/xrpc/com.atproto.simplespace.getSpace":
+			return authTestResponse(`{"uri":"` + expected + `","readPolicy":{"$type":"` + memberListPolicy + `"},"writePolicy":{"$type":"` + memberListPolicy + `"},"appAccess":{"$type":"` + openAppPolicy + `"}}`), nil
+		case "/xrpc/com.atproto.simplespace.listMembers":
+			return authTestResponse(`{"members":[{"did":"` + sd.AccountDID.String() + `","read":true,"write":true}]}`), nil
+		case "/xrpc/com.atproto.simplespace.putMember":
+			return authTestResponse(`{}`), nil
+		case "/xrpc/network.bsky.spacesync.notifySpaceAvailable":
+			return authTestResponse(`{}`), nil
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			return authTestResponse(`{}`), nil
+		}
+	})}
+	created, err := app.ensureOwnSpace(ctx, sd.AccountDID.String(), "alice.example")
+	if err != nil || !created {
+		t.Fatalf("missing space was not created: created=%v err=%v", created, err)
+	}
+	space, err := app.ownSpace(ctx, sd.AccountDID.String())
+	if err != nil || space.Space != expected || space.Handle != "alice.example" {
+		t.Fatalf("created space not saved: %+v %v", space, err)
+	}
+	created, err = app.ensureOwnSpace(ctx, sd.AccountDID.String(), "alice.example")
+	if err != nil || created {
+		t.Fatalf("existing space was created again: created=%v err=%v", created, err)
+	}
+	for _, call := range calls {
+		if strings.HasSuffix(call, "/createSpace") && strings.Count(strings.Join(calls, "\n"), "/createSpace") != 1 {
+			t.Fatalf("space creation was retried: %v", calls)
+		}
+	}
+}
+
+func TestAuthLoginDoesNotRecreateDeletedSpace(t *testing.T) {
+	s, _ := authTestStore(t)
+	sd := authTestData(t)
+	ctx := t.Context()
+	if err := initWebStore(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProjection(ctx, s, "http://127.0.0.1:3002"); err != nil {
+		t.Fatal(err)
+	}
+	spaceRef := "at://" + sd.AccountDID.String() + "/space/com.example.privatefeed/self"
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sync_deleted_spaces(space) VALUES(?)`, spaceRef); err != nil {
+		t.Fatal(err)
+	}
+	app := authTestApp(t, s)
+	app.client = &http.Client{Transport: authTestTransport(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("deleted space reached the PDS: %s %s", r.Method, r.URL.Path)
+		return authTestResponse(`{}`), nil
+	})}
+	created, err := app.ensureOwnSpace(ctx, sd.AccountDID.String(), "")
+	if err != nil || created {
+		t.Fatalf("deleted space was recreated: created=%v err=%v", created, err)
+	}
+}
