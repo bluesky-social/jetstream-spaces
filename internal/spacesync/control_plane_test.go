@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/api/atproto"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -22,6 +21,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/ipfs/go-cid"
 )
 

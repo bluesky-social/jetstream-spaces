@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
+	"github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 const providerSpace = "at://did:plc:authority/space/com.example.board/default"

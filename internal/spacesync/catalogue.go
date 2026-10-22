@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 const catalogueBodyLimit = 4 << 20

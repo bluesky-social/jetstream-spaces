@@ -107,7 +107,10 @@ func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 	var proxyHits, privateHits, originHits, providerCalls atomic.Int32
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { privateHits.Add(1) }))
 	defer private.Close()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { proxyHits.Add(1); http.Error(w, "proxy reached", 502) }))
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		http.Error(w, "proxy reached", http.StatusBadGateway)
+	}))
 	defer proxy.Close()
 	plc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originHits.Add(1)

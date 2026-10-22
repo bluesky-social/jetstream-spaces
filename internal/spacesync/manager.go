@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 type Options struct {
@@ -185,7 +185,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	m.mu.Lock()
 	if m.started {
 		m.mu.Unlock()
-		return errors.New("Spaces manager already started")
+		return errors.New("spaces manager already started")
 	}
 	m.started = true
 	m.state = state
@@ -866,8 +866,6 @@ func (m *Manager) removeRepo(ctx context.Context, sink *archive.Sink, ref syntax
 	}
 	return err
 }
-
-func (m *Manager) status() any { return m.statusPage("", 0) }
 
 func optionalString(value string) *string {
 	if value == "" {

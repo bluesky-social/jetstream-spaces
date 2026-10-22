@@ -143,7 +143,8 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	var diagnostics bytes.Buffer
 	m.opts.Diagnostics = &diagnostics
 	ref := syntax.SpaceRef(accountFixtureRecord(t, deleted.String()).Space)
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
+	var runtime *archive.Runtime
+	_, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
 		start: func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error {
 			for _, did := range []syntax.DID{deleted, migrated, suspended} {

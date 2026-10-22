@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 // Admission fixtures supply genuine public receipts; confirmation, durable
@@ -446,7 +446,7 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 	}
 	stop()
 	restarted := accountFixtureManager(t, directory, "http://"+public.Addr(), dir)
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
+	_, sink, stop := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})

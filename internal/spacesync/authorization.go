@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 // AuthorizationRequest describes one attempt to choose an eligible host-app grant.

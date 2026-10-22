@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Format
+        run: test -z "$(nix develop --command gofmt -l .)"
+      - name: Vet
+        run: nix develop --command go vet ./...
+      - name: Lint
+        run: nix develop --command staticcheck ./...
+      - name: Lint workflows
+        run: nix develop --command actionlint
+      - name: Race tests
+        run: nix develop --command go test -race ./...

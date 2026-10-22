@@ -112,7 +112,8 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 			}))
 			t.Cleanup(authority.Close)
 			worker.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}})
-			runtime, sink, stop := launchWithdrawalRuntime(t, ctx, worker.manager.opts.DataDir, nil, testSource{
+			var runtime *archive.Runtime
+			_, sink, stop := launchWithdrawalRuntime(t, ctx, worker.manager.opts.DataDir, nil, testSource{
 				start:     func(state *archive.State) error { worker.manager.state = state; return nil },
 				bootstrap: func(ctx context.Context, sink *archive.Sink) error { return worker.refresh(ctx, sink, did, nil) },
 			})

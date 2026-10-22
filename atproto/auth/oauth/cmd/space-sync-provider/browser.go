@@ -44,7 +44,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) validForm(w http.ResponseWriter, r *http.Request, cookie *sessions.Session) bool {
 	if origin := r.Header.Get("Origin"); origin != "" && origin != s.Root {
-		http.Error(w, "foreign origin", 403)
+		http.Error(w, "foreign origin", http.StatusForbidden)
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -54,7 +54,7 @@ func (s *server) validForm(w http.ResponseWriter, r *http.Request, cookie *sessi
 	}
 	csrf, _ := cookie.Values["csrf"].(string)
 	if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(r.PostFormValue("csrf"))) != 1 {
-		http.Error(w, "invalid CSRF token", 403)
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
 		return false
 	}
 	return true
@@ -69,7 +69,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithValue(r.Context(), flowStateKey{}, &state)
 	redirect, err := s.OAuth.StartAuthFlow(ctx, r.PostFormValue("identifier"))
 	if err != nil {
-		http.Error(w, "OAuth login could not be started", 502)
+		http.Error(w, "OAuth login could not be started", http.StatusBadGateway)
 		return
 	}
 	cookie.Values["oauth_state"] = state
@@ -91,7 +91,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	delete(cookie.Values, "oauth_state")
 	if err != nil {
 		cookie.Save(r, w)
-		http.Error(w, "OAuth callback failed", 502)
+		http.Error(w, "OAuth callback failed", http.StatusBadGateway)
 		return
 	}
 	cookie.Values["grant_id"] = s.addGrant(*data)
@@ -126,7 +126,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if failed {
-		http.Error(w, "local grant removed; upstream revocation failed", 502)
+		http.Error(w, "local grant removed; upstream revocation failed", http.StatusBadGateway)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)

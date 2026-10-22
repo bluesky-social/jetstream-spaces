@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing.T) {

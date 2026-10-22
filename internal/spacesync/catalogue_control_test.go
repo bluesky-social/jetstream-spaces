@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 func TestCatalogueRejectsInvalidPaginationWithoutPartialResult(t *testing.T) {
