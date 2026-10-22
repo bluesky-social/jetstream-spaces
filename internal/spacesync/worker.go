@@ -1,0 +1,685 @@
+package spacesync
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"net/http"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/atcrypto"
+	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream/archive"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	errUserNotAuthorized  = "UserNotAuthorized"
+	errAppNotAuthorized   = "AppNotAuthorized"
+	errNotAuthorized      = "NotAuthorized"
+	errInvalidDelegation  = "InvalidDelegationToken"
+	errInvalidAttestation = "InvalidClientAttestation"
+	errSpaceNotFound      = "SpaceNotFound"
+	errSpaceDeleted       = "SpaceDeleted"
+)
+
+type registeredCredential struct {
+	space                               *spaces.Space
+	expiresAt, renewAt, notifyExpiresAt time.Time
+}
+
+type credentialLifetime struct {
+	space  *spaces.Space
+	ctx    context.Context
+	retire context.CancelFunc
+}
+
+type worker struct {
+	manager                     *Manager
+	ref                         syntax.SpaceRef
+	ctx                         context.Context
+	cancel                      context.CancelFunc
+	mu                          sync.Mutex
+	acquiring                   sync.Mutex
+	exchange                    sync.Mutex
+	reconciling                 sync.Mutex
+	registered                  registeredCredential
+	lifetime                    *credentialLifetime
+	maintenanceError            error
+	authorization               string
+	stops                       uint
+	retry                       time.Time
+	rejectedReplacement         bool
+	notifyRenew                 time.Time
+	hintGeneration, appliedHint uint64
+}
+
+func renewalTime(now, expiry time.Time) time.Time {
+	margin := min(expiry.Sub(now)/2, time.Minute)
+	return expiry.Add(-time.Duration(float64(margin) * (0.8 + rand.Float64()*0.4)))
+}
+
+func credentialExpiry(token string) (time.Time, error) {
+	claims := &jwt.RegisteredClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil || claims.ExpiresAt == nil || !claims.ExpiresAt.Time.After(time.Now()) {
+		return time.Time{}, errors.New("issued credential JWT has no valid future exp")
+	}
+	return claims.ExpiresAt.Time, nil
+}
+
+func spaceDeleted(err error) bool { return apiErrorName(err) == errSpaceDeleted }
+func apiErrorName(err error) string {
+	var failure *atclient.APIError
+	if errors.As(err, &failure) {
+		return failure.Name
+	}
+	return ""
+}
+func httpStatus(err error) int {
+	var failure *atclient.APIError
+	if errors.As(err, &failure) {
+		return failure.StatusCode
+	}
+	return 0
+}
+func minTime(a, b time.Time) time.Time {
+	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+		return b
+	}
+	return a
+}
+
+func authorizationStop(err error) bool {
+	var failure *AuthorizationError
+	return errors.As(err, &failure)
+}
+
+func (m *Manager) providerResult(state string) {
+	m.mu.Lock()
+	refused := state == "brokerUnauthorized"
+	log := refused && !m.brokerRefused
+	// An unavailable provider is not evidence that the broker works again.
+	if refused || state == "" || state == "noEligibleGrant" || state == "insufficientScope" || state == "spaceNotManaged" {
+		m.brokerRefused = refused
+	}
+	m.mu.Unlock()
+	if log {
+		m.diagnostic(errors.New("provider refused the broker secret; check host-app configuration"))
+	}
+}
+
+func (w *worker) stop(state string) error {
+	failure := &AuthorizationError{State: state}
+	w.mu.Lock()
+	w.authorization = state
+	w.maintenanceError = sourceFailure(failure)
+	delay := 5 * time.Second << min(w.stops, 7)
+	if delay > 10*time.Minute {
+		delay = 10 * time.Minute
+	}
+	w.stops++
+	w.retry = time.Now().Add(time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4)))
+	due := minTime(w.retry, w.registered.expiresAt)
+	w.mu.Unlock()
+	w.manager.sourceError(w.ref, failure)
+	w.manager.schedule(w.ref, due)
+	return sourceFailure(failure)
+}
+
+func validAuthorization(value *Authorization, ref syntax.SpaceRef, excluded []string) bool {
+	if value == nil || value.Space != ref || value.GrantID == "" || !utf8.ValidString(value.GrantID) || utf8.RuneCountInString(value.GrantID) > 256 || len(value.DelegationToken) > 8192 || len(value.ClientAttestation) > 8192 {
+		return false
+	}
+	for _, id := range excluded {
+		if id == value.GrantID {
+			return false
+		}
+	}
+	expiry, err := credentialExpiry(value.DelegationToken)
+	return err == nil && time.Until(expiry) >= 10*time.Second
+}
+
+// acquire owns each proof for exactly one exchange. No token or key survives a
+// failed attempt; even a DID-refresh restart asks the app for fresh proofs.
+func (w *worker) acquire(parent context.Context) error {
+	parent, cancelParent := context.WithCancel(parent)
+	stopParent := context.AfterFunc(w.ctx, cancelParent)
+	defer func() { stopParent(); cancelParent() }()
+	w.exchange.Lock()
+	defer w.exchange.Unlock()
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	current, failure, retry := w.registered, w.maintenanceError, w.retry
+	w.mu.Unlock()
+	if time.Now().Before(retry) && failure != nil {
+		return failure
+	}
+	if current.space != nil && time.Now().Before(current.renewAt) && time.Now().Before(current.expiresAt) && failure == nil {
+		return nil
+	}
+	if err := w.manager.limitAcquisition(parent); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	if w.registered.space != nil && time.Now().Before(w.registered.expiresAt) {
+		w.authorization = "renewing"
+	} else {
+		w.authorization = "pending"
+	}
+	w.mu.Unlock()
+	excluded := make([]string, 0, 5)
+	invalid, notAuthorized, invalidDelegation, deleted, exchanges := 0, 0, 0, 0, 0
+	for {
+		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+		release, err := w.manager.permit(ctx, w.manager.opts.AppURL)
+		var proof *Authorization
+		if err == nil {
+			proof, err = w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: append([]string(nil), excluded...)})
+			release()
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		cancel()
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if err != nil {
+			if errors.Is(err, ErrInvalidProviderResponse) {
+				invalid++
+				if invalid < 3 {
+					continue
+				}
+				return w.stop("providerInvalidResponse")
+			}
+			state := "providerUnavailable"
+			var failure *AuthorizationError
+			if errors.As(err, &failure) {
+				switch failure.State {
+				case "noEligibleGrant", "insufficientScope", "spaceNotManaged", "brokerUnauthorized", "providerUnavailable", "providerInvalidResponse":
+					state = failure.State
+				default:
+					state = "providerInvalidResponse"
+				}
+			}
+			var apiFailure *atclient.APIError
+			if !errors.As(err, &failure) && errors.As(err, &apiFailure) {
+				switch {
+				case apiFailure.StatusCode == http.StatusUnauthorized:
+					state = "brokerUnauthorized"
+				case apiFailure.StatusCode == http.StatusNotFound || apiFailure.StatusCode == http.StatusTooManyRequests || apiFailure.StatusCode >= 500:
+					state = "providerUnavailable"
+				default:
+					switch apiFailure.Name {
+					case "NoEligibleGrant":
+						state = "noEligibleGrant"
+					case "InsufficientScope":
+						state = "insufficientScope"
+					case "SpaceNotManaged":
+						state = "spaceNotManaged"
+					default:
+						state = "providerInvalidResponse"
+					}
+				}
+			}
+			w.manager.providerResult(state)
+			return w.stop(state)
+		}
+		w.manager.providerResult("")
+		if !validAuthorization(proof, w.ref, excluded) || !w.manager.consumeProof(proof) {
+			invalid++
+			if invalid < 3 {
+				continue
+			}
+			return w.stop("providerInvalidResponse")
+		}
+		key, err := atcrypto.GeneratePrivateKeyP256()
+		if err != nil {
+			return localFailureOf(err)
+		}
+		var attestation *string
+		if proof.ClientAttestation != "" {
+			attestation = &proof.ClientAttestation
+		}
+		ctx, cancel = context.WithTimeout(parent, 30*time.Second)
+		release, err = w.manager.authorityPermit(ctx, w.ref)
+		if err != nil {
+			cancel()
+			if parent.Err() != nil {
+				return parent.Err()
+			}
+			return w.stop("authorityUnavailable")
+		}
+		credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation})
+		release()
+		if err == nil {
+			err = ctx.Err()
+		}
+		cancel()
+		exchanges++
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if err == nil {
+			expiry, parseErr := credentialExpiry(credential.Token())
+			if parseErr != nil {
+				return w.stop("credentialInvalid")
+			}
+			w.mu.Lock()
+			if err := w.ctx.Err(); err != nil {
+				w.mu.Unlock()
+				return err
+			}
+			if w.registered.space != nil {
+				w.rejectedReplacement = false
+			}
+			w.registered.space = w.manager.opts.Client.Space(w.ref, credential)
+			lifetimeCtx, retire := context.WithCancel(context.Background())
+			w.lifetime = &credentialLifetime{space: w.registered.space, ctx: lifetimeCtx, retire: retire}
+			w.registered.expiresAt = expiry
+			w.registered.renewAt = renewalTime(time.Now(), expiry)
+			w.authorization = "authorized"
+			w.maintenanceError = nil
+			w.retry = time.Time{}
+			w.stops = 0
+			w.mu.Unlock()
+			w.manager.sourceError(w.ref, nil)
+			w.manager.schedule(w.ref, expiry)
+			return nil
+		}
+		if errors.Is(err, spaces.ErrInvalidCredentialResponse) {
+			return w.stop("credentialInvalid")
+		}
+		state, again := "authorityRefused", false
+		switch apiErrorName(err) {
+		case errUserNotAuthorized:
+			state, again = "userNotAuthorized", true
+			excluded = append(excluded, proof.GrantID)
+		case errAppNotAuthorized:
+			state = "appNotAuthorized"
+		case errNotAuthorized:
+			state = "notAuthorized"
+			notAuthorized++
+			again = notAuthorized < 2
+			excluded = append(excluded, proof.GrantID)
+		case errInvalidDelegation:
+			state = "delegationInvalid"
+			invalidDelegation++
+			again = invalidDelegation < 2
+		case errInvalidAttestation:
+			state = "attestationInvalid"
+		case errSpaceNotFound:
+			state = "spaceNotFound"
+		case errSpaceDeleted:
+			state = "spaceDeleted"
+			deleted++
+			if deleted == 1 {
+				if err := w.manager.refreshDID(parent, w.ref.SpaceAuthority()); err != nil {
+					return w.stop("authorityUnavailable")
+				}
+				again = true
+			} else {
+				if err := w.manager.receipt(sourceReceipt{Space: w.ref, Deleted: true}); err != nil {
+					return localFailureOf(err)
+				}
+			}
+		default:
+			status := httpStatus(err)
+			if status == 0 || status == http.StatusTooManyRequests || status >= 500 {
+				state = "authorityUnavailable"
+			}
+		}
+		if !again || exchanges >= 5 {
+			return w.stop(state)
+		}
+	}
+}
+
+func (w *worker) maintain() error { return w.maintainContext(w.ctx) }
+func (w *worker) maintainContext(parent context.Context) error {
+	w.acquiring.Lock()
+	defer w.acquiring.Unlock()
+	w.mu.Lock()
+	current, retry, failure := w.registered, w.retry, w.maintenanceError
+	w.mu.Unlock()
+	now := time.Now()
+	if now.Before(retry) {
+		if current.space != nil && now.Before(current.renewAt) {
+			return nil
+		}
+		return failure
+	}
+	if current.space == nil || !now.Before(current.renewAt) || failure != nil {
+		if err := w.acquire(parent); err != nil {
+			return err
+		}
+	}
+	w.mu.Lock()
+	current, renew := w.registered, w.notifyRenew
+	w.mu.Unlock()
+	if !now.Before(renew) {
+		ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(30*time.Second), current.expiresAt))
+		defer cancel()
+		expiry, err := readCredential(w, ctx, "", func(space *spaces.Space, ctx context.Context) (syntax.Datetime, error) {
+			return space.RegisterNotify(ctx, w.manager.opts.Service)
+		})
+		if err != nil {
+			return sourceFailure(err)
+		}
+		if !expiry.Time().After(time.Now()) {
+			return sourceFailure(errors.New("notification registration returned expired expiresAt"))
+		}
+		w.mu.Lock()
+		w.registered.notifyExpiresAt = expiry.Time()
+		w.notifyRenew = renewalTime(time.Now(), expiry.Time())
+		w.mu.Unlock()
+	}
+	w.mu.Lock()
+	due := minTime(w.notifyRenew, w.registered.expiresAt)
+	registered := w.registered.notifyExpiresAt.After(time.Now())
+	w.mu.Unlock()
+	w.manager.schedule(w.ref, due)
+	if registered && w.manager.opts.RelayOnly {
+		w.manager.relayRegistered(w)
+	}
+	return nil
+}
+
+// relayRegistered records relay-only source completion: notification
+// registration with the space authority succeeded during this run. Like a
+// finished backfill in full mode, it records past progress, not current access.
+func (m *Manager) relayRegistered(w *worker) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.workers[w.ref] == w && !m.deletedSpaces[w.ref] {
+		m.setCompleteLocked(w.ref, true)
+	}
+}
+
+// operationContext is synchronous and single-flight, not a goroutine per space.
+// Aging handles stop new work; captured requests retain their actual expiry.
+func (w *worker) operationContext(parent context.Context) (*spaces.Space, context.Context, context.CancelFunc, error) {
+	if err := w.prepareOperation(parent); err != nil {
+		return nil, nil, nil, err
+	}
+	w.mu.Lock()
+	current, lifetime := w.registered, w.lifetime
+	w.mu.Unlock()
+	ctx, cancel := w.requestContext(parent, current, lifetime)
+	return current.space, ctx, cancel, nil
+}
+
+func (w *worker) prepareOperation(parent context.Context) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	current := w.registered
+	w.mu.Unlock()
+	now := time.Now()
+	if current.space == nil || !now.Before(current.renewAt) || !now.Before(current.notifyExpiresAt) {
+		if err := w.maintainContext(parent); err != nil {
+			return err
+		}
+		w.mu.Lock()
+		current = w.registered
+		w.mu.Unlock()
+	}
+	if current.space == nil || !time.Now().Before(current.expiresAt) {
+		return sourceFailure(&AuthorizationError{State: "credentialInvalid"})
+	}
+	return nil
+}
+
+func (w *worker) requestContext(parent context.Context, current registeredCredential, lifetime *credentialLifetime) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(time.Minute), current.expiresAt))
+	stopWorker := context.AfterFunc(w.ctx, cancel)
+	var stopHandle func() bool
+	if lifetime != nil && lifetime.space == current.space {
+		if lifetime.ctx.Err() != nil {
+			cancel()
+		} else {
+			stopHandle = context.AfterFunc(lifetime.ctx, cancel)
+		}
+	}
+	return ctx, func() {
+		stopWorker()
+		if stopHandle != nil {
+			stopHandle()
+		}
+		cancel()
+	}
+}
+
+// readCredential also serves registration, while acquire is already locked, so
+// it captures a published handle without recursively entering maintenance.
+func readCredential[T any](w *worker, parent context.Context, did syntax.DID, call func(*spaces.Space, context.Context) (T, error)) (T, error) {
+	var zero T
+	refreshed := false
+	for {
+		w.mu.Lock()
+		current, lifetime := w.registered, w.lifetime
+		w.mu.Unlock()
+		if current.space == nil {
+			if err := w.acquire(parent); err != nil {
+				return zero, err
+			}
+			continue
+		}
+		ctx, cancel := w.requestContext(parent, current, lifetime)
+		release, err := w.manager.readPermit(ctx, w.ref, did)
+		if err != nil {
+			cancel()
+			return zero, err
+		}
+		value, err := call(current.space, ctx)
+		if err == nil {
+			err = ctx.Err()
+		}
+		release()
+		cancel()
+		if did == "" && spaceDeleted(err) {
+			if !refreshed {
+				if err := w.manager.refreshDID(parent, w.ref.SpaceAuthority()); err != nil {
+					return zero, err
+				}
+				refreshed = true
+				continue
+			}
+			if err := w.manager.receipt(sourceReceipt{Space: w.ref, Deleted: true}); err != nil {
+				return zero, localFailureOf(err)
+			}
+		}
+		if httpStatus(err) != http.StatusUnauthorized {
+			var failure *atclient.APIError
+			if errors.As(err, &failure) {
+				name := ""
+				if failure.Name == errSpaceDeleted {
+					name = errSpaceDeleted
+				}
+				err = &atclient.APIError{StatusCode: failure.StatusCode, Name: name}
+			}
+			return value, err
+		}
+		if lifetime != nil && lifetime.space == current.space {
+			lifetime.retire()
+		}
+		if err := w.reject(parent, current.space); err != nil {
+			return zero, err
+		}
+	}
+}
+
+func (w *worker) reject(ctx context.Context, handle *spaces.Space) error {
+	w.mu.Lock()
+	if w.registered.space != handle {
+		w.mu.Unlock()
+		return nil
+	}
+	second := w.rejectedReplacement
+	if w.lifetime != nil {
+		w.lifetime.retire()
+		w.lifetime = nil
+	}
+	w.registered.space = nil
+	w.registered.expiresAt = time.Time{}
+	w.registered.renewAt = time.Time{}
+	w.rejectedReplacement = !second
+	if !second {
+		w.maintenanceError = nil
+		w.retry = time.Time{}
+	}
+	w.mu.Unlock()
+	if second {
+		return w.stop("credentialRejected")
+	}
+	// Called from maintainContext for registration too; its acquisition lock is
+	// already held. All callers serialize reject through the handle generation.
+	return w.acquire(ctx)
+}
+
+func (w *worker) inventory(parent context.Context) (map[syntax.DID]spaces.RepoInfo, error) {
+	repos, _, err := w.inventorySince(parent, nil)
+	return repos, err
+}
+func (w *worker) inventorySince(parent context.Context, since *string) (result map[syntax.DID]spaces.RepoInfo, revision string, retErr error) {
+	defer func() { retErr = sourceFailure(retErr) }()
+	repos := make(map[syntax.DID]spaces.RepoInfo)
+	seen := make(map[string]bool)
+	cursor := since
+	limit := int64(1000)
+	for {
+		if err := w.prepareOperation(parent); err != nil {
+			return nil, "", err
+		}
+		page, err := readCredential(w, parent, "", func(space *spaces.Space, ctx context.Context) (*spaces.RepoPage, error) {
+			return space.ListRepos(ctx, spaces.ListReposOptions{Cursor: cursor, Limit: &limit})
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		for _, repo := range page.Repos {
+			previous, exists := repos[repo.Author]
+			if !exists || repo.SpaceRev > previous.SpaceRev {
+				repos[repo.Author] = repo
+			}
+			if repo.SpaceRev.String() > revision {
+				revision = repo.SpaceRev.String()
+			}
+		}
+		if page.Cursor == nil {
+			return repos, revision, nil
+		}
+		if seen[*page.Cursor] {
+			return nil, "", errors.New("authority repeated opaque pagination cursor")
+		}
+		seen[*page.Cursor] = true
+		cursor = page.Cursor
+	}
+}
+
+func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
+	w.reconciling.Lock()
+	defer w.reconciling.Unlock()
+	relay := w.manager.opts.RelayOnly
+	if relay {
+		// Every relayed space keeps its registration current, but a current
+		// registration needs no credential. Only spaces that already relay a
+		// writer need inventory or any further credential use.
+		w.mu.Lock()
+		renew := w.notifyRenew
+		w.mu.Unlock()
+		if !time.Now().Before(renew) {
+			if err := w.maintainContext(parent); err != nil {
+				return err
+			}
+		}
+		heads, err := w.manager.state.Scan([]byte(spacePrefix(w.ref) + "heads/"))
+		if err != nil {
+			return localFailureOf(err)
+		}
+		if len(heads) == 0 {
+			return nil
+		}
+	}
+	var since *string
+	full := true
+	if w.manager.state != nil {
+		raw, exists, err := w.manager.state.Get([]byte(spacePrefix(w.ref) + "inventory"))
+		if err != nil {
+			return localFailureOf(err)
+		}
+		if exists {
+			var checkpoint inventoryCheckpoint
+			if err := checkpoint.decode(raw); err != nil {
+				return localFailureOf(err)
+			}
+			if time.Since(checkpoint.Full) < w.manager.opts.FullInventoryInterval && checkpoint.Revision != "" {
+				full = false
+				since = &checkpoint.Revision
+			}
+		}
+	}
+	current, revision, err := w.inventorySince(parent, since)
+	if err != nil {
+		return err
+	}
+	if full {
+		prior, err := w.manager.state.Scan([]byte(spacePrefix(w.ref) + "heads/"))
+		if err != nil {
+			return err
+		}
+		for _, row := range prior {
+			did, err := syntax.ParseDID(string(row.Value))
+			if err != nil {
+				return err
+			}
+			head, err := w.head(did)
+			if err != nil {
+				return err
+			}
+			if head == nil {
+				return errors.New("author lookup index has no applied head")
+			}
+			if _, present := current[head.Author]; !present {
+				if err := w.manager.removeRepo(parent, sink, w.ref, head.Author, "authorityInventoryWithdrawn", head.Rev, nil); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	var failures []error
+	for did, info := range current {
+		if !w.manager.allowed(w.ref, did, w) {
+			continue
+		}
+		head, err := w.head(did)
+		if err != nil {
+			return err
+		}
+		if head != nil && head.Rev == info.RepoRev.String() && head.Hash == info.Hash {
+			continue
+		}
+		if head == nil && relay {
+			// Relay-only never snapshots a writer proactively; its first
+			// authenticated notifyWrite does.
+			continue
+		}
+		if err := w.refresh(parent, sink, did, nil); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	return w.saveInventory(parent, sink, full, revision)
+}

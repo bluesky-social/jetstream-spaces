@@ -1,0 +1,39 @@
+{
+  "lexicon": 1,
+  "id": "network.bsky.spacesync.getAuthorization",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Returns a fresh delegation token for one space from one eligible user session of the host app. Called by space-sync with the broker secret as a bearer token.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["space"],
+          "properties": {
+            "space": { "type": "string", "format": "space-ref", "description": "The space. The authority must be a DID." },
+            "excludeGrantIds": { "type": "array", "maxLength": 8, "items": { "type": "string", "maxLength": 256 }, "description": "Grant IDs already tried in this acquisition." }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["space", "delegationToken", "grantId"],
+          "properties": {
+            "space": { "type": "string", "format": "space-ref", "description": "Equal to the requested space." },
+            "delegationToken": { "type": "string", "maxLength": 8192 },
+            "clientAttestation": { "type": "string", "maxLength": 8192, "description": "Present when the host app is a confidential client." },
+            "grantId": { "type": "string", "maxLength": 256, "description": "Opaque ID of the chosen grant. Not an authorization." }
+          }
+        }
+      },
+      "errors": [
+        { "name": "NoEligibleGrant", "description": "No grant that is not excluded can serve this space." },
+        { "name": "InsufficientScope", "description": "Grants exist, but none has read access for this space type." },
+        { "name": "SpaceNotManaged", "description": "The host app does not manage this space." }
+      ]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "lexicon": 1,
+  "id": "network.bsky.spacesync.listManagedSpaces",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Lists the complete app-wide known-space catalogue with stable ordered pagination. Restart pagination if the catalogue revision changes.",
+      "parameters": {"type": "params", "properties": {"cursor": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}}},
+      "output": {"encoding": "application/json", "schema": {"type": "object", "required": ["service", "spaces", "revision"], "nullable": ["service"], "properties": {"service": {"type": "string"}, "spaces": {"type": "array", "items": {"type": "string", "format": "space-ref"}}, "cursor": {"type": "string"}, "revision": {"type": "string"}}}}
+    }
+  }
+}

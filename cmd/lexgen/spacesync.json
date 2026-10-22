@@ -1,0 +1,8 @@
+[
+  {
+    "package": "spacesync",
+    "prefix": "network.bsky.spacesync",
+    "outdir": "api/spacesync",
+    "import": "github.com/bluesky-social/indigo/api/spacesync"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "lexicon": 1,
+  "id": "network.bsky.spacesync.notifySpaceAvailable",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Queues an idempotent catalogue-backed enrollment or refresh hint for the private app-wide archive service. Does not download records in the handler.",
+      "input": {"encoding": "application/json", "schema": {"type": "object", "required": ["space"], "properties": {"space": {"type": "string", "format": "space-ref"}}}}
+    }
+  }
+}

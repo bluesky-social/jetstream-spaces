@@ -1,0 +1,286 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bluesky-social/indigo/atproto/atcrypto"
+	"github.com/bluesky-social/indigo/atproto/auth"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+func brokerFile(t *testing.T, secret string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "broker-token")
+	if err := os.WriteFile(path, []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Drive identity resolution through the catalogue and credential exchange, not
+// through an OAuth or password session owned by the daemon.
+func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCalls *atomic.Int32) []string {
+	t.Helper()
+	const did = "did:plc:abcdefghijklmnopqrstuvwx"
+	space := "at://" + did + "/space/com.example.board/test"
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/network.bsky.jetstream.subscribeEvents" {
+			http.NotFound(w, r)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		_, _, _ = conn.Read(r.Context())
+	}))
+	t.Cleanup(public.Close)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/xrpc/network.bsky.spacesync.listManagedSpaces":
+			_ = json.NewEncoder(w).Encode(map[string]any{"service": "did:web:app.example#space-sync", "spaces": []string{space}, "revision": "1"})
+		case "/xrpc/network.bsky.spacesync.getAuthorization":
+			providerCalls.Add(1)
+			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))}).SignedString([]byte("fixture-user-key"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"space": space, "delegationToken": token, "grantId": "fixture-grant"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(app.Close)
+	args := []string{"space-sync", "--app-url", app.URL, "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
+	if allowLoopback {
+		args = append(args, "--allow-loopback-upstreams")
+	}
+	return args
+}
+
+func runUntil(t *testing.T, args []string, reached <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- newApp().Run(ctx, args) }()
+	select {
+	case <-reached:
+	case err := <-done:
+		t.Fatalf("daemon stopped before identity scenario: %v", err)
+	case <-ctx.Done():
+		t.Fatal("identity scenario was not reached")
+	}
+	cancel()
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
+	if os.Getenv("SPACE_SYNC_IDENTITY_PROXY_TEST") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityRejectsEnvironmentProxyRedirect$")
+		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PROXY_TEST=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("identity proxy regression: %v\n%s", err, output)
+		}
+		return
+	}
+	var proxyHits, privateHits, originHits, providerCalls atomic.Int32
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { privateHits.Add(1) }))
+	defer private.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { proxyHits.Add(1); http.Error(w, "proxy reached", 502) }))
+	defer proxy.Close()
+	plc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originHits.Add(1)
+		http.Redirect(w, r, private.URL+"/private-document", http.StatusFound)
+	}))
+	defer plc.Close()
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		t.Setenv(name, proxy.URL)
+	}
+	for _, name := range []string{"NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(name, "")
+	}
+	// A short observation window also lets an unsafe redirect contact its target.
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	err := newApp().Run(ctx, identityCLIArgs(t, plc.URL, true, &providerCalls))
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if originHits.Load() == 0 || providerCalls.Load() == 0 || proxyHits.Load() != 0 || privateHits.Load() != 0 {
+		t.Fatalf("identity transport: origin=%d provider=%d proxy=%d private=%d", originHits.Load(), providerCalls.Load(), proxyHits.Load(), privateHits.Load())
+	}
+}
+
+func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
+	const did = "did:plc:abcdefghijklmnopqrstuvwx"
+	var plcHits, authorityHits, providerCalls atomic.Int32
+	reached := make(chan struct{}, 1)
+	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorityHits.Add(1)
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		http.Error(w, "fixture authority unavailable", http.StatusServiceUnavailable)
+	}))
+	defer authority.Close()
+	plc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plcHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": did, "service": []any{map[string]any{"id": "#atproto_space_host", "type": "AtprotoSpaceHost", "serviceEndpoint": authority.URL}}})
+	}))
+	defer plc.Close()
+	// The public account source is also denied loopback without opt-in. Drive
+	// identity resolution through the already-open authenticated receiver instead
+	// of waiting for that source to permit credential acquisition.
+	func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := listener.Addr().String()
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		args := identityCLIArgs(t, plc.URL, false, &providerCalls)
+		for i, arg := range args {
+			if arg == "--listen" {
+				args[i+1] = address
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		done := make(chan error, 1)
+		go func() { done <- newApp().Run(ctx, args) }()
+		defer func() {
+			cancel()
+			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		}()
+		for {
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.spacesync.getStatus", nil)
+			response, err := http.DefaultClient.Do(req)
+			known := false
+			if err == nil {
+				var status struct {
+					KnownSpaces int `json:"knownSpaces"`
+				}
+				decodeErr := json.NewDecoder(response.Body).Decode(&status)
+				_ = response.Body.Close()
+				known = decodeErr == nil && status.KnownSpaces == 1
+			}
+			if known {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("catalogue did not reach private receiver")
+			case <-time.After(time.Millisecond):
+			}
+		}
+		key, err := atcrypto.GeneratePrivateKeyP256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
+		token, err := auth.SignServiceAuth(syntax.DID(did), "did:web:app.example#space-sync", time.Minute, &method, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(map[string]string{"space": "at://" + did + "/space/com.example.board/test"})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/"+method.String(), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusUnauthorized || plcHits.Load() != 0 || authorityHits.Load() != 0 {
+			t.Fatalf("identity contacted loopback without opt-in: HTTP%d plc=%d authority=%d", response.StatusCode, plcHits.Load(), authorityHits.Load())
+		}
+	}()
+	runUntil(t, identityCLIArgs(t, plc.URL, true, &providerCalls), reached)
+	if plcHits.Load() == 0 || authorityHits.Load() == 0 {
+		t.Fatal("explicit opt-in did not resolve authority")
+	}
+}
+
+func TestCLIBrokerSecretRequired(t *testing.T) {
+	const message = "--broker-token-file (SPACE_SYNC_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
+	t.Setenv("SPACE_SYNC_BROKER_TOKEN_FILE", "")
+	for _, path := range []string{"", filepath.Join(t.TempDir(), "missing"), brokerFile(t, " \t\n")} {
+		args := []string{"space-sync", "--public-jetstream-url", "https://jetstream.example"}
+		if path != "" {
+			args = append(args, "--broker-token-file", path)
+		}
+		err := newApp().Run(context.Background(), args)
+		if err == nil || err.Error() != message {
+			t.Fatalf("invalid broker file error=%v", err)
+		}
+	}
+}
+
+func TestCLIRejectsPlainHTTPPrivateApp(t *testing.T) {
+	for _, root := range []string{"http://10.0.0.1", "http://192.168.1.2", "http://[fe80::1]"} {
+		if _, err := url.Parse(root); err != nil {
+			t.Fatal(err)
+		}
+		err := newApp().Run(context.Background(), []string{"space-sync", "--app-url", root, "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
+		if err == nil || !strings.Contains(err.Error(), "plain HTTP app URLs require") {
+			t.Fatalf("private HTTP app accepted: %s: %v", root, err)
+		}
+	}
+}
+
+func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
+	if os.Getenv("SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination$")
+		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("identity private proxy regression: %v\n%s", err, output)
+		}
+		return
+	}
+	var proxyHits, providerCalls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		http.Error(w, "proxy reached", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		t.Setenv(name, proxy.URL)
+	}
+	for _, name := range []string{"NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+		t.Setenv(name, "")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	err := newApp().Run(ctx, identityCLIArgs(t, "https://10.255.255.1:54321", true, &providerCalls))
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if providerCalls.Load() == 0 || proxyHits.Load() != 0 {
+		t.Fatalf("identity used environment proxy or did not reach resolution: provider=%d proxy=%d", providerCalls.Load(), proxyHits.Load())
+	}
+}
