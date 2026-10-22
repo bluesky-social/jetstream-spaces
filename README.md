@@ -1,0 +1,50 @@
+# Space Sync
+
+Space Sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
+
+Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](SPACE_SYNC_APP_GUIDE.md) for the integration details.
+
+## Requirements
+
+To run Space Sync, you need:
+
+- Go 1.27.2, or Nix for the included development shell.
+- An app configured as described in the app development guide.
+- Spaces services that support the draft APIs.
+- A private file containing the shared secret that your app accepts.
+- Access to a public Jetstream service for account updates.
+
+## Run
+
+Run the commands below from the repository root. If you use Nix, open the development shell first:
+
+```sh
+nix develop --extra-experimental-features 'nix-command flakes'
+```
+
+Start your configured app. Save its shared secret in a private file. Replace `/path/to/broker-secret` below with that file path.
+
+This example uses an app at `http://127.0.0.1:3000`:
+
+```sh
+go run ./cmd/space-sync \
+  --app-url http://127.0.0.1:3000 \
+  --broker-token-file /path/to/broker-secret \
+  --public-jetstream-url https://jetstream.us-east.bsky.network/ \
+  --listen 127.0.0.1:3002 \
+  --data-dir ./data/space-sync
+```
+
+Do not expose port 3002 to the public internet. It serves records from all configured spaces. Keep `./data/space-sync` across restarts to preserve saved records and progress.
+
+For the full list of flags, run `go run ./cmd/space-sync --help`.
+
+## Development
+
+The Nix shell includes the development tools. Run the tests from the repository root:
+
+```sh
+go test -race ./...
+```
+
+The [workflow](.github/workflows/ci.yml) lists the other commands that run on code changes.
