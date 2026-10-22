@@ -480,4 +480,4 @@ Use these entry points to study the implementation:
 | Viewer credentials and images | `lib/atproto/space-credential.ts`, `app/api/images/route.ts` |
 | Operator setup | `README.md`, `DEPLOY.md` |
 
-Adapt the app's space policy and collection schemas rather than copying Bulletin's follower rules. Keep the trust boundaries, grant lifecycle, scoped keys, and recovery invariants intact. The [Go runtime](internal/spacesync) and [Jetstream protocol documentation](third_party/jetstream/docs/README.md) provide the corresponding daemon details.
+Adapt the app's space policy and collection schemas rather than copying Bulletin's follower rules. Keep the trust boundaries, grant lifecycle, scoped keys, and recovery invariants intact. The [Go runtime](spacesync) and [Jetstream protocol documentation](third_party/jetstream/docs/README.md) provide the corresponding daemon details.

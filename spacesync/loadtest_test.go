@@ -69,7 +69,7 @@ const (
 //
 // Run on Linux, on a filesystem with room for the full archive and its metadata:
 //
-//	go test -tags loadtest -run '^TestLoad$' -timeout=0 -v ./internal/spacesync
+// go test -tags loadtest -run '^TestLoad$' -timeout=0 -v ./spacesync
 //
 // The full durable backfill can exceed the ordinary go test deadline. The
 // timeout override above is recommended, never used to reduce the population.
@@ -228,7 +228,7 @@ func TestLoad(t *testing.T) {
 // startup registers notifications for every space, and each first notified write
 // takes one verified snapshot. RSS monitoring covers the whole run.
 //
-//	go test -tags loadtest -run '^TestLoadRelayOnly$' -timeout=0 -v ./internal/spacesync
+// go test -tags loadtest -run '^TestLoadRelayOnly$' -timeout=0 -v ./spacesync
 func TestLoadRelayOnly(t *testing.T) {
 	if testing.Short() {
 		t.Fatal("unexercised prerequisite: TestLoadRelayOnly requires the full 1M-space/3M-writer population; remove -short")
