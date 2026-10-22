@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "POST_COLLECTION_NSID",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A private text post written by its space owner.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["text", "createdAt"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 1120, "maxGraphemes": 280},
+          "createdAt": {"type": "string", "format": "datetime"}
+        }
+      }
+    }
+  }
+}

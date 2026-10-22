@@ -1,0 +1,57 @@
+services:
+  app:
+    image: space-sync-demo:local
+    build:
+      context: .
+      dockerfile: demo/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DEMO_HTTP_PORT:-3000}:3000"
+    environment:
+      DEMO_LISTEN: "0.0.0.0:3000"
+      DEMO_PDS_URL: "${DEMO_PDS_URL:-https://spaces-alpha.host.bsky.network/}"
+      DEMO_PUBLIC_URL: "${DEMO_PUBLIC_URL:-https://bulletin.syndrome.rehab}"
+      DEMO_SPACE_SYNC_URL: "http://127.0.0.1:3002"
+      DEMO_BROKER_TOKEN_FILE: /run/secrets/demo-broker-token
+      DEMO_DATA_DIR: /data/demo
+      DEMO_SPACE_TYPE: "${DEMO_SPACE_TYPE:-rehab.syndrome.privatefeed}"
+      DEMO_POST_COLLECTION: "${DEMO_POST_COLLECTION:-rehab.syndrome.privatepost}"
+    volumes:
+      - demo-data:/data/demo
+    secrets:
+      - demo-broker-token
+
+  space-sync:
+    image: space-sync-demo:local
+    pull_policy: never
+    restart: unless-stopped
+    # Share app's loopback; the private daemon must not use HTTP service DNS.
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+    entrypoint: ["/usr/local/bin/space-sync"]
+    command:
+      - --app-url
+      - http://127.0.0.1:3000
+      - --listen
+      - 127.0.0.1:3002
+      - --data-dir
+      - /data/archive
+      - --broker-token-file
+      - /run/secrets/demo-broker-token
+      - --public-jetstream-url
+      - "${SPACE_SYNC_PUBLIC_JETSTREAM_URL:-https://jetstream.us-east.bsky.network/}"
+    volumes:
+      - space-sync-data:/data/archive
+    secrets:
+      - demo-broker-token
+
+volumes:
+  demo-data:
+  space-sync-data:
+
+secrets:
+  demo-broker-token:
+    file: ./.secrets/demo-broker-token

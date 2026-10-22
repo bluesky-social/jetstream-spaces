@@ -1,0 +1,66 @@
+{{define "app.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | Spaces demo</title>
+<style>
+body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.5; color: #18202a; background: #fff; }
+a { color: #164b9c; } nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; } nav form { display: inline; }
+input, textarea, button { font: inherit; } textarea { box-sizing: border-box; width: 100%; min-height: 7rem; } input[type=text] { max-width: 100%; width: 24rem; }
+button { cursor: pointer; padding: .3rem .7rem; } label { display: block; margin-top: .8rem; } article, section { border-top: 1px solid #ccc; padding: 1rem 0; } article p { white-space: pre-wrap; overflow-wrap: anywhere; }
+small, .status { color: #424c59; } .notice { background: #eef5ff; padding: .7rem; } .warning { background: #fff1d7; padding: .7rem; } code, .identity { overflow-wrap: anywhere; } .reader { border-bottom: 1px solid #ddd; padding: .7rem 0; }
+</style>
+</head>
+<body>
+<header>
+<nav aria-label="Main navigation"><a href="/">Timeline</a><a href="">Refresh this page</a>{{if .Viewer}}<a href="/authors/{{.Viewer.DID}}">Your posts</a><a href="/allowlist">Your readers</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.Viewer.CSRF}}"><button type="submit">Sign out</button></form>{{else}}<a href="/login">Sign in</a>{{end}}</nav>
+<h1>{{.Title}}</h1>
+{{if .Viewer}}<p class="identity">Signed in as {{if .Viewer.Handle}}{{.Viewer.Handle}} · {{end}}{{.Viewer.DID}}</p>{{end}}
+<p class="status">Archive: {{if .Status.Connected}}connected{{else}}waiting for a connection{{end}}. Saved event: {{.Status.Cursor}}. Refresh to load new posts.</p>
+{{if .Status.Error}}<p class="warning" role="status">{{.Status.Error}}</p>{{end}}
+</header>
+{{if .Message}}<p class="notice" role="status">{{.Message}}</p>{{end}}
+{{if .Warning}}<p class="warning" role="status">{{.Warning}}</p>{{end}}
+{{if .Rebuilding}}<p class="notice" role="status">Updating posts. All feeds pause while the app rebuilds history. You can still sign in, post, and change reader access. The pause depends on archive size. If recovery fails, feeds stay paused.</p>{{end}}
+{{if not .Viewer}}
+<p>Sign in with your PDS account to read private posts. The PDS is the service that stores your account and posts.</p>
+<p>You choose the readers for your own posts. This demo shows only posts that you can read now.</p>
+<p>Posts are not end-to-end encrypted. Your PDS and this app can read the posts that they store.</p>
+{{else}}
+{{if not .OwnSpace}}
+{{if .SpaceDeleted}}
+<p class="warning">Your demo space was permanently deleted. Its address cannot be reused.</p>
+{{else}}
+<section><h2>Create your space</h2><p>Your space holds your private text posts. Only you can write posts. You choose who can read them.</p>
+<form method="post" action="/space"><input type="hidden" name="csrf" value="{{.Viewer.CSRF}}"><button type="submit">Create my space</button></form></section>
+{{end}}
+{{end}}
+{{if .Allowlist}}
+<section><h2>Reader access</h2>
+<p>The app asks your PDS for the current member list each time someone reads your posts. Keep your app sign-in active.</p>
+{{if .OwnSpace}}
+<form method="post" action="/allowlist/add"><input type="hidden" name="csrf" value="{{.Viewer.CSRF}}"><label for="reader">Reader handle or DID</label><input id="reader" type="text" name="reader" required maxlength="2048" autocomplete="off" placeholder="alice.example or did:plc:..."><button type="submit">Allow reader</button></form>
+<p>Readers can read all archived posts in your space. Readers cannot write posts.</p>
+<p>A local block stops this app from serving posts to a reader. It stays after an uncertain change on the PDS. Allow the reader again to clear it.</p>
+{{range .Members}}<div class="reader"><p class="identity">{{.DID}}</p><p>PDS read access: {{if .Read}}yes{{else}}no{{end}}. PDS write access: {{if .Write}}yes{{else}}no{{end}}. Local block: {{if .Denied}}yes{{else}}no{{end}}.</p>
+{{if .Write}}<p class="warning">This member has write access on the PDS. Allow them again to replace it with reader-only access, or remove them.</p>{{end}}
+<form method="post" action="/allowlist/remove"><input type="hidden" name="csrf" value="{{$.Viewer.CSRF}}"><input type="hidden" name="reader" value="{{.DID}}"><button type="submit">Remove reader</button></form>
+{{if .Denied}}<form method="post" action="/allowlist/add"><input type="hidden" name="csrf" value="{{$.Viewer.CSRF}}"><input type="hidden" name="reader" value="{{.DID}}"><button type="submit">Allow reader again</button></form>{{end}}
+</div>{{else}}<p>You have no other members or local blocks.</p>{{end}}
+{{end}}
+</section>
+{{else}}
+{{if .OwnSpace}}<section><h2>Write a post</h2><form method="post" action="/posts"><input type="hidden" name="csrf" value="{{.Viewer.CSRF}}"><label for="text">Post text, up to 280 characters</label><textarea id="text" name="text" required></textarea><button type="submit">Post to my space</button></form><p><small>The archive loads changes after the PDS accepts them. Refresh this page to see them.</small></p></section>{{end}}
+{{if not .Rebuilding}}
+{{if .Author}}<section><h2>{{if .Author.Handle}}{{.Author.Handle}}{{else}}Author{{end}}</h2><p class="identity">{{.Author.Owner}}</p></section>{{end}}
+{{if .Spaces}}<section><h2>Authors you can read</h2><ul>{{range .Spaces}}<li><a href="/authors/{{.Owner}}">{{if .Handle}}{{.Handle}}{{else}}{{.Owner}}{{end}}</a></li>{{end}}</ul></section>{{end}}
+<section><h2>Archived posts</h2><p>Showing up to 100 posts. Access to a past post can end when its author removes you.</p>
+{{range .Posts}}<article><a class="identity" href="/authors/{{.DID}}">{{if .Handle}}{{.Handle}}{{else}}{{.DID}}{{end}}</a> <small><time datetime="{{.CreatedAt}}">{{.CreatedAt}}</time></small><p>{{.Text}}</p>
+{{if .CanDelete}}<form method="post" action="/posts/delete"><input type="hidden" name="csrf" value="{{$.Viewer.CSRF}}"><input type="hidden" name="space" value="{{.Space}}"><input type="hidden" name="rkey" value="{{.Rkey}}"><button type="submit">Delete post</button></form>{{end}}</article>{{else}}<p>No posts are available. If you expect a post, refresh after the archive receives it.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}
+</body>
+</html>{{end}}

@@ -1,0 +1,7 @@
+**/.git
+**/.secrets
+/data
+**/.env
+**/.env.*
+**/*.env
+/run.sh

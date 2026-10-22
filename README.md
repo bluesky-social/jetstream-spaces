@@ -4,6 +4,8 @@ Space Sync is a service for apps that use AT Protocol Spaces. It reads records w
 
 Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](SPACE_SYNC_APP_GUIDE.md) for the integration details.
 
+The [Go demo app](demo/README.md) provides private text posts with author-approved readers. Configure it to use an existing Spaces-capable PDS.
+
 ## Requirements
 
 To run Space Sync, you need:
@@ -48,3 +50,5 @@ go test -race ./...
 ```
 
 The [workflow](.github/workflows/ci.yml) lists the other commands that run on code changes.
+
+The Indigo dependency in `go.mod` uses a fixed commit from [Spaces PR #1521](https://github.com/bluesky-social/indigo/pull/1521).

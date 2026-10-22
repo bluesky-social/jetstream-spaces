@@ -211,6 +211,11 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 		}
 		return false
 	})
+	// Stream rows can arrive before Apply publishes the source head. Finish the
+	// notification before testing reconciliation of an unchanged writer.
+	if err := manager.drainReceipts(ctx, relaySink(manager)); err != nil {
+		t.Fatal(err)
+	}
 	if repoCalls, _, _ := f.counts(); repoCalls != 2 {
 		t.Fatalf("later notified write was not one oplog read: repo calls=%d", repoCalls)
 	}
