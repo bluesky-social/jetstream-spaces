@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
+	"github.com/coder/websocket"
 	"github.com/jcalabro/atmos/cbor"
 )
 
@@ -621,6 +623,24 @@ func TestProjectionMalformedProtocolDoesNotAdvanceCursor(t *testing.T) {
 	}
 	if projectionTemporary(io.ErrUnexpectedEOF) {
 		t.Fatal("malformed record EOF would be retried forever")
+	}
+}
+
+func TestProjectionRetriesLiveTailReconnectErrors(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("jetstream: live tail reconnecting: read: %w", io.ErrUnexpectedEOF),
+		fmt.Errorf("jetstream: live tail reconnecting: %w", websocket.CloseError{Code: websocket.StatusAbnormalClosure}),
+		fmt.Errorf("jetstream: live tail reconnecting: %w", errors.New("dial: connection reset")),
+	} {
+		if !projectionTemporary(err) {
+			t.Fatalf("recoverable live-tail reconnect was treated as fatal: %v", err)
+		}
+	}
+	if projectionTemporary(io.ErrUnexpectedEOF) {
+		t.Fatal("bare decoder EOF must remain fatal")
+	}
+	if !projectionTemporary(websocket.CloseError{Code: websocket.StatusAbnormalClosure}) {
+		t.Fatal("abnormal websocket closure must be retried")
 	}
 }
 

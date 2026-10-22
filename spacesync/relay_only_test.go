@@ -195,9 +195,15 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	if err := commit.Sign(ref, repo.did, repo.key); err != nil {
 		t.Fatal(err)
 	}
+	// getRepo must stay consistent with listRepos after the fixture advances:
+	// a retried refresh may legitimately fall back from the oplog to a snapshot.
+	car, _ := snapshotFixtureAt(t, ref, repo.did, repo.key, []fixtureRecord{
+		{collection: syntax.NSID(repo.collection), rkey: "same", data: repo.record},
+		{collection: syntax.NSID(repo.collection), rkey: "second", data: second},
+	}, rev2)
 	f.mu.Lock()
 	f.repoOps[ref] = map[string]any{"ops": []any{map[string]any{"rev": rev2.String(), "collection": repo.collection, "rkey": "second", "cid": secondCID.String(), "prev": nil, "value": json.RawMessage(raw)}}, "commit": commit}
-	repo.rev, repo.hash = rev2.String(), digest.Sum256()
+	repo.car, repo.rev, repo.hash = car, rev2.String(), digest.Sum256()
 	f.mu.Unlock()
 	controlPlaneWrite(t, ctx, manager, runtime.Addr(), ref, repo.did, f.authorityKey, rev2.String(), second)
 	relayEvents(t, ctx, runtime, last, func(seen []jetstream.Event) bool {

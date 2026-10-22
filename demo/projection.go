@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
+	"fmt"
 	"math"
 	"net"
 	"strings"
@@ -24,11 +24,12 @@ import (
 const projectionUnavailableMessage = "Updates are temporarily unavailable. The app will retry automatically."
 
 func projectionTemporary(err error) bool {
-	// A decoder's unexpected EOF is not proof of a temporary source outage.
-	// The pinned SDK exposes live reconnects only through this wrapper. Limit
-	// EOF retries to a WebSocket read, never a truncated archive or record.
-	if strings.HasPrefix(err.Error(), "jetstream: live tail reconnecting: read: ") &&
-		(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+	// Live-tail reconnect churn is recoverable by contract: the SDK only
+	// surfaces this prefix for dial/read failures and keeps retrying, while
+	// terminal errors (bad cursor, invalid request) are returned separately.
+	// Treat every reconnect, not just EOF, as temporary; an abnormal WebSocket
+	// close (1006) is the common form on flaky networks.
+	if strings.HasPrefix(err.Error(), "jetstream: live tail reconnecting: ") {
 		return true
 	}
 	var responseError *xrpc.Error
@@ -40,7 +41,7 @@ func projectionTemporary(err error) bool {
 		return true
 	}
 	switch websocket.CloseStatus(err) {
-	case websocket.StatusNormalClosure, websocket.StatusGoingAway, websocket.StatusNoStatusRcvd,
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway, websocket.StatusNoStatusRcvd, websocket.StatusAbnormalClosure,
 		websocket.StatusInternalError, websocket.StatusServiceRestart, websocket.StatusTryAgainLater, websocket.StatusBadGateway:
 		return true
 	}
@@ -237,7 +238,7 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 		// Never let the SDK skip a failed archive block. Retry only recognized transport failures,
 		// always from the last committed event. Decode/protocol failures stop the projection.
 		if streamErr != nil && !projectionTemporary(streamErr) {
-			return errors.New("archive protocol or data is invalid; synchronization requires operator attention")
+			return fmt.Errorf("archive protocol or data is invalid; synchronization requires operator attention: %w", streamErr)
 		}
 		a.projectionState(cursor, false, projectionUnavailableMessage)
 		select {
