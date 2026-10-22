@@ -186,6 +186,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			runtime, sink, stop = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, restarted.Routes(), testSource{
 				start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 				bootstrap: func(context.Context, *archive.Sink) error { return nil },
+				close:     restarted.Close,
 			})
 			assertWithdrawalServing(t, ctx, runtime, http.StatusServiceUnavailable)
 			// Create a real on-disk stage after Start clears crash leftovers, so

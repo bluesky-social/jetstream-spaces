@@ -248,6 +248,7 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 	runtime, sink, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
 		start:     func(state *archive.State) error { return m.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
+		close:     m.Close,
 	})
 	method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
 	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, signer)

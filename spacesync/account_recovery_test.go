@@ -20,6 +20,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/coder/websocket"
 )
 
 // Admission fixtures supply genuine public receipts; confirmation, durable
@@ -181,6 +182,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 	runtime, sink, stop = launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
+		close:     restarted.Close,
 	})
 	assertWithdrawalServing(t, ctx, runtime, http.StatusServiceUnavailable)
 	if err := restarted.waitAccountReady(ctx); err != nil {
@@ -449,6 +451,7 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 	_, sink, stop := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
+		close:     restarted.Close,
 	})
 	if err := restarted.waitAccountReady(ctx); err != nil {
 		t.Fatal(err)
@@ -564,5 +567,48 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 	}
 	if pending, err := m.state.Scan([]byte("source/account/receipt/")); err != nil || len(pending) != 0 {
 		t.Fatalf("superseded hosting signal remained pending: count=%d err=%v", len(pending), err)
+	}
+}
+
+func TestRuntimeCloseStopsAccountSubscription(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connected := make(chan struct{})
+	disconnected := make(chan struct{})
+	var connectOnce, disconnectOnce sync.Once
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/network.bsky.jetstream.subscribeEvents" {
+			http.NotFound(w, r)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		connectOnce.Do(func() { close(connected) })
+		_, _, _ = conn.Read(ctx)
+		disconnectOnce.Do(func() { close(disconnected) })
+	}))
+	t.Cleanup(public.Close)
+	m := accountFixtureManager(t, identity.NewMockDirectory(), public.URL, t.TempDir())
+	_, _, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
+		start:     func(state *archive.State) error { return m.Start(ctx, state) },
+		bootstrap: func(context.Context, *archive.Sink) error { return nil },
+		close:     m.Close,
+	})
+	select {
+	case <-connected:
+	case <-ctx.Done():
+		t.Fatal("account subscription did not connect")
+	}
+	stop()
+	select {
+	case <-disconnected:
+		if err := ctx.Err(); err != nil {
+			t.Fatal("account subscription stopped only when the test context expired")
+		}
+	case <-ctx.Done():
+		t.Fatal("runtime closed its database without stopping the account subscription")
 	}
 }

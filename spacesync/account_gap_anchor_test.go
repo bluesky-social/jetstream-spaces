@@ -313,6 +313,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 	runtime, sink, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
 		start:     func(state *archive.State) error { return next.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
+		close:     next.Close,
 	})
 	if err := next.waitAccountReady(ctx); err != nil {
 		t.Fatal(err)

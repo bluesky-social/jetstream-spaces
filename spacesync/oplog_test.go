@@ -27,10 +27,12 @@ import (
 
 // testSource supplies only the archive lifecycle seam; the exercised network,
 // signature/index verification, staged rows, Pebble and ledger are production.
+// Sources that start a Manager must close it before the archive closes its store.
 type testSource struct {
 	start     func(*archive.State) error
 	bootstrap func(context.Context, *archive.Sink) error
 	run       func(context.Context, *archive.Sink) error
+	close     func() error
 }
 
 func (s testSource) Start(_ context.Context, state *archive.State) error { return s.start(state) }
@@ -45,7 +47,12 @@ func (s testSource) Run(ctx context.Context, sink *archive.Sink) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (s testSource) Close() error { return nil }
+func (s testSource) Close() error {
+	if s.close != nil {
+		return s.close()
+	}
+	return nil
+}
 
 func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 	for _, mode := range []string{"incremental", "newer-final-value-repairs", "truncated-repair-keeps-head-and-receipt"} {
