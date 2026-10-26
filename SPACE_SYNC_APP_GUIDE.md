@@ -6,6 +6,61 @@ The example app hosts boards with the space type `com.example.board`. Its users 
 
 The host interfaces are defined in the [space-sync lexicons](lexicons/network/bsky/spacesync). The [operating reference](HACKING.md#app-wide-spaces-archive) covers daemon configuration and protocol details. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
 
+## Go integration with appserver
+
+Go apps can import `github.com/bluesky-social/space-sync/appserver` instead of implementing the host HTTP protocol themselves. The package provides catalogue pagination, broker authentication, authorization responses, signed notification checks, and notification forwarding. It also sends new-space hints to the private daemon. It does not open listeners or start background work.
+
+Keep your existing OAuth implementation and database. Supply an `appserver.Catalogue` and an `appserver.Authorizer` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/sync.go) show this boundary with SQLite and Indigo OAuth.
+
+In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `catalogue` and `authorizeSync` are your app adapters. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
+
+```go
+import "github.com/bluesky-social/space-sync/appserver"
+
+syncServer, err := appserver.New(appserver.Config{
+	SyncURL:             syncURL,
+	NotificationService: notificationService,
+	BrokerSecret:        brokerSecret,
+	Catalogue:           catalogue,
+	Authorize:           authorizeSync,
+})
+if err != nil {
+	return err
+}
+syncServer.RegisterPublic(publicMux)
+syncServer.RegisterPrivate(privateMux)
+```
+
+The public router receives the two signed authority notification methods. The private router serves `listManagedSpaces` and `getAuthorization`. Catalogue requests have no built-in authentication. Keep the private router on a trusted listener or enforce equivalent access restrictions at your proxy.
+
+The catalogue adapter has two methods:
+
+```go
+ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
+IsKnownSpace(context.Context, syntax.SpaceRef) (bool, error)
+```
+
+`ListManagedSpaces` returns a consistent snapshot of current managed spaces. The package sorts a copy, checks the references, and creates a revision and page cursors. It does not change the returned slice. `IsKnownSpace` also accepts retained deletion markers so that repeated signed deletion notifications can reach the daemon.
+
+The authorizer has this signature:
+
+```go
+func(context.Context, appserver.AuthorizationRequest,
+	func(appserver.Authorization) error) error
+```
+
+Select a saved grant for the requested managed space and honor `ExcludeGrantIDs`. Check the actual granted read scope and obtain a fresh delegation. Before you respond, check the current grant generation, scope, and catalogue membership again. Include a fresh `ClientAttestation` when your OAuth client is confidential.
+
+Call the response function exactly once, in the same call, while holding your policy guard. A policy guard prevents logout or a local access change from racing the response. The package builds and writes the response before that function returns. Do not retain the function or start asynchronous work between the final checks and the response. Return its error as the final action, as the demo's `authorizeSync` does.
+
+Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `ErrUnavailable` from `appserver` for the corresponding protocol failure. The package hides other errors behind HTTP 500. Keep OAuth tokens, private client keys, and sessions in the app. An `appserver.Authorization` contains only the delegation, grant ID, and optional client attestation.
+
+After you commit a new space to your catalogue, call `syncServer.NotifySpaceAvailable(ctx, space)`. A failed hint does not undo that commit. The method returns the failure without retrying, and the daemon's periodic checks recover missed hints. The app's normal stream consumer still receives record and lifecycle updates from the daemon.
+
+`SyncURL` must name a private root URL. Plain HTTP requires loopback. The default HTTP client ignores environment proxies, checks resolved addresses, and rejects redirects. You can supply your existing identity directory and HTTP client through `Directory` and `HTTPClient`. A supplied client is copied and still cannot follow redirects, but its transport remains your responsibility.
+
+The sections below describe the full protocol and the app-owned rules that still apply when you use this package.
+
 ## 1. Divide the work between the app and daemon
 
 A PDS is a user's Personal Data Server. A space authority controls admission to a space.
@@ -249,7 +304,7 @@ Return standard XRPC JSON errors, such as `{"error":"NoEligibleGrant"}`:
 
 An exclusion applies only to this acquisition attempt. Do not permanently disable that grant or deny it for other spaces. The authority still makes the final membership decision when it exchanges the delegation.
 
-Public clients omit `clientAttestation`. If your app needs the confidential profile, follow the [confidential-client contract](HACKING.md#optional-confidential-host-app). It requires client keys, published JWKS, and a fresh attestation bound to the authority.
+Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](demo/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
 
 Do not switch profiles just to run space-sync. The authorization server controls session lifetimes, and user revocation still ends access. Do not promise indefinite synchronization from a saved grant.
 

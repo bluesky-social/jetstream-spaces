@@ -6,34 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 )
 
 const catalogueBodyLimit = 4 << 20
 
-// App integration traffic deliberately ignores environment proxies and redirects.
-var catalogueHTTPClient = &http.Client{
-	Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: func(network, address string, _ syscall.RawConn) error {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
-		}
-		if (network != "tcp4" && network != "tcp6") || !isLocalHost(host) {
-			return errors.New("app catalogue resolved outside the allowed local network")
-		}
-		return nil
-	}}).DialContext, ForceAttemptHTTP2: true, MaxIdleConns: 10, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second},
-	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-		return errors.New("app catalogue redirects are not allowed")
-	}, Timeout: 30 * time.Second,
-}
+var catalogueHTTPClient = localnet.HTTPClient(30 * time.Second)
 
 type catalogue struct {
 	service, revision string
@@ -48,7 +32,7 @@ func fetchCatalogue(ctx context.Context, appURL string) (catalogue, error) {
 		previous := ""
 		restart := false
 		for {
-			u, err := LocalRootURL(appURL)
+			u, err := localnet.LocalRootURL(appURL)
 			if err != nil {
 				return catalogue{}, err
 			}

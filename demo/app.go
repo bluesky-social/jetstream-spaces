@@ -14,13 +14,15 @@ import (
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/spacesync"
+	"github.com/bluesky-social/space-sync/appserver"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 )
 
 type Config struct {
 	Listen              string
 	PDSURL              string
 	PublicURL           string
+	OAuthClientMode     string
 	SyncURL             string
 	BrokerTokenFile     string
 	DataDir             string
@@ -67,12 +69,18 @@ type App struct {
 	dir          identity.Directory
 	brokerSecret string
 	client       *http.Client
+	syncServer   *appserver.Server
 	policyMu     sync.RWMutex
 	syncMu       sync.RWMutex
 	syncState    SyncState
 }
 
 func (cfg *Config) validate() error {
+	mode, err := normalizeOAuthClientMode(cfg.OAuthClientMode)
+	if err != nil {
+		return err
+	}
+	cfg.OAuthClientMode = mode
 	for name, value := range map[string]*string{"PDS URL": &cfg.PDSURL, "public app URL": &cfg.PublicURL} {
 		u, err := url.Parse(*value)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(*value, "#") {
@@ -82,7 +90,7 @@ func (cfg *Config) validate() error {
 		u.Host = strings.ToLower(u.Host)
 		*value = u.String()
 	}
-	u, err := spacesync.LocalRootURL(cfg.SyncURL)
+	u, err := localnet.LocalRootURL(cfg.SyncURL)
 	if err != nil {
 		return fmt.Errorf("invalid private space-sync URL: %w", err)
 	}
@@ -133,22 +141,28 @@ func newDemoApp(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	dir := identity.DefaultDirectory()
-	oauthApp, err := newOAuth(cfg, store, dir)
+	oauthApp, err := newOAuth(ctx, cfg, store, dir)
 	if err != nil {
 		return fail(err)
 	}
-	return &App{
+	app := &App{
 		cfg: cfg, store: store, oauth: oauthApp, dir: dir,
 		brokerSecret: strings.TrimSpace(string(secret)),
 		client:       &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
-	}, nil
+	}
+	app.syncServer, err = app.newSyncServer()
+	if err != nil {
+		return fail(err)
+	}
+	return app, nil
 }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.registerAuth(mux)
 	a.registerWeb(mux)
-	a.registerSync(mux)
+	a.syncServer.RegisterPublic(mux)
+	a.syncServer.RegisterPrivate(mux)
 	mux.HandleFunc("GET /.well-known/did.json", a.serveDID)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

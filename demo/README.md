@@ -4,13 +4,15 @@ This Go app provides text posts with author-approved readers. It uses real OAuth
 
 The app stores a local view of posts. The separate space-sync daemon reads protected records and sends updates to the app. The daemon does not need an account password or its own account.
 
+The demo uses the importable [`appserver` package](../appserver) for catalogue pagination, authorization responses, signed notifications, and new-space hints. The [adapters](sync.go) keep owner selection and grant checks in the demo. OAuth, the post database, feed recovery, and viewer access remain app code. See the [Go integration guide](../SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) to use the package in another app.
+
 ## Requirements
 
-Run all commands from the repository root. You need OpenSSL, an HTTPS reverse proxy, and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose. For local Go processes, use Go 1.27.2 or the repository's Nix development shell.
+Run all commands from the repository root. You need OpenSSL and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose and create a Cloudflare Tunnel. For local Go processes, use an HTTPS reverse proxy and Go 1.27.2 or the repository's Nix development shell.
 
 Run one app process against each app database. The demo does not coordinate OAuth refresh or membership decisions across replicas. SQLite stores OAuth tokens, private keys, browser sessions, and pending sign-in state.
 
-The reverse proxy examples use `feed.example.com`. Replace it with your public app hostname. The Compose defaults below use `bulletin.syndrome.rehab`.
+The reverse proxy examples use `feed.example.com`. Replace it with your public app hostname. The Compose defaults below use `syndrome.rehab`.
 
 The public account stream does not carry private posts. The daemon reads private posts through permissions supplied by the app. See the [app development guide](../SPACE_SYNC_APP_GUIDE.md) for protocol details.
 
@@ -32,14 +34,15 @@ Do not publish port 3002 or proxy it to the internet. Its archive includes posts
 
 The app must expose these routes without an extra proxy login challenge:
 
-- `GET /oauth-client-metadata.json` publishes its OAuth client metadata.
+- `GET /oauth-client-metadata/public.json` publishes the active public client's metadata.
+- `GET /oauth-client-metadata/confidential/<public-key>.json` publishes the active confidential client's metadata.
 - `GET /oauth/callback` receives the OAuth login response.
 - `GET /.well-known/did.json` publishes its service identity.
 - `GET /lexicons/<nsid>.json` serves the configured schema JSON. It does not register the schema.
 - `POST /xrpc/com.atproto.space.notifyWrite` receives signed write notifications.
 - `POST /xrpc/com.atproto.space.notifySpaceDeleted` receives signed deletion notifications.
 
-For `https://feed.example.com`, the OAuth client ID is `https://feed.example.com/oauth-client-metadata.json`. Its callback URL is `https://feed.example.com/oauth/callback`. Both come from `--public-url`, not the private app address.
+For `https://feed.example.com`, public mode uses the client ID `https://feed.example.com/oauth-client-metadata/public.json`. Confidential mode uses `https://feed.example.com/oauth-client-metadata/confidential/<public-key>.json`. The last path segment contains the public signing key, never the private key. Both modes use the callback URL `https://feed.example.com/oauth/callback`. These addresses come from `--public-url`, not the private app address.
 
 A DID is a stable account or service identifier. For `https://feed.example.com`, the app publishes `did:web:feed.example.com#space-sync` as its notification service. The DID document points that service at the public app root. The app derives this identity from `--public-url`. There is no separate notification-service flag.
 
@@ -69,6 +72,34 @@ fi
 Keep the existing secret if the file is present. The commands do not overwrite it or change its permissions. A new file has mode `0600`. The broker secret is not a PDS password or a schema publisher credential.
 
 The repository ignores `.secrets/` and `data/`. Keep secrets, SQLite files, archive files, and backups out of source control. If you select other paths, add equivalent ignore rules before use. Keep both data sets across restarts. Coordinate secret changes and restart both processes after rotation.
+
+## OAuth client modes
+
+The demo supports public and confidential OAuth clients. Local Go processes default to confidential mode. A confidential client proves its identity with an app signing key.
+
+Public mode does not use an app signing key. To select public mode, set the environment variable before startup:
+
+```sh
+export DEMO_OAUTH_CLIENT_MODE=public
+```
+
+This variable works with local Go processes and Docker Compose. The matching app flag is `--oauth-client-mode=public`. An explicit flag takes priority over the environment variable.
+
+On the first confidential startup, the app creates a P-256 signing key in its private SQLite database. It reuses that key across restarts. Keep the app data directory or Compose app volume and protect its backups. The key is separate from the broker secret and user session keys. An invalid saved key stops startup. The app does not silently replace it or switch to public mode.
+
+If the saved confidential mode has no signing key, startup also stops. Restore the matching app database from a protected backup. Do not delete the saved key to generate a replacement.
+
+The confidential metadata response includes only the public signing key. OAuth requests use `private_key_jwt`, which authenticates the app with a signed proof. Each successful authorization response to space-sync also includes a fresh proof for the space authority. Public mode publishes no client keys and omits that proof.
+
+To change modes, stop the app, change `DEMO_OAUTH_CLIENT_MODE`, and restart the app. Use `public` to return to public mode. A mode change clears saved grants, browser sessions, and pending sign-ins. Users must sign in again. It keeps posts, spaces, membership decisions, synchronization progress, and the signing key. Restart space-sync with the app to request new authorization.
+
+Docker Compose defaults to public mode. Set `DEMO_OAUTH_CLIENT_MODE=confidential` before startup to use confidential mode with Compose.
+
+The authorization server can cache client metadata. Separate metadata URLs keep a previous mode or signing key from changing how it authenticates the current client. A confidential client's URL stays the same while its saved signing key stays the same. Only the active client's metadata URL is served. The old `/oauth-client-metadata.json` route is no longer used.
+
+The first startup after this client identity update clears existing sign-ins, pending sign-ins, and saved grants. Users must sign in again. It keeps posts, spaces, synchronization progress, and the saved signing key. Clearing local grants does not revoke tokens already issued by upstream servers. Use the account provider's controls if you need to revoke that consent.
+
+Confidential mode authenticates the app. It does not change who can read posts or add end-to-end encryption.
 
 ## Publish Lexicons before login
 
@@ -125,16 +156,34 @@ A Cloudflare tunnel or another HTTPS proxy does not register schemas. Serving JS
 
 ## Run with Docker Compose
 
-The root `compose.yaml` starts services named `app` and `space-sync`. It builds both Go programs into the `space-sync-demo:local` image. Create the broker secret above before you start them.
+The root `compose.yaml` starts services named `app`, `space-sync`, and `cloudflared`. It builds both Go programs into the `space-sync-demo:local` image. The tunnel uses `cloudflare/cloudflared:2026.10.0`. Create the broker secret above before startup.
 
-Compose uses a snapshot of the deployment values in `run.sh`, plus the requested `rehab.syndrome` schema names. It does not source or execute `run.sh`. That script ends with `go run`, so do not execute it to load Compose configuration.
+Compose sets its own deployment values. It does not source or execute `run.sh`. That script ends with `go run`, so do not execute it to load Compose configuration.
+
+Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). In Cloudflare, add these published application routes in this order:
+
+| Order | Hostname | Path | Service |
+| --- | --- | --- | --- |
+| 1 | `syndrome.rehab` | `^/xrpc/network\.bsky\.spacesync\..*` | `http_status:404` |
+| 2 | `syndrome.rehab` | All paths | `http://app:3000` |
+
+The first rule blocks the app's private integration routes. Do not omit it. Cloudflare supports the [HTTP status service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/) for this rule. If you override `DEMO_PUBLIC_URL`, use its hostname in both rules. Do not add a login challenge to the public routes listed above.
+
+Export the tunnel token before startup:
+
+```sh
+export CLOUDFLARE_TUNNEL_TOKEN='<your tunnel token>'
+```
+
+Compose rejects an unset or empty `CLOUDFLARE_TUNNEL_TOKEN` before it starts any service. This token is not the broker secret or a Cloudflare API key. Keep it out of source control. Compose starts the tunnel connector, but it does not create the tunnel or change its DNS or published routes.
 
 Export any overrides before startup, or put them in a repository-root `.env` file. Exported shell values take priority over `.env` values. Compose accepts these deployment overrides:
 
 | Environment variable | Compose default |
 | --- | --- |
 | `DEMO_PDS_URL` | `https://spaces-alpha.host.bsky.network/` |
-| `DEMO_PUBLIC_URL` | `https://bulletin.syndrome.rehab` |
+| `DEMO_PUBLIC_URL` | `https://syndrome.rehab` |
+| `DEMO_OAUTH_CLIENT_MODE` | `public` |
 | `DEMO_SPACE_TYPE` | `rehab.syndrome.privatefeed` |
 | `DEMO_POST_COLLECTION` | `rehab.syndrome.privatepost` |
 | `SPACE_SYNC_PUBLIC_JETSTREAM_URL` | `https://jetstream.us-east.bsky.network/` |
@@ -142,32 +191,34 @@ Export any overrides before startup, or put them in a repository-root `.env` fil
 
 The PDS and public app URLs must be HTTPS roots without a port, credentials, a path, a query, or a fragment. Keep `DEMO_PUBLIC_URL` set to the public HTTPS hostname, not the private proxy target. Namespace changes require matching publication and separate data as described above.
 
+If saved app data uses the previous hostname, keep that project and its volumes unchanged. Start this hostname with a separate Compose project and a free host port. The app rejects a public URL that differs from its saved configuration.
+
 If an existing `go run` process uses host port 3000, stop that process yourself before you start Compose. To keep it running, select another host port first:
 
 ```sh
 export DEMO_HTTP_PORT=3001
 ```
 
-Point the existing tunnel or reverse proxy at `http://127.0.0.1:3001` if you select that override. Otherwise, keep its target at `http://127.0.0.1:3000`. Keep the private route block from the proxy example above. Compose does not create or change your tunnel.
+`DEMO_HTTP_PORT` changes only the host port. Keep the Cloudflare service URL at `http://app:3000`, even if you change that port. Do not use `127.0.0.1` as the tunnel target because `cloudflared` runs in its own container. Keep the private route block in Cloudflare.
 
-Start both containers from the repository root:
+Start all three containers from the repository root:
 
 ```sh
 docker compose up --build -d
-docker compose logs -f app space-sync
+docker compose logs -f app space-sync cloudflared
 ```
 
-Use the same overrides for later Compose commands. Open the public HTTPS app URL only after you finish Lexicon publication. New Compose data requires a new login.
+Keep the tunnel token and the same overrides set for later Compose commands. Open the public HTTPS app URL only after you finish Lexicon publication. New Compose data requires a new login.
 
 The app listens on `0.0.0.0:3000` inside its container. Compose publishes only `127.0.0.1:${DEMO_HTTP_PORT:-3000}:3000` on the host. The daemon uses `network_mode: service:app`, so both processes share the app container's loopback network. The app reaches the daemon at `http://127.0.0.1:3002`. The daemon listens only on `127.0.0.1:3002` and reaches the app at `http://127.0.0.1:3000`. Do not publish port 3002 or expose the aggregate archive through your proxy.
 
-Both services mount `.secrets/demo-broker-token` read-only at `/run/secrets/demo-broker-token`. The image runs as root inside each container to read the unchanged host-owned `0600` file and initialize the named volumes. Compose does not change host secret permissions or ownership. Keep the broker secret in the file, not in an environment variable.
+The app and daemon mount `.secrets/demo-broker-token` read-only at `/run/secrets/demo-broker-token`. Their image runs as root to read the unchanged host-owned `0600` file and initialize the named volumes. Compose does not change host secret permissions or ownership. Keep the broker secret in the file, not in an environment variable. Only `cloudflared` receives the tunnel token. It does not mount the broker secret or either data volume.
 
 Compose creates two persistent named volumes. The `demo-data` volume mounts at `/data/demo` for app state. The `space-sync-data` volume mounts at `/data/archive` for the daemon archive. Docker prefixes these names with the Compose project name. These volumes start with separate state and do not mount or migrate your existing `data/` directories.
 
 Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. For a different namespace or other bound configuration, use a separate project with `docker compose -p another-feed up --build -d`. Select a free host port or stop the old project first. Keep the original volumes for their original configuration.
 
-Stop both containers without deleting their data:
+Stop all three containers without deleting their data:
 
 ```sh
 docker compose stop
@@ -185,7 +236,7 @@ Create private data directories and set the app configuration:
 umask 077
 mkdir -p data/demo data/demo-space-sync
 export DEMO_PDS_URL='https://spaces-alpha.host.bsky.network/'
-export DEMO_PUBLIC_URL='https://bulletin.syndrome.rehab'
+export DEMO_PUBLIC_URL='https://syndrome.rehab'
 export DEMO_BROKER_TOKEN_FILE="$PWD/.secrets/demo-broker-token"
 export DEMO_SPACE_TYPE='rehab.syndrome.privatefeed'
 export DEMO_POST_COLLECTION='rehab.syndrome.privatepost'
@@ -200,6 +251,7 @@ All app flags have environment equivalents. An explicit flag takes priority over
 | `--listen` | `DEMO_LISTEN` | `127.0.0.1:3000` |
 | `--pds-url` | `DEMO_PDS_URL` | Required |
 | `--public-url` | `DEMO_PUBLIC_URL` | Required |
+| `--oauth-client-mode` | `DEMO_OAUTH_CLIENT_MODE` | `confidential` |
 | `--space-sync-url` | `DEMO_SPACE_SYNC_URL` | `http://127.0.0.1:3002` |
 | `--broker-token-file` | `DEMO_BROKER_TOKEN_FILE` | Required |
 | `--data-dir` | `DEMO_DATA_DIR` | `./data/demo` |
@@ -250,7 +302,7 @@ The pages use these routes:
 
 The allowlist controls native space membership. Both read and write policies use the native member list. The owner has read and write access. Approved readers have read access only. Adding a reader does not permit that reader to post in the author's space.
 
-The `com.atproto.simplespace.defs#open` app-access policy permits this public OAuth client. It does not permit public access to posts. Native membership still controls read and write access.
+The `com.atproto.simplespace.defs#open` app-access policy permits this app in either OAuth mode. It does not permit public access to posts. Native membership still controls read and write access.
 
 Before it serves posts, the app reads the space authority's current member list through the owner's saved OAuth grant. A grant is saved user consent and its credentials. If the owner grant is unavailable or the app cannot establish permission, it withholds the posts.
 

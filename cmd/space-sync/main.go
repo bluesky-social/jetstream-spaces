@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream/archive"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/bluesky-social/space-sync/spacesync"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/urfave/cli/v3"
@@ -66,15 +66,15 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
-	appURL, err := spacesync.LocalRootURL(cmd.String("app-url"))
+	appURL, err := localnet.LocalRootURL(cmd.String("app-url"))
 	if err != nil {
 		return fmt.Errorf("invalid --app-url: %w", err)
 	}
-	if err := spacesync.ValidateLocalListen(cmd.String("listen")); err != nil {
+	if err := localnet.ValidateLocalListen(cmd.String("listen")); err != nil {
 		return fmt.Errorf("invalid --listen: %w", err)
 	}
 	if address := cmd.String("debug-listen"); address != "" {
-		if err := spacesync.ValidateLocalListen(address); err != nil {
+		if err := localnet.ValidateLocalListen(address); err != nil {
 			return fmt.Errorf("invalid --debug-listen: %w", err)
 		}
 	}
@@ -93,7 +93,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Duration("full-inventory-interval") <= 0 {
 		return fmt.Errorf("--full-inventory-interval must be positive")
 	}
-	publicURL, err := rootURL(cmd.String("public-jetstream-url"))
+	publicURL, err := localnet.RootURL(cmd.String("public-jetstream-url"))
 	if err != nil {
 		return fmt.Errorf("invalid --public-jetstream-url: %w", err)
 	}
@@ -121,7 +121,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	base.HTTPClient = *client
 	base.PLCClient = client
 	if configured := cmd.String("plc-url"); configured != "" {
-		plcURL, err := rootURL(configured)
+		plcURL, err := localnet.RootURL(configured)
 		if err != nil {
 			return fmt.Errorf("invalid --plc-url: %w", err)
 		}
@@ -167,13 +167,4 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 		runErr = nil
 	}
 	return errors.Join(runErr, closeErr)
-}
-
-func rootURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, fmt.Errorf("expected an absolute root http or https URL without credentials, query, or fragment")
-	}
-	u.Path = ""
-	return u, nil
 }

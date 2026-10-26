@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 )
 
 // AuthorizationRequest describes one attempt to choose an eligible host-app grant.
@@ -56,7 +57,7 @@ func NewHTTPAuthorizationSource(appURL *url.URL, brokerToken string) (Authorizat
 	if appURL == nil {
 		return nil, errors.New("spacesync: app URL is required")
 	}
-	root, err := LocalRootURL(appURL.String())
+	root, err := localnet.LocalRootURL(appURL.String())
 	if err != nil {
 		return nil, err
 	}

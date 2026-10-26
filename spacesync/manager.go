@@ -24,6 +24,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -118,13 +119,13 @@ func New(opts Options) (*Manager, error) {
 	if opts.Authorization == nil {
 		return nil, errors.New("host-app authorization source is required")
 	}
-	if _, err := LocalRootURL(opts.AppURL); err != nil {
+	if _, err := localnet.LocalRootURL(opts.AppURL); err != nil {
 		return nil, fmt.Errorf("invalid app URL: %w", err)
 	}
 	if opts.PublicJetstreamURL == "" {
 		return nil, errors.New("canonical public Jetstream account endpoint is required")
 	}
-	if _, err := rootURL(opts.PublicJetstreamURL); err != nil {
+	if _, err := localnet.RootURL(opts.PublicJetstreamURL); err != nil {
 		return nil, fmt.Errorf("invalid public Jetstream URL: %w", err)
 	}
 	if opts.Service != "" {

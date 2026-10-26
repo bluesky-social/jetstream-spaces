@@ -80,6 +80,11 @@ func authTestData(t *testing.T) oauth.ClientSessionData {
 
 func authTestPending(t *testing.T, s *Store, sd oauth.ClientSessionData) (context.Context, string, string) {
 	t.Helper()
+	// These fixtures create consent directly for the public client unless a
+	// confidential client already bound this store to its own identity.
+	if _, err := s.DB.Exec(`INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)`, oauthClientIDSetting, "https://app.example/oauth-client-metadata/public.json"); err != nil {
+		t.Fatal(err)
+	}
 	browser := authTestToken(t)
 	cookie := authTestToken(t)
 	csrf := authTestToken(t)
@@ -114,13 +119,15 @@ func authTestConsent(t *testing.T, s *Store, sd oauth.ClientSessionData) (Grant,
 
 func authTestApp(t *testing.T, s *Store) *App {
 	t.Helper()
-	cfg := Config{PDSURL: "https://pds.example", PublicURL: "https://app.example", SpaceType: "com.example.privatefeed", PostCollection: "com.example.privatepost"}
+	cfg := Config{PDSURL: "https://pds.example", PublicURL: "https://app.example", OAuthClientMode: "public", SpaceType: "com.example.privatefeed", PostCollection: "com.example.privatepost", SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync"}
 	dir := identity.NewMockDirectory()
-	oauthApp, err := newOAuth(cfg, s, dir)
+	oauthApp, err := newOAuth(context.Background(), cfg, s, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &App{cfg: cfg, store: s, oauth: oauthApp, dir: dir}
+	app := &App{cfg: cfg, store: s, oauth: oauthApp, dir: dir, brokerSecret: "test-broker"}
+	configureSyncTestServer(t, app)
+	return app
 }
 
 func TestAuthConsentSurvivesRestartAndBrowserExpiry(t *testing.T) {
@@ -618,23 +625,33 @@ func TestAuthPendingLoginCannotRestoreConsentDuringLogout(t *testing.T) {
 }
 
 func TestAuthLoginDiscoversConfiguredPDSAndCompletesBoundCallback(t *testing.T) {
-	s, _ := authTestStore(t)
-	app := authTestApp(t, s)
-	did := authTestData(t).AccountDID
-	app.dir.(*identity.MockDirectory).Insert(identity.Identity{
-		DID: did, Handle: "user.example", Services: map[string]identity.ServiceEndpoint{
-			"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: app.cfg.PDSURL},
-		},
-	})
-	var state string
-	var discovered atomic.Int32
-	transport := authTestTransport(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.String() {
-		case "https://pds.example/.well-known/oauth-protected-resource":
-			discovered.Add(1)
-			return authTestResponse(`{"authorization_servers":["https://auth.example"]}`), nil
-		case "https://auth.example/.well-known/oauth-authorization-server":
-			return authTestResponse(`{
+	for _, mode := range []string{"public", "confidential"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _ := authTestStore(t)
+			app := clientModeTestApp(t, s, mode)
+			did := authTestData(t).AccountDID
+			app.dir.(*identity.MockDirectory).Insert(identity.Identity{
+				DID: did, Handle: "user.example", Services: map[string]identity.ServiceEndpoint{
+					"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: app.cfg.PDSURL},
+				},
+			})
+			metadata, _ := clientModeMetadata(t, app)
+			var pub atcrypto.PublicKey
+			if mode == "confidential" {
+				pub = clientModePublicKey(t, metadata)
+			} else if metadata.JWKS != nil {
+				t.Fatal("public client metadata published a key")
+			}
+			var state string
+			var discovered atomic.Int32
+			usedAssertions := map[string]bool{}
+			transport := authTestTransport(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.String() {
+				case "https://pds.example/.well-known/oauth-protected-resource":
+					discovered.Add(1)
+					return authTestResponse(`{"authorization_servers":["https://auth.example"]}`), nil
+				case "https://auth.example/.well-known/oauth-authorization-server":
+					return authTestResponse(`{
 "issuer":"https://auth.example","authorization_endpoint":"https://auth.example/authorize",
 "token_endpoint":"https://auth.example/token","pushed_authorization_request_endpoint":"https://auth.example/par",
 "response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],
@@ -642,79 +659,94 @@ func TestAuthLoginDiscoversConfiguredPDSAndCompletesBoundCallback(t *testing.T) 
 "token_endpoint_auth_signing_alg_values_supported":["ES256"],"scopes_supported":["atproto"],
 "authorization_response_iss_parameter_supported":true,"require_pushed_authorization_requests":true,
 "dpop_signing_alg_values_supported":["ES256"],"client_id_metadata_document_supported":true}`), nil
-		case "https://auth.example/par":
-			if err := r.ParseForm(); err != nil {
-				t.Fatal(err)
-			}
-			state = r.PostForm.Get("state")
-			if state == "" || r.PostForm.Get("code_challenge_method") != "S256" || r.Header.Get("DPoP") == "" {
-				t.Fatal("SDK did not send state, PKCE, and DPoP")
-			}
-			return authTestResponse(`{"request_uri":"urn:test:request","expires_in":600}`), nil
-		case "https://auth.example/token":
-			body, _ := json.Marshal(map[string]string{
-				"access_token": "round-trip-test-access", "refresh_token": "round-trip-test-refresh", "sub": did.String(), "scope": "atproto",
+				case "https://auth.example/par":
+					if err := r.ParseForm(); err != nil {
+						t.Fatal(err)
+					}
+					state = r.PostForm.Get("state")
+					if state == "" || r.PostForm.Get("code_challenge_method") != "S256" || r.Header.Get("DPoP") == "" {
+						t.Fatal("SDK did not send state, PKCE, and DPoP")
+					}
+					if mode == "confidential" {
+						clientModeVerifyAssertion(t, r, app.oauth.Config.ClientID, "https://auth.example", "https://auth.example/par", pub, usedAssertions)
+					} else {
+						clientModeRequireNoAssertion(t, r)
+					}
+					return authTestResponse(`{"request_uri":"urn:test:request","expires_in":600}`), nil
+				case "https://auth.example/token":
+					if mode == "confidential" {
+						clientModeVerifyAssertion(t, r, app.oauth.Config.ClientID, "https://auth.example", "https://auth.example/token", pub, usedAssertions)
+					} else {
+						clientModeRequireNoAssertion(t, r)
+					}
+					body, _ := json.Marshal(map[string]string{
+						"access_token": "round-trip-test-access", "refresh_token": "round-trip-test-refresh", "sub": did.String(), "scope": "atproto",
+					})
+					return authTestResponse(string(body)), nil
+				default:
+					t.Fatalf("OAuth followed an unexpected target: %s", r.URL.Host)
+					return nil, errors.New("unexpected OAuth target")
+				}
 			})
-			return authTestResponse(string(body)), nil
-		default:
-			t.Fatalf("OAuth followed an unexpected target: %s", r.URL.Host)
-			return nil, errors.New("unexpected OAuth target")
-		}
-	})
-	app.oauth.Client.Transport = transport
-	app.oauth.Resolver.Client.Transport = transport
-	request := httptest.NewRequest(http.MethodGet, "https://app.example/login?identifier=https://untrusted.example", nil)
-	response := httptest.NewRecorder()
-	app.login(response, request)
-	if response.Code != http.StatusSeeOther || discovered.Load() != 1 {
-		t.Fatalf("login did not discover the configured PDS: status=%d", response.Code)
-	}
-	redirect, err := url.Parse(response.Header().Get("Location"))
-	if err != nil || redirect.Host != "auth.example" || redirect.Query().Get("request_uri") != "urn:test:request" {
-		t.Fatal("login did not redirect through the discovered authorization server")
-	}
-	var browserCookie *http.Cookie
-	for _, cookie := range response.Result().Cookies() {
-		if cookie.Name == oauthCookieName {
-			browserCookie = cookie
-		}
-	}
-	if browserCookie == nil || !browserCookie.Secure || !browserCookie.HttpOnly || browserCookie.SameSite != http.SameSiteLaxMode {
-		t.Fatal("login did not set a protected browser-binding cookie")
-	}
-	callbackURL := "https://app.example/oauth/callback?" + url.Values{"state": {state}, "iss": {"https://auth.example"}, "code": {"round-trip-test-code"}}.Encode()
-	request = httptest.NewRequest(http.MethodGet, callbackURL, nil)
-	request.AddCookie(browserCookie)
-	response = httptest.NewRecorder()
-	app.oauthCallback(response, request)
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("bound OAuth callback did not finish: status=%d", response.Code)
-	}
-	var sessionCookie *http.Cookie
-	for _, cookie := range response.Result().Cookies() {
-		if cookie.Name == sessionCookieName {
-			sessionCookie = cookie
-		}
-	}
-	if sessionCookie == nil || sessionCookie.Value == state {
-		t.Fatal("callback did not create a separate opaque browser session")
-	}
-	request = httptest.NewRequest(http.MethodGet, "https://app.example/", nil)
-	request.AddCookie(sessionCookie)
-	viewer, err := app.currentViewer(request)
-	if err != nil || viewer == nil || viewer.DID != did.String() || viewer.Handle != "user.example" || viewer.CSRF == "" {
-		t.Fatalf("callback did not save the durable browser identity: %v", err)
-	}
-	grant, err := s.CurrentGrant(context.Background(), did.String())
-	if err != nil || len(grant.Scopes) != 1 || grant.Scopes[0] != "atproto" {
-		t.Fatalf("callback saved requested rather than actual granted scopes: %v", err)
-	}
-	request = httptest.NewRequest(http.MethodGet, callbackURL, nil)
-	request.AddCookie(browserCookie)
-	response = httptest.NewRecorder()
-	app.oauthCallback(response, request)
-	if response.Code != http.StatusBadRequest {
-		t.Fatal("successful callback state was reusable")
+			app.oauth.Client.Transport = transport
+			app.oauth.Resolver.Client.Transport = transport
+			request := httptest.NewRequest(http.MethodGet, "https://app.example/login?identifier=https://untrusted.example", nil)
+			response := httptest.NewRecorder()
+			app.login(response, request)
+			if response.Code != http.StatusSeeOther || discovered.Load() != 1 {
+				t.Fatalf("login did not discover the configured PDS: status=%d", response.Code)
+			}
+			redirect, err := url.Parse(response.Header().Get("Location"))
+			if err != nil || redirect.Host != "auth.example" || redirect.Query().Get("request_uri") != "urn:test:request" {
+				t.Fatal("login did not redirect through the discovered authorization server")
+			}
+			var browserCookie *http.Cookie
+			for _, cookie := range response.Result().Cookies() {
+				if cookie.Name == oauthCookieName {
+					browserCookie = cookie
+				}
+			}
+			if browserCookie == nil || !browserCookie.Secure || !browserCookie.HttpOnly || browserCookie.SameSite != http.SameSiteLaxMode {
+				t.Fatal("login did not set a protected browser-binding cookie")
+			}
+			callbackURL := "https://app.example/oauth/callback?" + url.Values{"state": {state}, "iss": {"https://auth.example"}, "code": {"round-trip-test-code"}}.Encode()
+			request = httptest.NewRequest(http.MethodGet, callbackURL, nil)
+			request.AddCookie(browserCookie)
+			response = httptest.NewRecorder()
+			app.oauthCallback(response, request)
+			if response.Code != http.StatusSeeOther {
+				t.Fatalf("bound OAuth callback did not finish: status=%d", response.Code)
+			}
+			var sessionCookie *http.Cookie
+			for _, cookie := range response.Result().Cookies() {
+				if cookie.Name == sessionCookieName {
+					sessionCookie = cookie
+				}
+			}
+			if sessionCookie == nil || sessionCookie.Value == state {
+				t.Fatal("callback did not create a separate opaque browser session")
+			}
+			request = httptest.NewRequest(http.MethodGet, "https://app.example/", nil)
+			request.AddCookie(sessionCookie)
+			viewer, err := app.currentViewer(request)
+			if err != nil || viewer == nil || viewer.DID != did.String() || viewer.Handle != "user.example" || viewer.CSRF == "" {
+				t.Fatalf("callback did not save the durable browser identity: %v", err)
+			}
+			grant, err := s.CurrentGrant(context.Background(), did.String())
+			if err != nil || len(grant.Scopes) != 1 || grant.Scopes[0] != "atproto" {
+				t.Fatalf("callback saved requested rather than actual granted scopes: %v", err)
+			}
+			if mode == "confidential" && len(usedAssertions) != 2 {
+				t.Fatalf("expected one fresh assertion per PAR and token request, got %d", len(usedAssertions))
+			}
+			request = httptest.NewRequest(http.MethodGet, callbackURL, nil)
+			request.AddCookie(browserCookie)
+			response = httptest.NewRecorder()
+			app.oauthCallback(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatal("successful callback state was reusable")
+			}
+		})
 	}
 }
 
@@ -902,6 +934,7 @@ func TestAuthLoginCreatesMissingSpace(t *testing.T) {
 			return authTestResponse(`{}`), nil
 		}
 	})}
+	configureSyncTestServer(t, app)
 	created, err := app.ensureOwnSpace(ctx, sd.AccountDID.String(), "alice.example")
 	if err != nil || !created {
 		t.Fatalf("missing space was not created: created=%v err=%v", created, err)

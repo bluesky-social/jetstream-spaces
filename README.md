@@ -4,6 +4,8 @@ Space Sync is a service for apps that use AT Protocol Spaces. It reads records w
 
 Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](SPACE_SYNC_APP_GUIDE.md) for the integration details.
 
+Go apps can import [`appserver`](appserver) to serve the app-side protocol through their existing OAuth sessions and database. The [Go integration section](SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) explains the adapters and public and private routes.
+
 The [Go demo app](demo/README.md) provides private text posts with author-approved readers. Configure it to use an existing Spaces-capable PDS.
 
 ## Requirements

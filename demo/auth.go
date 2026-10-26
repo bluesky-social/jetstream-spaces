@@ -19,11 +19,15 @@ import (
 const sessionCookieName = "__Host-demo-session"
 const oauthCookieName = "__Host-demo-oauth"
 
-func newOAuth(cfg Config, store *Store, dir identity.Directory) (*oauth.ClientApp, error) {
+func newOAuth(ctx context.Context, cfg Config, store *Store, dir identity.Directory) (*oauth.ClientApp, error) {
 	if _, err := syntax.ParseNSID(cfg.SpaceType); err != nil {
 		return nil, err
 	}
 	if _, err := syntax.ParseNSID(cfg.PostCollection); err != nil {
+		return nil, err
+	}
+	config, err := configureOAuthClient(ctx, store, cfg)
+	if err != nil {
 		return nil, err
 	}
 	scopes := []string{
@@ -31,9 +35,9 @@ func newOAuth(cfg Config, store *Store, dir identity.Directory) (*oauth.ClientAp
 		"space:" + cfg.SpaceType + "?authority=*&skey=self&action=read",
 		"space:" + cfg.SpaceType + "?authority=self&skey=self&collection=" + cfg.PostCollection + "&action=read_self&action=create&manage=create&manage=update",
 	}
-	config := oauth.NewPublicConfig(cfg.PublicURL+"/oauth-client-metadata.json", cfg.PublicURL+"/oauth/callback", scopes)
+	config.Scopes = scopes
 	config.UserAgent = "space-sync-demo"
-	app := oauth.NewClientApp(&config, store)
+	app := oauth.NewClientApp(config, store)
 	app.Dir = dir
 	app.Client.Timeout = 12 * time.Second
 	app.Client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
@@ -57,8 +61,13 @@ func (a *App) registerAuth(mux *http.ServeMux) {
 	mux.HandleFunc("POST /login", a.login)
 	mux.HandleFunc("GET /oauth/callback", a.oauthCallback)
 	mux.HandleFunc("POST /logout", a.logout)
-	mux.HandleFunc("GET /oauth-client-metadata.json", func(w http.ResponseWriter, r *http.Request) {
+	metadataPath := strings.TrimPrefix(a.oauth.Config.ClientID, a.cfg.PublicURL)
+	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, r *http.Request) {
 		metadata := a.oauth.Config.ClientMetadata()
+		if a.oauth.Config.IsConfidential() {
+			jwks := a.oauth.Config.PublicJWKS()
+			metadata.JWKS = &jwks
+		}
 		name := "Private feed demo"
 		metadata.ClientName = &name
 		metadata.ClientURI = &a.cfg.PublicURL

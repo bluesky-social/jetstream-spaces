@@ -10,7 +10,8 @@ services:
     environment:
       DEMO_LISTEN: "0.0.0.0:3000"
       DEMO_PDS_URL: "${DEMO_PDS_URL:-https://spaces-alpha.host.bsky.network/}"
-      DEMO_PUBLIC_URL: "${DEMO_PUBLIC_URL:-https://bulletin.syndrome.rehab}"
+      DEMO_PUBLIC_URL: "${DEMO_PUBLIC_URL:-https://syndrome.rehab}"
+      DEMO_OAUTH_CLIENT_MODE: "${DEMO_OAUTH_CLIENT_MODE:-public}"
       DEMO_SPACE_SYNC_URL: "http://127.0.0.1:3002"
       DEMO_BROKER_TOKEN_FILE: /run/secrets/demo-broker-token
       DEMO_DATA_DIR: /data/demo
@@ -47,6 +48,16 @@ services:
       - space-sync-data:/data/archive
     secrets:
       - demo-broker-token
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.0
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN to the Cloudflare Tunnel token}"
+    depends_on:
+      app:
+        condition: service_started
 
 volumes:
   demo-data:

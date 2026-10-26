@@ -8,18 +8,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jcalabro/atmos/cbor"
 )
 
@@ -44,7 +43,18 @@ func syncTestApp(t *testing.T) *App {
 			t.Fatal(err)
 		}
 	}
-	return &App{store: store, cfg: Config{PostCollection: syncTestCollection, SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync"}, brokerSecret: "test-broker"}
+	app := &App{store: store, cfg: Config{PostCollection: syncTestCollection, SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync"}, brokerSecret: "test-broker"}
+	configureSyncTestServer(t, app)
+	return app
+}
+
+func configureSyncTestServer(t *testing.T, app *App) {
+	t.Helper()
+	server, err := app.newSyncServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.syncServer = server
 }
 
 func syncTestPut(t *testing.T, seq uint64, space, did, key, text string) jetstream.Event {
@@ -442,134 +452,6 @@ func TestProjectionReplayAheadPreservesLifecycleAndCatalogue(t *testing.T) {
 	}
 }
 
-func TestSyncProviderAuthenticatesBeforeReadingBody(t *testing.T) {
-	app := syncTestApp(t)
-	r := httptest.NewRequest(http.MethodPost, "/xrpc/network.bsky.spacesync.getAuthorization", &syncUnreadableBody{t: t})
-	w := httptest.NewRecorder()
-	app.syncAuthorization(w, r)
-	if w.Code != 401 {
-		t.Fatalf("got %d", w.Code)
-	}
-}
-
-type syncUnreadableBody struct{ t *testing.T }
-
-func (body *syncUnreadableBody) Read([]byte) (int, error) {
-	body.t.Fatal("unauthenticated provider read the body")
-	return 0, io.EOF
-}
-
-func TestSyncCatalogueRevisionAndStrictPagination(t *testing.T) {
-	app := syncTestApp(t)
-	request := func(target string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, target, nil)
-		w := httptest.NewRecorder()
-		app.syncCatalogue(w, r)
-		return w
-	}
-	first := request("/xrpc/network.bsky.spacesync.listManagedSpaces?limit=1")
-	var page struct {
-		Spaces   []string `json:"spaces"`
-		Cursor   string   `json:"cursor"`
-		Revision string   `json:"revision"`
-	}
-	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
-		t.Fatal(err)
-	}
-	if first.Code != 200 || len(page.Spaces) != 1 || page.Cursor == "" {
-		t.Fatal("catalogue did not paginate")
-	}
-	second := request("/xrpc/network.bsky.spacesync.listManagedSpaces?cursor=" + url.QueryEscape(page.Cursor) + "&limit=1")
-	var next struct {
-		Spaces   []string `json:"spaces"`
-		Revision string   `json:"revision"`
-	}
-	if err := json.Unmarshal(second.Body.Bytes(), &next); err != nil {
-		t.Fatal(err)
-	}
-	if second.Code != 200 || len(next.Spaces) != 1 || next.Spaces[0] <= page.Spaces[0] || next.Revision != page.Revision {
-		t.Fatal("catalogue pages did not preserve strict revision ordering")
-	}
-	if _, err := app.store.DB.Exec("DELETE FROM spaces WHERE space=?", syncTestOtherSpace); err != nil {
-		t.Fatal(err)
-	}
-	if got := request("/xrpc/network.bsky.spacesync.listManagedSpaces?cursor=" + url.QueryEscape(page.Cursor)).Code; got != 400 {
-		t.Fatal("stale cursor was accepted")
-	}
-	for _, query := range []string{"limit=0", "limit=1001", "limit=1&limit=2", "limit=%zz", "limit=1;cursor=x"} {
-		if got := request("/xrpc/network.bsky.spacesync.listManagedSpaces?" + query).Code; got != 400 {
-			t.Fatalf("accepted malformed catalogue query %q", query)
-		}
-	}
-}
-
-func TestSyncRelayVerifiesAndForwardsOriginalNotification(t *testing.T) {
-	app := syncTestApp(t)
-	key, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, err := key.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	directory := identity.NewMockDirectory()
-	directory.Insert(identity.Identity{DID: syntax.DID(syncTestOwner), Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: public.Multibase()}}})
-	app.dir = directory
-	method := syntax.NSID("com.atproto.space.notifyWrite")
-	token, err := auth.SignServiceAuth(syntax.DID(syncTestOwner), app.cfg.NotificationService, time.Minute, &method, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := []byte(" {\n \"repo\":\"" + syncTestOwner + "\",\"space\":\"" + syncTestSpace + "\",\"repoRev\":\"3l54abcde2222\",\"hash\":{\"$bytes\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}\n")
-	var calls atomic.Int32
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		got, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(got, body) {
-			t.Error("relay changed original Lexicon bytes")
-		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			t.Error("relay replaced the original authority signature")
-		}
-		w.WriteHeader(204)
-	}))
-	defer daemon.Close()
-	app.cfg.SyncURL = daemon.URL
-	app.client = &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	serve := func(authorization string) int {
-		r := httptest.NewRequest(http.MethodPost, "/xrpc/"+method.String(), bytes.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", authorization)
-		w := httptest.NewRecorder()
-		app.syncNotification(w, r)
-		return w.Code
-	}
-	if got := serve("Bearer " + token); got != 204 {
-		t.Fatalf("verified relay returned %d", got)
-	}
-	wrongAudience, err := auth.SignServiceAuth(syntax.DID(syncTestOwner), "did:web:other.example#space-sync", time.Minute, &method, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := serve("Bearer " + wrongAudience); got != 401 {
-		t.Fatalf("wrong-audience signature returned %d", got)
-	}
-	parts := strings.Split(token, ".")
-	parts[2] = strings.Repeat("A", len(parts[2]))
-	if got := serve("Bearer " + strings.Join(parts, ".")); got != 401 {
-		t.Fatalf("forged signature returned %d", got)
-	}
-	if calls.Load() != 1 {
-		t.Fatal("unverified notification reached the private daemon")
-	}
-	// An upstream failure is never acknowledged as successful delivery.
-	daemon.Close()
-	if got := serve("Bearer " + token); got != 503 {
-		t.Fatalf("failed forwarding returned %d", got)
-	}
-}
-
 func TestProjectionNormalizesTimestampOrder(t *testing.T) {
 	app := syncTestApp(t)
 	for i, entry := range []struct{ key, created string }{
@@ -674,7 +556,9 @@ func TestSyncProviderFreshDelegationsAndLocalExclusions(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		app.syncAuthorization(w, r)
+		mux := http.NewServeMux()
+		app.syncServer.RegisterPrivate(mux)
+		mux.ServeHTTP(w, r)
 		return w
 	}
 	first := request(nil)
@@ -726,7 +610,9 @@ func TestSyncProviderChecksActualWholeSpaceScope(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	app.syncAuthorization(w, r)
+	mux := http.NewServeMux()
+	app.syncServer.RegisterPrivate(mux)
+	mux.ServeHTTP(w, r)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "InsufficientScope") {
 		t.Fatalf("read_self counted as whole-space permission: %d", w.Code)
 	}
@@ -751,5 +637,142 @@ func TestProjectionOwnerOnlyAndLifecycleKeepsConsent(t *testing.T) {
 	}
 	if syncTestCount(t, app, "SELECT COUNT(*) FROM posts") != 0 {
 		t.Fatal("account deletion did not purge owner posts")
+	}
+}
+
+// syncAttestationApp prepares a consented managed space reachable through a
+// stub PDS. Confidential mode uses a real P-256 client key so tests can verify
+// the signed proof against the published public key.
+func syncAttestationApp(t *testing.T, confidential bool) *App {
+	t.Helper()
+	app := syncTestApp(t)
+	app.cfg.PDSURL = "https://pds.example"
+	app.cfg.PublicURL = "https://app.example"
+	app.cfg.SpaceType = "com.example.privatefeed"
+	app.cfg.OAuthClientMode = "public"
+	if confidential {
+		app.cfg.OAuthClientMode = "confidential"
+	}
+	if err := initAuthStore(t.Context(), app.store); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	app.oauth, err = newOAuth(t.Context(), app.cfg, app.store, identity.NewMockDirectory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := authTestData(t)
+	data.AccountDID = syntax.DID(syncTestOwner)
+	authTestConsent(t, app.store, data)
+	app.oauth.Client.Transport = authTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/xrpc/com.atproto.space.getDelegationToken" || r.URL.Query().Get("space") != syncTestSpace {
+			t.Errorf("unexpected provider request: %s", r.URL)
+			return nil, io.EOF
+		}
+		return authTestResponse(`{"token":"provider-delegation-token"}`), nil
+	})
+	return app
+}
+
+func syncAttestationRequest(t *testing.T, app *App) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"space": syncTestSpace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/xrpc/network.bsky.spacesync.getAuthorization", bytes.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	mux := http.NewServeMux()
+	app.syncServer.RegisterPrivate(mux)
+	mux.ServeHTTP(w, r)
+	return w
+}
+
+func TestSyncAttestationConfidentialSignatureAudienceFreshness(t *testing.T) {
+	app := syncAttestationApp(t, true)
+	metadata, _ := clientModeMetadata(t, app)
+	publicKey := clientModePublicKey(t, metadata)
+	seenIDs := make(map[string]bool)
+	for range 2 {
+		w := syncAttestationRequest(t, app)
+		if w.Code != http.StatusOK {
+			t.Fatalf("authorization failed: %d %s", w.Code, w.Body.String())
+		}
+		var out struct {
+			DelegationToken   string `json:"delegationToken"`
+			ClientAttestation string `json:"clientAttestation"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.DelegationToken != "provider-delegation-token" || out.ClientAttestation == "" {
+			t.Fatalf("missing delegation or attestation: %+v", out)
+		}
+		claims := &jwt.RegisteredClaims{}
+		token, err := jwt.ParseWithClaims(out.ClientAttestation, claims, func(*jwt.Token) (any, error) {
+			return publicKey, nil
+		}, jwt.WithValidMethods([]string{"ES256"}),
+			jwt.WithIssuer(metadata.ClientID),
+			jwt.WithSubject(metadata.ClientID),
+			jwt.WithAudience(syncTestOwner+"#atproto_space_host"),
+			jwt.WithExpirationRequired(),
+			jwt.WithIssuedAt())
+		if err != nil || !token.Valid {
+			t.Fatalf("attestation did not verify: %v", err)
+		}
+		if token.Header["typ"] != "atproto-client-attestation+jwt" || token.Header["kid"] != *metadata.JWKS.Keys[0].KeyID {
+			t.Fatalf("wrong attestation header: %v", token.Header)
+		}
+		if claims.ExpiresAt == nil || claims.IssuedAt == nil {
+			t.Fatal("attestation lacks timestamps")
+		}
+		if lifetime := claims.ExpiresAt.Sub(claims.IssuedAt.Time); lifetime <= 0 || lifetime > time.Minute {
+			t.Fatalf("attestation lifetime is outside the allowed range: %s", lifetime)
+		}
+		if remaining := time.Until(claims.ExpiresAt.Time); remaining <= 0 || remaining > 60*time.Second {
+			t.Fatalf("attestation is not fresh: %s", remaining)
+		}
+		if claims.ID == "" || seenIDs[claims.ID] {
+			t.Fatalf("attestation reused an identifier: %q", claims.ID)
+		}
+		seenIDs[claims.ID] = true
+	}
+}
+
+func TestSyncAttestationOmittedForPublicClient(t *testing.T) {
+	app := syncAttestationApp(t, false)
+	w := syncAttestationRequest(t, app)
+	if w.Code != http.StatusOK {
+		t.Fatalf("public authorization failed: %d %s", w.Code, w.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := out["clientAttestation"]; present {
+		t.Fatalf("public client published a confidential proof: %s", w.Body.String())
+	}
+	if out["delegationToken"] != "provider-delegation-token" {
+		t.Fatalf("public response lost its delegation: %s", w.Body.String())
+	}
+}
+
+func TestSyncAttestationSigningFailureReleasesNoDelegation(t *testing.T) {
+	app := syncAttestationApp(t, true)
+	// A K-256 client key passes the confidential check but cannot sign an
+	// ES256 attestation; the provider response must fail closed.
+	unsupported, err := atcrypto.GeneratePrivateKeyK256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.oauth.Config.PrivateKey = unsupported
+	w := syncAttestationRequest(t, app)
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "InternalServerError") {
+		t.Fatalf("signing failure returned %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "provider-delegation-token") || strings.Contains(w.Body.String(), "P-256") {
+		t.Fatalf("signing failure leaked internals or the delegation: %s", w.Body.String())
 	}
 }

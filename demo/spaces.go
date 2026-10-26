@@ -312,7 +312,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	if err != nil {
 		return err
 	}
-	a.notifySpaceAvailable(ctx, expected)
+	_ = a.syncServer.NotifySpaceAvailable(ctx, syntax.SpaceRef(expected))
 	return nil
 }
 
@@ -346,25 +346,6 @@ func (a *App) ensureOwnSpace(ctx context.Context, did, handle string) (bool, err
 		return false, err
 	}
 	return true, nil
-}
-
-func (a *App) notifySpaceAvailable(ctx context.Context, space string) {
-	data, err := json.Marshal(struct {
-		Space string `json:"space"`
-	}{Space: space})
-	if err != nil {
-		return
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.SyncURL+"/xrpc/network.bsky.spacesync.notifySpaceAvailable", bytes.NewReader(data))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+a.brokerSecret)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.client.Do(req)
-	if err == nil {
-		resp.Body.Close()
-	}
 }
 
 func isMissingSpace(err error) bool { return errors.Is(err, sql.ErrNoRows) }

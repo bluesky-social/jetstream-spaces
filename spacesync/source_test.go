@@ -27,6 +27,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/ipfs/go-cid"
 	car "github.com/ipld/go-car"
 	carutil "github.com/ipld/go-car/util"
@@ -364,12 +365,12 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 		{"http://10.1.2.3", false}, {"http://192.168.1.2", false}, {"http://169.254.1.2", false},
 		{"http://public.example", false}, {"https://public.example", false},
 	} {
-		_, err := LocalRootURL(scenario.root)
+		_, err := localnet.LocalRootURL(scenario.root)
 		if (err == nil) != scenario.allowed {
 			t.Errorf("app transport policy for %s: %v", scenario.root, err)
 		}
 	}
-	if err := ValidateLocalListen("0.0.0.0:3002"); err == nil {
+	if err := localnet.ValidateLocalListen("0.0.0.0:3002"); err == nil {
 		t.Fatal("public listener accepted")
 	}
 	if _, err := DefaultHTTPClient(false).Get(server.URL); err == nil {

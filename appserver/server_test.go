@@ -1,0 +1,174 @@
+package appserver_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/appserver"
+)
+
+const owner = "did:web:authority.example"
+const service = "did:web:app.example#space-sync"
+const broker = "test-broker"
+const cataloguePath = "/xrpc/network.bsky.spacesync.listManagedSpaces"
+const authorizationPath = "/xrpc/network.bsky.spacesync.getAuthorization"
+const writePath = "/xrpc/com.atproto.space.notifyWrite"
+const deletedPath = "/xrpc/com.atproto.space.notifySpaceDeleted"
+const availablePath = "/xrpc/network.bsky.spacesync.notifySpaceAvailable"
+
+var refA = syntax.NewSpaceRef(owner, "com.example.board", "a")
+var refB = syntax.NewSpaceRef(owner, "com.example.board", "b")
+
+type memoryCatalogue struct {
+	managed    []syntax.SpaceRef
+	known      map[syntax.SpaceRef]bool
+	listError  error
+	knownError error
+	knownCalls int
+}
+
+func (c *memoryCatalogue) ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error) {
+	return c.managed, c.listError
+}
+
+func (c *memoryCatalogue) IsKnownSpace(_ context.Context, ref syntax.SpaceRef) (bool, error) {
+	c.knownCalls++
+	return c.known[ref], c.knownError
+}
+
+func config(c *memoryCatalogue) appserver.Config {
+	return appserver.Config{
+		SyncURL: "http://127.0.0.1:3002", NotificationService: service, BrokerSecret: broker,
+		Catalogue: c, Directory: identity.NewMockDirectory(),
+		Authorize: func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
+			return appserver.ErrNoEligibleGrant
+		},
+	}
+}
+
+func server(t *testing.T, cfg appserver.Config) *appserver.Server {
+	t.Helper()
+	s, err := appserver.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func private(s *appserver.Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	s.RegisterPrivate(mux)
+	return mux
+}
+
+func public(s *appserver.Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	s.RegisterPublic(mux)
+	return mux
+}
+
+func request(h http.Handler, method, target string, body []byte, authorization string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, target, bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if authorization != "" {
+		r.Header.Set("Authorization", authorization)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestConstructorValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*appserver.Config)
+	}{
+		{"catalogue", func(c *appserver.Config) { c.Catalogue = nil }},
+		{"authorizer", func(c *appserver.Config) { c.Authorize = nil }},
+		{"empty-secret", func(c *appserver.Config) { c.BrokerSecret = "" }},
+		{"header-secret", func(c *appserver.Config) { c.BrokerSecret = "one\r\ntwo" }},
+		{"empty-url", func(c *appserver.Config) { c.SyncURL = "" }},
+		{"public-url", func(c *appserver.Config) { c.SyncURL = "https://public.example" }},
+		{"url-path", func(c *appserver.Config) { c.SyncURL += "/path" }},
+		{"url-query", func(c *appserver.Config) { c.SyncURL += "?query=value" }},
+		{"url-user", func(c *appserver.Config) { c.SyncURL = "http://user@127.0.0.1" }},
+		{"service", func(c *appserver.Config) { c.NotificationService = "https://app.example" }},
+		{"empty-fragment", func(c *appserver.Config) { c.NotificationService = "did:web:app.example#" }},
+		{"two-fragments", func(c *appserver.Config) { c.NotificationService = "did:web:app.example#one#two" }},
+		{"fragment-whitespace", func(c *appserver.Config) { c.NotificationService = "did:web:app.example#one two" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config(&memoryCatalogue{})
+			tc.edit(&cfg)
+			if _, err := appserver.New(cfg); err == nil {
+				t.Fatal("invalid integration accepted")
+			}
+		})
+	}
+	cfg := config(&memoryCatalogue{})
+	cfg.Directory = nil
+	cfg.NotificationService = "did:web:app.example"
+	if _, err := appserver.New(cfg); err != nil {
+		t.Fatal("optional directory or fragment rejected:", err)
+	}
+}
+
+func TestRoutesStaySeparate(t *testing.T) {
+	s := server(t, config(&memoryCatalogue{}))
+	for _, tc := range []struct {
+		handler http.Handler
+		method  string
+		path    string
+	}{
+		{public(s), http.MethodGet, cataloguePath},
+		{public(s), http.MethodPost, authorizationPath},
+		{private(s), http.MethodPost, writePath},
+		{private(s), http.MethodPost, deletedPath},
+	} {
+		if got := request(tc.handler, tc.method, tc.path, nil, "").Code; got != http.StatusNotFound {
+			t.Fatalf("route %s crossed listener boundary: %d", tc.path, got)
+		}
+	}
+}
+
+type unreadableBody struct{ t *testing.T }
+
+func (b unreadableBody) Read([]byte) (int, error) {
+	b.t.Fatal("unauthenticated provider read request body")
+	return 0, io.EOF
+}
+
+func TestAuthorizationAuthenticatesBeforeReadingBody(t *testing.T) {
+	cfg := config(&memoryCatalogue{})
+	cfg.Authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
+		t.Fatal("unauthenticated request reached policy")
+		return nil
+	}
+	for _, headers := range [][]string{nil, {"Bearer wrong"}, {"Bearer " + broker, "Bearer " + broker}, {"Bearer  " + broker}} {
+		r := httptest.NewRequest(http.MethodPost, authorizationPath+"?invalid=query", unreadableBody{t})
+		for _, value := range headers {
+			r.Header.Add("Authorization", value)
+		}
+		w := httptest.NewRecorder()
+		private(server(t, cfg)).ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unauthenticated provider returned %d", w.Code)
+		}
+	}
+}
+
+func TestCatalogueFailuresAreSanitized(t *testing.T) {
+	c := &memoryCatalogue{listError: errors.New("private proof value")}
+	w := request(private(server(t, config(c))), http.MethodGet, cataloguePath, nil, "")
+	if w.Code != 500 || strings.Contains(w.Body.String(), "private proof value") {
+		t.Fatal("catalogue leaked app failure")
+	}
+}

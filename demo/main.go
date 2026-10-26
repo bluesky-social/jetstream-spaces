@@ -30,6 +30,7 @@ func demoCommand() *cli.Command {
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3000", Sources: cli.EnvVars("DEMO_LISTEN"), Usage: "HTTP listener behind the public HTTPS proxy"},
 			&cli.StringFlag{Name: "pds-url", Required: true, Sources: cli.EnvVars("DEMO_PDS_URL"), Usage: "HTTPS root URL of the existing Spaces PDS"},
 			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("DEMO_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and signed notifications"},
+			&cli.StringFlag{Name: "oauth-client-mode", Value: "confidential", Sources: cli.EnvVars("DEMO_OAUTH_CLIENT_MODE"), Usage: "OAuth client mode: public or confidential"},
 			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3002", Sources: cli.EnvVars("DEMO_SPACE_SYNC_URL"), Usage: "private root URL of the space-sync daemon"},
 			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("DEMO_BROKER_TOKEN_FILE"), Usage: "file with the same shared secret used by space-sync"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/demo", Sources: cli.EnvVars("DEMO_DATA_DIR"), Usage: "private directory for saved sessions and posts"},
@@ -45,7 +46,8 @@ func demoCommand() *cli.Command {
 			slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 			return runDemo(ctx, Config{
 				Listen: cmd.String("listen"), PDSURL: cmd.String("pds-url"), PublicURL: cmd.String("public-url"),
-				SyncURL: cmd.String("space-sync-url"), BrokerTokenFile: cmd.String("broker-token-file"),
+				OAuthClientMode: cmd.String("oauth-client-mode"),
+				SyncURL:         cmd.String("space-sync-url"), BrokerTokenFile: cmd.String("broker-token-file"),
 				DataDir: cmd.String("data-dir"), SpaceType: cmd.String("space-type"), PostCollection: cmd.String("post-collection"),
 			})
 		},
