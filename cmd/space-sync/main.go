@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/space-sync/spacesync"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/urfave/cli/v3"
 )
 
@@ -42,7 +44,8 @@ func newApp() *cli.Command {
 			&cli.StringFlag{Name: "app-url", Value: "http://127.0.0.1:3000", Usage: "private root app URL serving the catalogue and authorization provider"},
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for archive, live stream, status and signed notifications"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/space-sync", Sources: cli.EnvVars("SPACE_SYNC_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
-			&cli.StringFlag{Name: "debug-listen", Usage: "optional private metrics/debug listener"},
+			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("SPACE_SYNC_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
+			&cli.StringFlag{Name: "log-level", Value: "info", Sources: cli.EnvVars("SPACE_SYNC_LOG_LEVEL"), Usage: "log level: debug, info, warn, error"},
 			&cli.StringFlag{Name: "public-jetstream-url", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_JETSTREAM_URL"), Usage: "canonical root public-network Jetstream endpoint for genuine account updates"},
 			&cli.DurationFlag{Name: "reconcile-interval", Value: time.Minute, Usage: "positive catalogue and writer reconciliation interval"},
 			&cli.StringFlag{Name: "broker-token-file", Sources: cli.EnvVars("SPACE_SYNC_BROKER_TOKEN_FILE"), Usage: "file containing the shared broker secret"},
@@ -104,6 +107,13 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	client := spacesync.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
+	var logLevel slog.Level
+	if err := logLevel.UnmarshalText([]byte(cmd.String("log-level"))); err != nil {
+		return fmt.Errorf("invalid --log-level: %w", err)
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
+	slog.SetDefault(logger)
+	registry := prometheus.NewRegistry()
 	dir := identity.NewDefaultDirectory(cmd.Int("did-cache-size"))
 	base := dir.Inner.(*identity.BaseDirectory)
 	// Keep the default resolver and cache, but apply the source network policy to
@@ -132,16 +142,21 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 		MaxAcquisitionsPerSecond: cmd.Int("max-acquisitions-per-second"),
 		FullInventoryInterval:    cmd.Duration("full-inventory-interval"),
 		RelayOnly:                cmd.Bool("relay-only"),
+		MetricsRegisterer:        registry,
+		Logger:                   logger,
 	})
 	if err != nil {
 		return err
 	}
 	runtime, err := archive.New(archive.Config{
-		DataDir:   cmd.String("data-dir"),
-		Addr:      cmd.String("listen"),
-		DebugAddr: cmd.String("debug-listen"),
-		Upstream:  source,
-		Routes:    source.Routes(),
+		DataDir:         cmd.String("data-dir"),
+		Addr:            cmd.String("listen"),
+		DebugAddr:       cmd.String("debug-listen"),
+		MetricsRegistry: registry,
+		LogLevel:        cmd.String("log-level"),
+		LogOutput:       os.Stderr,
+		Upstream:        source,
+		Routes:          source.Routes(),
 	})
 	if err != nil {
 		return err

@@ -37,12 +37,16 @@ type sourceReceipt struct {
 }
 
 func (m *Manager) Routes() []archive.Route {
-	return []archive.Route{
+	routes := []archive.Route{
 		{Pattern: "/xrpc/com.atproto.space.notifyWrite", Handler: http.HandlerFunc(m.notifyWrite)},
 		{Pattern: "/xrpc/com.atproto.space.notifySpaceDeleted", Handler: http.HandlerFunc(m.notifySpaceDeleted)},
 		{Pattern: "/xrpc/network.bsky.spacesync.notifySpaceAvailable", Handler: http.HandlerFunc(m.notifySpaceAvailable)},
 		{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)},
 	}
+	for i := range routes {
+		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
+	}
+	return routes
 }
 
 func (m *Manager) knows(ref syntax.SpaceRef) bool {
@@ -197,6 +201,10 @@ func (m *Manager) notifySpaceAvailable(w http.ResponseWriter, r *http.Request) {
 			receiverError(w, 503, "Unavailable", err.Error())
 			return
 		}
+		if m.metrics != nil {
+			m.metrics.HintsEnqueuedTotal.Inc()
+		}
+		m.log.Debug("space-available hint enqueued", "space", ref.String())
 	}
 	m.signal()
 	m.signalHints()
@@ -256,7 +264,9 @@ var errReceiptLead = errors.New("receipt batch leadership")
 // leads and admits every queued receipt under one admission hold, so account
 // filtering still observes each receipt atomically. A leader commits exactly one
 // batch, then hands leadership to the oldest waiter.
-func (m *Manager) receipt(receipt sourceReceipt) error {
+func (m *Manager) receipt(receipt sourceReceipt) (retErr error) {
+	start := time.Now()
+	defer func() { m.metrics.observeReceiptDuration(start) }()
 	request := &receiptRequest{receipt: receipt, done: make(chan error, 1)}
 	m.receiptMu.Lock()
 	m.receiptQueue = append(m.receiptQueue, request)
@@ -283,6 +293,7 @@ func (m *Manager) receipt(receipt sourceReceipt) error {
 }
 
 func (m *Manager) admitReceipts(batch []*receiptRequest) {
+	m.log.Debug("receipt batch admitting", "size", len(batch))
 	m.admission.Lock()
 	defer m.admission.Unlock()
 	defer m.signal()
@@ -310,18 +321,24 @@ func (m *Manager) admitReceiptsLocked(batch []*receiptRequest) {
 	for _, request := range batch {
 		receipt := request.receipt
 		if state == nil {
-			request.done <- errors.New("source has not started")
+			err := errors.New("source has not started")
+			m.metrics.observeReceipt(receiptKind(receipt), err)
+			m.log.Warn("receipt rejected", "space", receipt.Space.String(), "kind", receiptKind(receipt), "err", err)
+			request.done <- err
 			continue
 		}
 		m.mu.Lock()
 		deleted := m.deletedSpaces[receipt.Space] || m.deletedAccounts[receipt.Repo]
 		m.mu.Unlock()
 		if deleted {
+			m.metrics.observeReceipt(receiptKind(receipt), archive.ErrDeletedScope)
 			request.done <- nil
 			continue
 		}
 		mutations, err := receiptMutations(receipt)
 		if err != nil {
+			m.metrics.observeReceipt(receiptKind(receipt), err)
+			m.log.Warn("receipt encoding failed", "space", receipt.Space.String(), "kind", receiptKind(receipt), "err", err)
 			request.done <- err
 			continue
 		}
@@ -340,8 +357,10 @@ func (m *Manager) admitReceiptsLocked(batch []*receiptRequest) {
 		// One receipt in a deleted scope must not drop its neighbours.
 		for i, mutations := range writes {
 			results[i] = state.Journal(mutations)
+			m.metrics.observeReceiptBatch(1)
 		}
 	} else {
+		m.metrics.observeReceiptBatch(len(admitted))
 		for i := range results {
 			results[i] = err
 		}
@@ -352,6 +371,10 @@ func (m *Manager) admitReceiptsLocked(batch []*receiptRequest) {
 			err = nil
 		} else if err == nil && request.receipt.Deleted {
 			m.acceptSpaceDeletion(request.receipt.Space)
+		}
+		m.metrics.observeReceipt(receiptKind(request.receipt), results[i])
+		if results[i] != nil && !errors.Is(results[i], archive.ErrDeletedScope) {
+			m.log.Warn("receipt admission failed", "space", request.receipt.Space.String(), "kind", receiptKind(request.receipt), "err", results[i])
 		}
 		request.done <- err
 	}
@@ -383,6 +406,7 @@ func receiptMutations(receipt sourceReceipt) ([]archive.Mutation, error) {
 // acceptSpaceDeletion records a journaled space deletion in memory. The caller
 // holds admission.
 func (m *Manager) acceptSpaceDeletion(space syntax.SpaceRef) {
+	m.log.Info("space deletion accepted", "space", space.String())
 	m.mu.Lock()
 	m.deletedSpaces[space] = true
 	if m.pendingSpaceDeletions == nil {
@@ -460,6 +484,10 @@ func (m *Manager) applySpaceDeletion(ctx context.Context, sink *archive.Sink, re
 	}
 	if err := sink.PurgeSpace(ctx, ref.String()); err != nil {
 		return err
+	}
+	m.log.Info("space deletion applied", "space", ref.String())
+	if m.metrics != nil {
+		m.metrics.SpaceDeletionsTotal.Inc()
 	}
 	m.mu.Lock()
 	delete(m.pendingSpaceDeletions, ref)

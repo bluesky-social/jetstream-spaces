@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -43,14 +44,18 @@ func queueAccountReceipt(t *testing.T, m *Manager, receipt accountReceipt) []byt
 	return key
 }
 
-func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL, dir string) *Manager {
+func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL, dir string, diagnostics ...io.Writer) *Manager {
 	t.Helper()
 	service := "did:web:app.example#space-sync"
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "accounts"})
 	}))
 	t.Cleanup(app.Close)
-	m, err := New(Options{Directory: directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: publicURL, DataDir: dir, AllowLoopback: true})
+	opts := Options{Directory: directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: publicURL, DataDir: dir, AllowLoopback: true}
+	if len(diagnostics) > 0 {
+		opts.Diagnostics = diagnostics[0]
+	}
+	m, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,6 +53,7 @@ func (m *Manager) startScheduler() {
 	s := &maintenanceScheduler{entries: make(map[syntax.SpaceRef]*scheduledSpace), wake: make(chan struct{}, 1)}
 	m.scheduler = s
 	m.mu.Unlock()
+	m.log.Debug("maintenance scheduler started", "workers", m.opts.MaxConcurrentSpaces)
 	jobs := make(chan syntax.SpaceRef)
 	for range m.opts.MaxConcurrentSpaces {
 		m.wg.Add(1)
@@ -105,6 +106,7 @@ func (m *Manager) startScheduler() {
 							m.backgroundFailure(ref, err)
 							continue
 						}
+						m.log.Debug("space maintenance failed", "space", ref.String(), "err", err)
 						if !authorizationStop(err) {
 							m.sourceError(ref, err)
 							m.schedule(ref, time.Now().Add(time.Duration(float64(5*time.Second)*(0.8+rand.Float64()*0.4))))
@@ -195,6 +197,8 @@ func (m *Manager) schedule(ref syntax.SpaceRef, due time.Time) {
 // The admission clock has no burst allowance, including at startup. Reservations
 // are made only after the previous caller has actually entered its acquisition.
 func (m *Manager) limitAcquisition(ctx context.Context) error {
+	start := time.Now()
+	defer func() { m.metrics.observeAcquisitionWait(start) }()
 	m.acquisitionMu.Lock()
 	defer m.acquisitionMu.Unlock()
 	if rate := m.opts.MaxAcquisitionsPerSecond; rate > 0 {
@@ -221,6 +225,8 @@ type operationGate struct {
 }
 
 func (m *Manager) globalPermit(ctx context.Context) (func(), error) {
+	start := time.Now()
+	defer func() { m.metrics.observePermitWait("global", start) }()
 	g := &m.gate
 	g.mu.Lock()
 	if g.global == nil {
@@ -237,6 +243,8 @@ func (m *Manager) globalPermit(ctx context.Context) (func(), error) {
 	}
 }
 func (m *Manager) permit(ctx context.Context, host string) (func(), error) {
+	start := time.Now()
+	defer func() { m.metrics.observePermitWait("host", start) }()
 	parsed, err := url.Parse(host)
 	if err != nil || parsed.Host == "" {
 		return nil, sourceFailure(errors.New("invalid source host"))

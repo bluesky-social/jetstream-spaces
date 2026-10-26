@@ -35,8 +35,14 @@ func demoCommand() *cli.Command {
 			&cli.StringFlag{Name: "data-dir", Value: "./data/demo", Sources: cli.EnvVars("DEMO_DATA_DIR"), Usage: "private directory for saved sessions and posts"},
 			&cli.StringFlag{Name: "space-type", Value: "com.example.privatefeed", Sources: cli.EnvVars("DEMO_SPACE_TYPE"), Usage: "NSID of this app's space type declaration"},
 			&cli.StringFlag{Name: "post-collection", Value: "com.example.privatepost", Sources: cli.EnvVars("DEMO_POST_COLLECTION"), Usage: "NSID of this app's text-post record schema"},
+			&cli.StringFlag{Name: "log-level", Value: "info", Sources: cli.EnvVars("DEMO_LOG_LEVEL"), Usage: "log level: debug, info, warn, error"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			var level slog.Level
+			if err := level.UnmarshalText([]byte(cmd.String("log-level"))); err != nil {
+				return fmt.Errorf("invalid --log-level: %w", err)
+			}
+			slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 			return runDemo(ctx, Config{
 				Listen: cmd.String("listen"), PDSURL: cmd.String("pds-url"), PublicURL: cmd.String("public-url"),
 				SyncURL: cmd.String("space-sync-url"), BrokerTokenFile: cmd.String("broker-token-file"),
@@ -83,6 +89,11 @@ func runDemo(ctx context.Context, cfg Config) error {
 	}
 	if errors.Is(runErr, http.ErrServerClosed) || errors.Is(runErr, context.Canceled) {
 		runErr = nil
+	}
+	if runErr != nil {
+		slog.Error("demo stopped", "err", runErr)
+	} else {
+		slog.Info("demo stopped")
 	}
 	return errors.Join(runErr, shutdownErr)
 }

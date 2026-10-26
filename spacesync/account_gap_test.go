@@ -139,9 +139,8 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 		}
 	}))
 	defer public.Close()
-	m := accountFixtureManager(t, cache, public.URL, t.TempDir())
 	var diagnostics bytes.Buffer
-	m.opts.Diagnostics = &diagnostics
+	m := accountFixtureManager(t, cache, public.URL, t.TempDir(), &diagnostics)
 	ref := syntax.SpaceRef(accountFixtureRecord(t, deleted.String()).Space)
 	var runtime *archive.Runtime
 	_, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{

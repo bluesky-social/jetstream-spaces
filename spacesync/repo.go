@@ -34,6 +34,7 @@ type stagedRepo struct {
 	head           repoHead
 	mutations      []archive.Mutation
 	reset          bool
+	metrics        *Metrics
 	accountManager *Manager
 	accountAuthor  syntax.DID
 }
@@ -69,7 +70,7 @@ func (w *worker) newStage(did syntax.DID) (*stagedRepo, error) {
 		return nil, localFailureOf(err)
 	}
 	w.manager.retainAccountStageLocked(did)
-	return &stagedRepo{file: file, directory: directory, accountManager: w.manager, accountAuthor: did}, nil
+	return &stagedRepo{file: file, directory: directory, metrics: w.manager.metrics, accountManager: w.manager, accountAuthor: did}, nil
 }
 
 func (w *worker) head(did syntax.DID) (*repoHead, error) { return w.manager.loadHead(w.ref, did) }
@@ -94,7 +95,24 @@ func indexElement(path string, c cid.Cid) []byte {
 	return append(element, text...)
 }
 
-func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.DID, consume []archive.Mutation) error {
+func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.DID, consume []archive.Mutation) (retErr error) {
+	start := time.Now()
+	kind := "oplog"
+	attempted := false
+	defer func() {
+		if !attempted {
+			return
+		}
+		w.manager.metrics.observeRepoRefresh(kind, start, retErr)
+		switch {
+		case retErr == nil:
+			w.manager.log.Debug("repo refresh complete", "space", w.ref.String(), "did", did.String(), "kind", kind, "duration", time.Since(start))
+		case retryableSourceFailure(retErr):
+			w.manager.log.Debug("repo refresh retry", "space", w.ref.String(), "did", did.String(), "kind", kind, "err", retErr)
+		default:
+			w.manager.log.Error("repo refresh failed", "space", w.ref.String(), "did", did.String(), "kind", kind, "err", retErr)
+		}
+	}()
 	unlock := w.manager.lockRepo(w.ref, did)
 	defer unlock()
 	if !w.manager.allowed(w.ref, did, w) {
@@ -129,6 +147,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 		// never before a download that might still fail.
 		clearWithdrawal = true
 	}
+	attempted = true
 	previous, err := w.head(did)
 	if err != nil {
 		return err
@@ -143,10 +162,17 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 			if refreshErr := w.manager.refreshDID(parent, did); refreshErr != nil {
 				return errors.Join(err, refreshErr)
 			}
-			w.manager.diagnostic(fmt.Errorf("space %s author %s repairing oplog: %w", w.ref, did, err))
+			w.manager.log.Debug("repairing repo oplog", "space", w.ref.String(), "did", did.String(), "err", err)
 		}
 	}
 	if stage == nil {
+		reason := "first"
+		if previous != nil {
+			reason = "oplogFallback"
+			w.manager.log.Debug("repo oplog fallback to snapshot", "space", w.ref.String(), "did", did.String(), "err", err)
+		}
+		kind = "snapshot"
+		w.manager.metrics.repoSnapshot(reason)
 		stage, err = w.stageSnapshot(parent, did, previous)
 	}
 	if err != nil {
@@ -195,6 +221,12 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 	return err
 }
 
+func (stage *stagedRepo) countEvent(kind segment.Kind) {
+	if stage.metrics != nil {
+		stage.metrics.RepoPublishedEventsTotal.WithLabelValues(segmentKindLabel(kind)).Inc()
+	}
+}
+
 func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(segment.Event, error) bool) {
 	return func(yield func(segment.Event, error) bool) {
 		witnessed := time.Now().UnixMicro()
@@ -207,6 +239,7 @@ func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(seg
 			if !yield(segment.Event{Kind: segment.KindSync, Space: ref.String(), DID: did.String(), Rev: stage.head.Rev, WitnessedAt: witnessed, Payload: payload}, nil) {
 				return
 			}
+			stage.countEvent(segment.KindSync)
 		}
 		decoder := gob.NewDecoder(stage.file)
 		for {
@@ -226,6 +259,7 @@ func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(seg
 			if !yield(row, nil) {
 				return
 			}
+			stage.countEvent(row.Kind)
 		}
 	}
 }
@@ -275,6 +309,7 @@ func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous 
 	if err != nil {
 		return nil, fmt.Errorf("verifying full repo: %w", err)
 	}
+	w.manager.metrics.repoSnapshotRecords(len(verified.Index))
 	if previous != nil && verified.Commit.Revision.String() < previous.Rev {
 		return nil, errors.New("snapshot regressed verified author revision")
 	}
@@ -353,6 +388,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		if err != nil {
 			return nil, err
 		}
+		w.manager.metrics.repoOplogPage(len(page.Ops))
 		for _, op := range page.Ops {
 			rev := op.Revision.String()
 			if rev <= previous.Rev || rev < lastRev {

@@ -18,6 +18,7 @@ import (
 	"github.com/cockroachdb/pebble/vfs"
 	"github.com/jcalabro/atmos"
 	"github.com/jcalabro/atmos/streaming"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -48,9 +49,12 @@ type CompactionPassResult struct {
 // Options is the typed runtime configuration for one jetstream daemon
 // instance, after CLI and environment inputs have been resolved.
 type Options struct {
-	PublicAddr              string
-	DebugAddr               string
-	DataDir                 string
+	PublicAddr string
+	DebugAddr  string
+	DataDir    string
+	// MetricsRegistry, when non-nil, is the Prometheus registry shared by the
+	// runtime and its embedding process. The debug /metrics endpoint serves it.
+	MetricsRegistry         *prometheus.Registry
 	Source                  *orchestrator.Source
 	ServingGate             *ServingGate
 	Routes                  []Route

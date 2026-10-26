@@ -41,6 +41,14 @@ Do not expose port 3002 to the public internet. It serves records from all confi
 
 For the full list of flags, run `go run ./cmd/space-sync --help`.
 
+## Metrics
+
+Pass `--debug-listen 127.0.0.1:6060` (or set `SPACE_SYNC_DEBUG_LISTEN`) to expose Prometheus metrics on `/metrics`. The same endpoint serves the Space Sync source metrics (`space_sync_*`) and the shared Jetstream archive metrics (`jetstream_*`). Do not expose the debug listener to the public internet.
+
+Logs are JSON on stderr. `--log-level debug|info|warn|error` (or `SPACE_SYNC_LOG_LEVEL`) controls verbosity; routine per-repo and per-notification detail is logged at `debug`.
+
+The Grafana dashboard is in [`contrib/grafana/spacesync.json`](contrib/grafana/spacesync.json); see [`contrib/grafana/README.md`](contrib/grafana/README.md) for scrape and import instructions.
+
 ## Development
 
 The Nix shell includes the development tools. Run the tests from the repository root:

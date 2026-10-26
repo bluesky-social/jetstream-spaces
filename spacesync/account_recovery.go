@@ -68,7 +68,12 @@ func (m *Manager) loadAccountRecovery() error {
 	return nil
 }
 
-func (m *Manager) beginAccountRecovery() error {
+func (m *Manager) beginAccountRecovery() (retErr error) {
+	defer func() {
+		if retErr == nil && m.metrics != nil {
+			m.metrics.AccountRecoveryStartedTotal.Inc()
+		}
+	}()
 	m.admission.Lock()
 	defer m.admission.Unlock()
 	recovery := accountRecoveryState{GapAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -90,13 +95,25 @@ func (m *Manager) beginAccountRecovery() error {
 	m.accountError = "public account replay gap: current status reconciliation pending"
 	m.accountErrorCause = sourceFailure(errors.New(m.accountError))
 	m.mu.Unlock()
-	m.diagnostic(fmt.Errorf("public account replay gap replayGapAt=%s; capturing live before retained-author reconciliation", recovery.GapAt))
+	m.log.Warn(fmt.Sprintf("public account replay gap replayGapAt=%s; capturing live before retained-author reconciliation", recovery.GapAt), "replay_gap_at", recovery.GapAt)
 	m.signal()
 	return nil
 }
 
-func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (jetstream.Account, error) {
-	account := jetstream.Account{DID: did.String()}
+func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (account jetstream.Account, retErr error) {
+	start := time.Now()
+	defer func() {
+		if m.metrics == nil {
+			return
+		}
+		result := "success"
+		if retErr != nil {
+			result = "error"
+		}
+		m.metrics.AccountStatusChecksTotal.WithLabelValues(result).Inc()
+		m.metrics.AccountStatusCheckDuration.Observe(time.Since(start).Seconds())
+	}()
+	account = jetstream.Account{DID: did.String()}
 	if err := m.refreshDID(ctx, did); err != nil {
 		return account, sourceFailure(err)
 	}
@@ -128,7 +145,26 @@ func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (jet
 	return account, nil
 }
 
-func (m *Manager) sweepAccounts(ctx context.Context, sink *archive.Sink) error {
+func (m *Manager) sweepAccounts(ctx context.Context, sink *archive.Sink) (retErr error) {
+	start := time.Now()
+	defer func() {
+		result := "success"
+		if retErr != nil {
+			result = "error"
+		}
+		if m.metrics != nil {
+			m.metrics.AccountRecoverySweepsTotal.WithLabelValues(result).Inc()
+			m.metrics.AccountRecoveryDurationSeconds.Observe(time.Since(start).Seconds())
+		}
+		switch {
+		case retErr == nil:
+			m.log.Debug("account recovery sweep complete", "duration", time.Since(start))
+		case retryableSourceFailure(retErr):
+			m.log.Debug("account recovery sweep retry", "duration", time.Since(start), "err", retErr)
+		default:
+			m.log.Error("account recovery sweep failed", "duration", time.Since(start), "err", retErr)
+		}
+	}()
 	m.mu.Lock()
 	recovery := m.accountRecovery
 	connected := m.accountClient != nil && m.accountClient.Stats().LiveConnected
@@ -244,5 +280,8 @@ func (m *Manager) saveAccountRecovery(recovery accountRecoveryState, complete bo
 	m.mu.Lock()
 	m.accountRecovery = recovery
 	m.mu.Unlock()
+	if complete {
+		m.log.Info("account recovery complete")
+	}
 	return nil
 }

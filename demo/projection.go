@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"strings"
@@ -135,6 +136,7 @@ func (a *App) runProjection(ctx context.Context) error {
 		return err
 	}
 	a.projectionState(cursor, false, "")
+	slog.Info("projection starting", "cursor", cursor, "sync_url", a.cfg.SyncURL)
 	wake := make(chan struct{}, 1)
 	errorsCh := make(chan error, 2)
 	var workers sync.WaitGroup
@@ -156,11 +158,13 @@ func (a *App) runProjection(ctx context.Context) error {
 	}
 	if parentCtx.Err() != nil {
 		a.projectionState(cursor, false, "")
+		slog.Info("projection stopped", "cursor", cursor)
 		return nil
 	}
 	if err == nil {
 		err = errors.New("projection stream stopped unexpectedly")
 	}
+	slog.Error("projection stopped", "cursor", cursor, "err", err)
 	a.projectionState(cursor, false, "Synchronization stopped: "+err.Error())
 	return err
 }
@@ -240,6 +244,7 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 		if streamErr != nil && !projectionTemporary(streamErr) {
 			return fmt.Errorf("archive protocol or data is invalid; synchronization requires operator attention: %w", streamErr)
 		}
+		slog.Debug("projection stream reconnecting", "cursor", cursor, "err", streamErr)
 		a.projectionState(cursor, false, projectionUnavailableMessage)
 		select {
 		case <-ctx.Done():

@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/bluesky-social/jetstream/internal/ingest"
@@ -18,7 +20,13 @@ import (
 	"github.com/bluesky-social/jetstream/internal/store"
 	"github.com/bluesky-social/jetstream/internal/xrpcapi"
 	"github.com/bluesky-social/jetstream/segment"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 )
+
+// usedMetricsRegistries prevents a second runtime from sharing a registry that
+// already holds the first runtime's collectors.
+var usedMetricsRegistries sync.Map
 
 type Mutation struct {
 	Key    []byte
@@ -40,12 +48,19 @@ type Route struct {
 }
 
 type Config struct {
-	DataDir                  string
-	Addr                     string
-	DebugAddr                string
-	Upstream                 Upstream
-	Routes                   []Route
-	LogOutput                io.Writer
+	DataDir   string
+	Addr      string
+	DebugAddr string
+	// MetricsRegistry, when non-nil, is shared by the Jetstream runtime and the
+	// embedding process. Source collectors register here to appear on the same
+	// debug /metrics endpoint.
+	MetricsRegistry *prometheus.Registry
+	Upstream        Upstream
+	Routes          []Route
+	LogOutput       io.Writer
+	// LogLevel selects the Jetstream runtime's log threshold: debug, info,
+	// warn, or error. Empty selects info.
+	LogLevel                 string
 	ShutdownTimeout          time.Duration
 	CompactionInterval       time.Duration
 	CompactionRewriteWorkers int
@@ -83,6 +98,14 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	if cfg.LogOutput == nil {
 		cfg.LogOutput = os.Stderr
+	}
+	cfg.LogLevel = strings.ToLower(strings.TrimSpace(cfg.LogLevel))
+	switch cfg.LogLevel {
+	case "":
+		cfg.LogLevel = "info"
+	case "debug", "info", "warn", "error":
+	default:
+		return nil, fmt.Errorf("archive: invalid LogLevel %q (want debug|info|warn|error)", cfg.LogLevel)
 	}
 	if cfg.CompactionInterval < 0 {
 		return nil, errors.New("archive: CompactionInterval must be nonnegative")
@@ -136,8 +159,25 @@ func New(cfg Config) (*Runtime, error) {
 		}
 		routes[i] = jetstreamd.Route{Pattern: route.Pattern, Handler: route.Handler}
 	}
+	if cfg.MetricsRegistry != nil {
+		if _, loaded := usedMetricsRegistries.LoadOrStore(cfg.MetricsRegistry, struct{}{}); loaded {
+			return nil, errors.New("archive: MetricsRegistry is already in use by another runtime")
+		}
+		// Reject a registry that already holds the standard collectors before
+		// the runtime reaches obs.NewMetrics, where MustRegister would panic.
+		goCollector := collectors.NewGoCollector()
+		if err := cfg.MetricsRegistry.Register(goCollector); err != nil {
+			return nil, fmt.Errorf("archive: MetricsRegistry already contains the standard Go collector: %w", err)
+		}
+		cfg.MetricsRegistry.Unregister(goCollector)
+		processCollector := collectors.NewProcessCollector(collectors.ProcessCollectorOpts{})
+		if err := cfg.MetricsRegistry.Register(processCollector); err != nil {
+			return nil, fmt.Errorf("archive: MetricsRegistry already contains the standard process collector: %w", err)
+		}
+		cfg.MetricsRegistry.Unregister(processCollector)
+	}
 	inner, err := jetstreamd.Build(context.Background(), jetstreamd.Options{
-		DataDir: cfg.DataDir, PublicAddr: cfg.Addr, DebugAddr: cfg.DebugAddr, Source: source,
+		DataDir: cfg.DataDir, PublicAddr: cfg.Addr, DebugAddr: cfg.DebugAddr, MetricsRegistry: cfg.MetricsRegistry, Source: source,
 		ServingGate: gate, Routes: routes, RequiredProtocolVersion: 2, FormatVersion: segment.FormatVersion2,
 		ShutdownTimeout: cfg.ShutdownTimeout, ClientDrainTimeout: cfg.ShutdownTimeout,
 		// Purge closes every live reader before rewriting. Reconnect must replay
@@ -147,7 +187,7 @@ func New(cfg Config) (*Runtime, error) {
 		MaxSegmentBytes: cfg.MaxSegmentBytes, MaxEventsPerBlock: cfg.MaxEventsPerBlock,
 		SubscribeReadLogRetentionBytes: cfg.ReadLogRetentionBytes, SubscribeBlockCacheBytes: cfg.BlockCacheBytes,
 		PlanMaxDIDs: xrpcapi.DefaultPlanMaxDIDs, PlanMaxCollections: xrpcapi.DefaultPlanMaxCollections, PlanMaxEntries: xrpcapi.DefaultPlanMaxEntries,
-		PlanWholeSegmentThreshold: 0.8, LogLevel: "info", LogFormat: "json", OTelServiceName: "space-archive",
+		PlanWholeSegmentThreshold: 0.8, LogLevel: cfg.LogLevel, LogFormat: "json", OTelServiceName: "space-archive",
 		LogOutput:      cfg.LogOutput,
 		PublicListener: cfg.Listener, DebugListener: cfg.DebugListener,
 	})

@@ -79,15 +79,37 @@ func (m *Manager) loadAccountCursors() error {
 }
 
 func (m *Manager) accountFailure(err error) {
+	if m.metrics != nil {
+		kind := "upstream"
+		if isLocalFailure(err) {
+			kind = "local"
+		}
+		m.metrics.AccountErrorsTotal.WithLabelValues(kind).Inc()
+	}
 	m.mu.Lock()
+	changed := m.accountError != err.Error()
 	m.accountError = err.Error()
 	m.accountErrorCause = err
 	m.mu.Unlock()
+	if changed {
+		if retryableSourceFailure(err) {
+			m.log.Warn("account stream error", "err", err)
+		} else {
+			m.log.Error("account stream failed", "err", err)
+		}
+	} else {
+		m.log.Debug("account stream error persists", "err", err)
+	}
 	m.signal()
 }
 
 func (m *Manager) consumeAccounts(ctx context.Context) {
+	attempts := 0
 	for ctx.Err() == nil {
+		if attempts > 0 && m.metrics != nil {
+			m.metrics.AccountReconnectsTotal.Inc()
+		}
+		attempts++
 		m.mu.Lock()
 		resume := m.accountReplayCursor
 		m.mu.Unlock()
@@ -99,6 +121,7 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 		m.mu.Lock()
 		m.accountClient = client
 		m.mu.Unlock()
+		m.log.Debug("account stream connected", "resume_cursor", resume)
 		failed := false
 		recovering := false
 		for batch, err := range client.Events(ctx) {
@@ -130,18 +153,33 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 			var batchErr error
 			for _, event := range batch.Events() {
 				if event.Kind != jetstream.KindAccount || event.Account == nil {
+					if m.metrics != nil {
+						m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("invalid").Inc()
+					}
 					batchErr = sourceFailure(errors.New("public account subscription returned non-account event"))
 					break
 				}
 				did, err := syntax.ParseDID(event.DID)
 				if err != nil || event.Account.DID != event.DID {
+					if m.metrics != nil {
+						m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("invalid").Inc()
+					}
 					batchErr = sourceFailure(errors.New("public account payload author mismatch"))
 					break
+				}
+				if m.metrics != nil {
+					m.metrics.AccountEventsReceivedTotal.Inc()
+					if event.TimeUS > 0 {
+						m.metrics.AccountLastEventTimestamp.Set(float64(event.TimeUS) / 1e6)
+					}
 				}
 				m.mu.Lock()
 				deleted := m.deletedAccounts[did]
 				m.mu.Unlock()
 				if deleted {
+					if m.metrics != nil {
+						m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("deleted").Inc()
+					}
 					continue
 				}
 				interested, err := m.hasAccountInterestLocked(did)
@@ -150,6 +188,9 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 					break
 				}
 				if !interested {
+					if m.metrics != nil {
+						m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("notInterested").Inc()
+					}
 					continue
 				}
 				receipt := accountReceipt{event.Seq, event.TimeUS, *event.Account}
@@ -261,7 +302,13 @@ func accountPayload(account jetstream.Account) ([]byte, error) {
 	return atdata.MarshalCBOR(object)
 }
 
-func (m *Manager) drainAccounts(ctx context.Context, sink *archive.Sink) error {
+func (m *Manager) drainAccounts(ctx context.Context, sink *archive.Sink) (retErr error) {
+	start := time.Now()
+	defer func() {
+		if m.metrics != nil {
+			m.metrics.AccountDrainDurationSeconds.Observe(time.Since(start).Seconds())
+		}
+	}()
 	m.accountDrain.Lock()
 	defer m.accountDrain.Unlock()
 	m.mu.Lock()
@@ -312,6 +359,9 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 		mutations := []archive.Mutation{{Key: row.Key, Delete: true}, {Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(max(applied, receipt.Cursor), 10))}}
 		isDeletion := !receipt.Account.Active && receipt.Account.Status == "deleted"
 		if receipt.Cursor <= applied || (deleted && !isDeletion) {
+			if m.metrics != nil {
+				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("stale").Inc()
+			}
 			if _, err := sink.Apply(ctx, events(), mutations); err != nil {
 				return err
 			}
@@ -329,6 +379,9 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			if !confirmed {
 				// An old-host deletion is superseded, not an archive-wide lifecycle fact.
 				// Retire its receipt without fabricating a replacement account event.
+				if m.metrics != nil {
+					m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("superseded").Inc()
+				}
 				if _, err := sink.Apply(ctx, events(), mutations); err != nil {
 					return err
 				}
@@ -374,6 +427,17 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 		// skipping a failed receipt would let final coverage retire unseen work.
 		if err != nil {
 			return err
+		}
+		if m.metrics != nil {
+			kind := "account"
+			if isDeletion {
+				kind = "deleted"
+				m.metrics.AccountDeletionsTotal.Inc()
+			}
+			m.metrics.AccountEventsAppliedTotal.WithLabelValues(kind).Inc()
+		}
+		if isDeletion {
+			m.log.Info("account deletion applied", "did", did.String())
 		}
 		m.mu.Lock()
 		m.accountApplied = receipt.Cursor

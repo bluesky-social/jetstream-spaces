@@ -123,37 +123,74 @@ func (m *Manager) backgroundFailure(ref syntax.SpaceRef, err error) {
 	}
 	m.sourceError(ref, err)
 	if !retryableSourceFailure(err) {
+		m.log.Error("source background failure", "space", ref.String(), "err", err)
 		m.mu.Lock()
 		if m.backgroundError == nil {
 			m.backgroundError = err
 		}
 		m.mu.Unlock()
 		m.signal()
+		return
 	}
+	m.log.Debug("source background retry", "space", ref.String(), "err", err)
 }
 
 // Catalogue fetch+publication is serialized, but a targeted enrollment never
 // waits for the potentially hours-long full source reconcile.
-func (m *Manager) refreshCatalogue(ctx context.Context) (catalogue, catalogue, error) {
+func (m *Manager) refreshCatalogue(ctx context.Context) (old, cat catalogue, retErr error) {
+	start := time.Now()
+	defer func() {
+		if m.metrics == nil {
+			return
+		}
+		result := "ok"
+		if retErr != nil {
+			result = "error"
+		}
+		m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
+		m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
+		if retErr == nil {
+			m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
+		}
+	}()
 	m.catalogueMu.Lock()
-	defer m.catalogueMu.Unlock()
 	cat, err := fetchCatalogue(ctx, m.opts.AppURL)
 	if err != nil {
+		m.catalogueMu.Unlock()
+		m.log.Warn("catalogue refresh failed", "err", err)
 		return catalogue{}, catalogue{}, sourceFailure(err)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if cat.service != m.opts.Service {
+		configured := m.opts.Service
+		m.mu.Unlock()
+		m.catalogueMu.Unlock()
+		m.log.Warn("catalogue notification service changed", "service", cat.service, "configured", configured)
 		return catalogue{}, catalogue{}, sourceFailure(errors.New("app notification service changed; restart with its new identity"))
 	}
-	old := m.catalogue
+	old = m.catalogue
 	m.catalogue = cat
-	if old.revision != cat.revision || len(old.spaces) != len(cat.spaces) {
+	changed := old.revision != cat.revision || len(old.spaces) != len(cat.spaces)
+	if changed {
 		m.statusSpaces = nil
 		m.statusCountsValid = false
 		for ref := range cat.spaces {
 			m.knownSpaces[ref] = true
 		}
+	}
+	m.mu.Unlock()
+	m.catalogueMu.Unlock()
+	if m.metrics != nil {
+		result := "unchanged"
+		if changed {
+			result = "changed"
+		}
+		m.metrics.CatalogueChangesTotal.WithLabelValues(result).Inc()
+	}
+	if changed {
+		m.log.Info("catalogue changed", "revision", cat.revision, "spaces", len(cat.spaces))
+	} else {
+		m.log.Debug("catalogue unchanged", "revision", cat.revision, "spaces", len(cat.spaces))
 	}
 	return old, cat, nil
 }
@@ -185,6 +222,8 @@ func (m *Manager) withdrawSpace(ctx context.Context, sink *archive.Sink, ref syn
 	if err := m.removeSpaceRepos(ctx, sink, ref, "catalogueWithdrawn"); err != nil {
 		return err
 	}
+	m.log.Debug("space withdrawn from catalogue", "space", ref.String())
+	m.metrics.spaceWithdrawal()
 	m.apply.Lock()
 	defer m.apply.Unlock()
 	remaining, err := m.state.Scan([]byte(spacePrefix(ref)))

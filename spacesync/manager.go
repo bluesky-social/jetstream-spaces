@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type Options struct {
@@ -32,11 +34,19 @@ type Options struct {
 	AppURL, Service, PublicJetstreamURL, DataDir string
 	ReconcileInterval                            time.Duration
 	Diagnostics                                  io.Writer
-	MaxConcurrentSpaces                          int
-	MaxConcurrentPerHost                         int
-	MaxAcquisitionsPerSecond                     int
-	FullInventoryInterval                        time.Duration
-	AllowLoopback                                bool
+	// Logger, when non-nil, receives structured source logs. If nil, a JSON
+	// logger at Info level writes to Diagnostics.
+	Logger                   *slog.Logger
+	MaxConcurrentSpaces      int
+	MaxConcurrentPerHost     int
+	MaxAcquisitionsPerSecond int
+	FullInventoryInterval    time.Duration
+	AllowLoopback            bool
+	// MetricsRegisterer, when non-nil, receives the source's Prometheus
+	// collectors. It must be unique to this manager: registration panics on a
+	// duplicate collector set. Use the same registry as the archive runtime to
+	// expose source and Jetstream metrics on one debug /metrics endpoint.
+	MetricsRegisterer prometheus.Registerer
 	// RelayOnly skips proactive backfill. Startup registers for notifications
 	// from every catalogue space in the background; a writer is first
 	// snapshotted (verified) when an authenticated notifyWrite names it, and
@@ -48,7 +58,7 @@ type Options struct {
 type Manager struct {
 	opts                            Options
 	mu                              sync.Mutex
-	diagnosticMu                    sync.Mutex
+	log                             sourceLogger
 	admission                       sync.Mutex
 	accountStages                   map[syntax.DID]int // guarded by admission
 	receiptMu                       sync.Mutex
@@ -66,6 +76,7 @@ type Manager struct {
 	nextAcquisition                 time.Time
 	brokerRefused                   bool
 	headWrites                      atomic.Uint64
+	metrics                         *Metrics
 	proofs                          usedProofs
 	state                           *archive.State
 	sink                            *archive.Sink
@@ -148,7 +159,12 @@ func New(opts Options) (*Manager, error) {
 	if opts.FullInventoryInterval <= 0 {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
-	return &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]bool), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}, nil
+	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]bool), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m.initLogging()
+	if opts.MetricsRegisterer != nil {
+		m.metrics = newMetrics(opts.MetricsRegisterer, m)
+	}
+	return m, nil
 }
 
 func encoded(value string) string            { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
@@ -166,9 +182,7 @@ func (m *Manager) signal() {
 	}
 }
 func (m *Manager) diagnostic(err error) {
-	m.diagnosticMu.Lock()
-	defer m.diagnosticMu.Unlock()
-	fmt.Fprintf(m.opts.Diagnostics, "space-sync: %s %v\n", time.Now().UTC().Format(time.RFC3339), err)
+	m.log.Warn("source diagnostic", "detail", err.Error())
 }
 func (m *Manager) sourceError(ref syntax.SpaceRef, err error) {
 	m.mu.Lock()
@@ -179,7 +193,22 @@ func (m *Manager) sourceError(ref syntax.SpaceRef, err error) {
 		m.errors[ref.String()] = err.Error()
 	}
 }
-func (m *Manager) setPhase(phase string) { m.mu.Lock(); m.phase = phase; m.mu.Unlock() }
+func (m *Manager) setPhase(phase string) {
+	m.mu.Lock()
+	previous := m.setPhaseLocked(phase)
+	m.mu.Unlock()
+	m.logPhaseChange(previous, phase)
+}
+
+// setPhaseLocked updates the phase and returns the previous value. Callers
+// hold m.mu and log the transition after releasing it; logging must not hold
+// the manager-wide lock because a slow diagnostics writer would stall status,
+// admission, scheduling, and metric scrapes.
+func (m *Manager) setPhaseLocked(phase string) (previous string) {
+	previous = m.phase
+	m.phase = phase
+	return previous
+}
 
 func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	m.mu.Lock()
@@ -194,6 +223,13 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if state == nil {
 		return errors.New("archive source state is required")
 	}
+	m.log.Info("source starting",
+		"app_url", m.opts.AppURL,
+		"data_dir", m.opts.DataDir,
+		"relay_only", m.opts.RelayOnly,
+		"service", m.opts.Service,
+		"reconcile_interval", m.opts.ReconcileInterval,
+	)
 	if err := m.migrateRepoHeads(m.ctx); err != nil {
 		return err
 	}
@@ -319,6 +355,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if err != nil {
 		return err
 	}
+	m.log.Info("catalogue loaded", "revision", cat.revision, "spaces", len(cat.spaces), "service", cat.service)
 	m.mu.Lock()
 	m.opts.Service = cat.service
 	m.catalogue = cat
@@ -345,6 +382,10 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	// One heap and a fixed pool maintain registration leases for all spaces.
 	m.startScheduler()
 	m.startHints()
+	m.mu.Lock()
+	pendingHints, knownSpaces := len(m.pendingHints), len(m.knownSpaces)
+	m.mu.Unlock()
+	m.log.Info("source started", "pending_hints", pendingHints, "known_spaces", knownSpaces)
 	return nil
 }
 
@@ -368,20 +409,32 @@ func (m *Manager) ensureWorker(ref syntax.SpaceRef) *worker {
 }
 
 func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
+	m.log.Info("bootstrap starting", "relay_only", m.opts.RelayOnly)
+	var err error
 	if m.opts.RelayOnly {
-		return m.relayCoverage(ctx, sink, "bootstrap")
+		err = m.relayCoverage(ctx, sink, "bootstrap")
+	} else {
+		err = m.initialCoverage(ctx, sink, "bootstrap")
 	}
-	return m.initialCoverage(ctx, sink, "bootstrap")
+	m.logPhaseResult("bootstrap", err)
+	return err
 }
 
 func (m *Manager) CatchUp(ctx context.Context, sink *archive.Sink) error {
+	m.log.Info("catchup starting", "relay_only", m.opts.RelayOnly)
+	var err error
 	if m.opts.RelayOnly {
-		return m.relayCoverage(ctx, sink, "catchup")
+		err = m.relayCoverage(ctx, sink, "catchup")
+	} else {
+		err = m.initialCoverage(ctx, sink, "catchup")
 	}
-	return m.initialCoverage(ctx, sink, "catchup")
+	m.logPhaseResult("catchup", err)
+	return err
 }
 
-func (m *Manager) Run(ctx context.Context, sink *archive.Sink) error {
+func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
+	defer func() { m.logPhaseResult("steady run", retErr) }()
+	m.log.Info("steady state starting", "relay_only", m.opts.RelayOnly)
 	m.setPhase("steady")
 	if m.opts.RelayOnly {
 		m.relayEnroll(sink)
@@ -428,16 +481,18 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) error {
 			return err
 		}
 		m.mu.Lock()
+		next := "steady"
 		if err != nil || len(m.errors) > 0 || m.accountError != "" {
-			m.phase = "degraded"
+			next = "degraded"
 			if err != nil {
 				m.globalError = err.Error()
 			}
 		} else {
-			m.phase = "steady"
 			m.globalError = ""
 		}
+		previous := m.setPhaseLocked(next)
 		m.mu.Unlock()
+		m.logPhaseChange(previous, next)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -465,9 +520,17 @@ func (m *Manager) awaitAccountFeed(ctx context.Context, phase string) error {
 			return err
 		}
 		m.mu.Lock()
-		m.phase = phase + "-incomplete"
+		changed := m.globalError != err.Error()
+		target := phase + "-incomplete"
+		previous := m.setPhaseLocked(target)
 		m.globalError = err.Error()
 		m.mu.Unlock()
+		m.logPhaseChange(previous, target)
+		if changed {
+			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
+		} else {
+			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
+		}
 		if err := m.retryDelay(ctx); err != nil {
 			return err
 		}
@@ -483,6 +546,7 @@ func (m *Manager) relayCoverage(ctx context.Context, sink *archive.Sink, phase s
 	if err := m.awaitAccountFeed(ctx, phase); err != nil {
 		return err
 	}
+	m.log.Debug("account feed ready", "phase", phase)
 	m.mu.Lock()
 	m.sink = sink
 	cat := m.catalogue
@@ -501,6 +565,7 @@ func (m *Manager) relayCoverage(ctx context.Context, sink *archive.Sink, phase s
 	}
 	m.globalError = ""
 	m.mu.Unlock()
+	m.log.Info("relay coverage complete", "phase", phase, "spaces", len(cat.spaces))
 	return nil
 }
 
@@ -532,6 +597,7 @@ func (m *Manager) relayEnroll(sink *archive.Sink) {
 		m.schedule(ref, now)
 	}
 	m.signal()
+	m.log.Info("relay-only enrollment scheduled", "spaces", len(cat.spaces))
 }
 
 func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase string) error {
@@ -594,6 +660,7 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 			m.mu.Lock()
 			m.globalError = ""
 			m.mu.Unlock()
+			m.log.Info("phase coverage complete", "phase", phase)
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -603,9 +670,17 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 			return err
 		}
 		m.mu.Lock()
-		m.phase = phase + "-incomplete"
+		changed := m.globalError != err.Error()
+		target := phase + "-incomplete"
+		previous := m.setPhaseLocked(target)
 		m.globalError = err.Error()
 		m.mu.Unlock()
+		m.logPhaseChange(previous, target)
+		if changed {
+			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
+		} else {
+			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
+		}
 		if err := m.retryDelay(ctx); err != nil {
 			return err
 		}
@@ -625,12 +700,24 @@ func (m *Manager) retryDelay(ctx context.Context) error {
 
 func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 	for {
+		start := time.Now()
 		cat, err := fetchCatalogue(ctx, m.opts.AppURL)
 		if err == nil && cat.service == "" {
 			err = errors.New("app catalogue has no notification service")
 		}
 		if err == nil && m.opts.Service != "" && m.opts.Service != cat.service {
 			err = errors.New("configured notification service does not match app catalogue")
+		}
+		if m.metrics != nil {
+			result := "ok"
+			if err != nil {
+				result = "error"
+			}
+			m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
+			m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
+			if err == nil {
+				m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
+			}
 		}
 		if err == nil {
 			m.mu.Lock()
@@ -642,9 +729,16 @@ func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 			return catalogue{}, ctx.Err()
 		}
 		m.mu.Lock()
-		m.phase = "discovery-incomplete"
+		changed := m.globalError != err.Error()
+		previous := m.setPhaseLocked("discovery-incomplete")
 		m.globalError = err.Error()
 		m.mu.Unlock()
+		m.logPhaseChange(previous, "discovery-incomplete")
+		if changed {
+			m.log.Warn("catalogue discovery failed; retrying", "err", err)
+		} else {
+			m.log.Debug("catalogue discovery retry", "err", err)
+		}
 		if err := m.retryDelay(ctx); err != nil {
 			return catalogue{}, err
 		}
@@ -672,7 +766,19 @@ func (m *Manager) selectSpace(ctx context.Context, sink *archive.Sink, ref synta
 	return err
 }
 
-func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) error {
+func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr error) {
+	start := time.Now()
+	defer func() {
+		m.metrics.observeReconcile(start, retErr)
+		switch {
+		case retErr == nil:
+			m.log.Debug("reconcile complete", "duration", time.Since(start))
+		case retryableSourceFailure(retErr):
+			m.log.Debug("reconcile incomplete", "duration", time.Since(start), "err", retErr)
+		default:
+			m.log.Error("reconcile failed", "duration", time.Since(start), "err", retErr)
+		}
+	}()
 	m.work.Lock()
 	defer m.work.Unlock()
 	old, cat, err := m.refreshCatalogue(ctx)
@@ -770,6 +876,7 @@ func (m *Manager) withdrawUnlisted(ctx context.Context, sink *archive.Sink, old,
 func (m *Manager) Close() error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
+		started := m.started
 		if m.cancel != nil {
 			m.cancel()
 		}
@@ -785,10 +892,16 @@ func (m *Manager) Close() error {
 		}
 		client := m.accountClient
 		m.mu.Unlock()
+		if started {
+			m.log.Info("source stopping")
+		}
 		if client != nil {
 			m.closeErr = client.Close()
 		}
 		m.wg.Wait()
+		if started {
+			m.log.Info("source stopped")
+		}
 	})
 	return m.closeErr
 }
@@ -833,7 +946,13 @@ func (m *Manager) removeSpaceRepos(ctx context.Context, sink *archive.Sink, ref 
 	return nil
 }
 
-func (m *Manager) removeRepo(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, did syntax.DID, cause, rev string, consume []archive.Mutation) error {
+func (m *Manager) removeRepo(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, did syntax.DID, cause, rev string, consume []archive.Mutation) (retErr error) {
+	defer func() {
+		if retErr == nil {
+			m.metrics.repoRemoval(cause)
+			m.log.Debug("repo withdrawn", "space", ref.String(), "did", did.String(), "cause", cause)
+		}
+	}()
 	unlock := m.lockRepo(ref, did)
 	defer unlock()
 	payload, err := segment.MarshalScope(segment.ScopeData{Operation: "repoRemoved", Cause: cause, LastKnownRev: rev})

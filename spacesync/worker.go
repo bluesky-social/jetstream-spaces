@@ -98,7 +98,8 @@ func authorizationStop(err error) bool {
 	return errors.As(err, &failure)
 }
 
-func (m *Manager) providerResult(state string) {
+func (m *Manager) providerResult(state string, start time.Time) {
+	m.metrics.observeProvider(state, start)
 	m.mu.Lock()
 	refused := state == "brokerUnauthorized"
 	log := refused && !m.brokerRefused
@@ -115,6 +116,7 @@ func (m *Manager) providerResult(state string) {
 func (w *worker) stop(state string) error {
 	failure := &AuthorizationError{State: state}
 	w.mu.Lock()
+	previous := w.authorization
 	w.authorization = state
 	w.maintenanceError = sourceFailure(failure)
 	delay := 5 * time.Second << min(w.stops, 7)
@@ -124,7 +126,13 @@ func (w *worker) stop(state string) error {
 	w.stops++
 	w.retry = time.Now().Add(time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4)))
 	due := minTime(w.retry, w.registered.expiresAt)
+	retry := w.retry
 	w.mu.Unlock()
+	if previous == state || state == "providerUnavailable" || state == "authorityUnavailable" {
+		w.manager.log.Debug("space authorization failing", "space", w.ref.String(), "state", state, "retry_at", retry)
+	} else {
+		w.manager.log.Warn("space authorization stopped", "space", w.ref.String(), "from", previous, "state", state, "retry_at", retry)
+	}
 	w.manager.sourceError(w.ref, failure)
 	w.manager.schedule(w.ref, due)
 	return sourceFailure(failure)
@@ -145,7 +153,14 @@ func validAuthorization(value *Authorization, ref syntax.SpaceRef, excluded []st
 
 // acquire owns each proof for exactly one exchange. No token or key survives a
 // failed attempt; even a DID-refresh restart asks the app for fresh proofs.
-func (w *worker) acquire(parent context.Context) error {
+func (w *worker) acquire(parent context.Context) (retErr error) {
+	start := time.Now()
+	attempted := false
+	defer func() {
+		if attempted {
+			w.manager.metrics.observeAuthorization(start, retErr)
+		}
+	}()
 	parent, cancelParent := context.WithCancel(parent)
 	stopParent := context.AfterFunc(w.ctx, cancelParent)
 	defer func() { stopParent(); cancelParent() }()
@@ -163,6 +178,7 @@ func (w *worker) acquire(parent context.Context) error {
 	if current.space != nil && time.Now().Before(current.renewAt) && time.Now().Before(current.expiresAt) && failure == nil {
 		return nil
 	}
+	attempted = true
 	if err := w.manager.limitAcquisition(parent); err != nil {
 		return err
 	}
@@ -179,7 +195,10 @@ func (w *worker) acquire(parent context.Context) error {
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		release, err := w.manager.permit(ctx, w.manager.opts.AppURL)
 		var proof *Authorization
+		providerStart := time.Now()
+		providerAttempted := false
 		if err == nil {
+			providerAttempted = true
 			proof, err = w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: append([]string(nil), excluded...)})
 			release()
 		}
@@ -228,10 +247,14 @@ func (w *worker) acquire(parent context.Context) error {
 					}
 				}
 			}
-			w.manager.providerResult(state)
+			if providerAttempted {
+				w.manager.providerResult(state, providerStart)
+			}
 			return w.stop(state)
 		}
-		w.manager.providerResult("")
+		if providerAttempted {
+			w.manager.providerResult("", providerStart)
+		}
 		if !validAuthorization(proof, w.ref, excluded) || !w.manager.consumeProof(proof) {
 			invalid++
 			if invalid < 3 {
@@ -256,7 +279,12 @@ func (w *worker) acquire(parent context.Context) error {
 			}
 			return w.stop("authorityUnavailable")
 		}
-		credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation})
+		credential, err := func() (*spaces.Credential, error) {
+			start := time.Now()
+			credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation})
+			w.manager.metrics.observeCredentialExchange(start, err)
+			return credential, err
+		}()
 		release()
 		if err == nil {
 			err = ctx.Err()
@@ -276,19 +304,26 @@ func (w *worker) acquire(parent context.Context) error {
 				w.mu.Unlock()
 				return err
 			}
-			if w.registered.space != nil {
+			renewal := w.registered.space != nil
+			if renewal {
 				w.rejectedReplacement = false
 			}
 			w.registered.space = w.manager.opts.Client.Space(w.ref, credential)
 			lifetimeCtx, retire := context.WithCancel(context.Background())
 			w.lifetime = &credentialLifetime{space: w.registered.space, ctx: lifetimeCtx, retire: retire}
 			w.registered.expiresAt = expiry
-			w.registered.renewAt = renewalTime(time.Now(), expiry)
+			renewAt := renewalTime(time.Now(), expiry)
+			w.registered.renewAt = renewAt
 			w.authorization = "authorized"
 			w.maintenanceError = nil
 			w.retry = time.Time{}
 			w.stops = 0
 			w.mu.Unlock()
+			if renewal {
+				w.manager.log.Debug("space credential renewed", "space", w.ref.String(), "expires_at", expiry, "renew_at", renewAt)
+			} else {
+				w.manager.log.Debug("space credential acquired", "space", w.ref.String(), "expires_at", expiry, "renew_at", renewAt)
+			}
 			w.manager.sourceError(w.ref, nil)
 			w.manager.schedule(w.ref, expiry)
 			return nil
@@ -341,7 +376,11 @@ func (w *worker) acquire(parent context.Context) error {
 	}
 }
 
-func (w *worker) maintain() error { return w.maintainContext(w.ctx) }
+func (w *worker) maintain() (retErr error) {
+	start := time.Now()
+	defer func() { w.manager.metrics.observeMaintenance(start, retErr) }()
+	return w.maintainContext(w.ctx)
+}
 func (w *worker) maintainContext(parent context.Context) error {
 	w.acquiring.Lock()
 	defer w.acquiring.Unlock()
@@ -366,19 +405,24 @@ func (w *worker) maintainContext(parent context.Context) error {
 	if !now.Before(renew) {
 		ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(30*time.Second), current.expiresAt))
 		defer cancel()
+		start := time.Now()
 		expiry, err := readCredential(w, ctx, "", func(space *spaces.Space, ctx context.Context) (syntax.Datetime, error) {
 			return space.RegisterNotify(ctx, w.manager.opts.Service)
 		})
+		w.manager.metrics.observeNotificationRegistration(start, err)
 		if err != nil {
+			w.manager.log.Debug("space notification registration failed", "space", w.ref.String(), "err", err)
 			return sourceFailure(err)
 		}
 		if !expiry.Time().After(time.Now()) {
 			return sourceFailure(errors.New("notification registration returned expired expiresAt"))
 		}
 		w.mu.Lock()
-		w.registered.notifyExpiresAt = expiry.Time()
-		w.notifyRenew = renewalTime(time.Now(), expiry.Time())
+		notifyExpires := expiry.Time()
+		w.registered.notifyExpiresAt = notifyExpires
+		w.notifyRenew = renewalTime(time.Now(), notifyExpires)
 		w.mu.Unlock()
+		w.manager.log.Debug("space notifications registered", "space", w.ref.String(), "expires_at", notifyExpires)
 	}
 	w.mu.Lock()
 	due := minTime(w.notifyRenew, w.registered.expiresAt)
@@ -525,6 +569,7 @@ func (w *worker) reject(ctx context.Context, handle *spaces.Space) error {
 		w.mu.Unlock()
 		return nil
 	}
+	w.manager.metrics.credentialRejected()
 	second := w.rejectedReplacement
 	if w.lifetime != nil {
 		w.lifetime.retire()
@@ -539,6 +584,7 @@ func (w *worker) reject(ctx context.Context, handle *spaces.Space) error {
 		w.retry = time.Time{}
 	}
 	w.mu.Unlock()
+	w.manager.log.Warn("space credential rejected", "space", w.ref.String(), "replacement", second)
 	if second {
 		return w.stop("credentialRejected")
 	}
@@ -567,6 +613,7 @@ func (w *worker) inventorySince(parent context.Context, since *string) (result m
 		if err != nil {
 			return nil, "", err
 		}
+		w.manager.metrics.inventoryPage(len(page.Repos))
 		for _, repo := range page.Repos {
 			previous, exists := repos[repo.Author]
 			if !exists || repo.SpaceRev > previous.SpaceRev {
@@ -629,10 +676,13 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 			}
 		}
 	}
+	inventoryStart := time.Now()
 	current, revision, err := w.inventorySince(parent, since)
+	w.manager.metrics.observeInventory(full, inventoryStart, err)
 	if err != nil {
 		return err
 	}
+	w.manager.log.Debug("space inventory complete", "space", w.ref.String(), "full", full, "repos", len(current), "revision", revision, "duration", time.Since(inventoryStart))
 	if full {
 		prior, err := w.manager.state.Scan([]byte(spacePrefix(w.ref) + "heads/"))
 		if err != nil {

@@ -23,9 +23,15 @@ type Metrics struct {
 }
 
 // NewMetrics creates the registry and registers the standard collectors plus
-// our own HTTP and build_info metrics.
-func NewMetrics() *Metrics {
+// our own HTTP and build_info metrics. When registry is non-nil, the runtime
+// shares it with its embedding process so adapter metrics can be exposed on
+// the same debug /metrics endpoint. The registry must not already contain the
+// standard collectors.
+func NewMetrics(registry ...*prometheus.Registry) *Metrics {
 	reg := prometheus.NewRegistry()
+	if len(registry) > 0 && registry[0] != nil {
+		reg = registry[0]
+	}
 
 	reg.MustRegister(
 		collectors.NewGoCollector(),

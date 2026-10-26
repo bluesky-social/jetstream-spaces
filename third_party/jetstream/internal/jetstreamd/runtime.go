@@ -183,7 +183,7 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 	rt.tracerShutdown = tracerShutdown
 
-	metrics := obs.NewMetrics()
+	metrics := obs.NewMetrics(opts.MetricsRegistry)
 	storeMetrics := store.NewMetrics(metrics.Registry)
 	segmentMetrics := obs.NewSegmentMetrics(metrics.Registry)
 	verifierMetrics := obs.NewVerifierMetrics(metrics.Registry)
