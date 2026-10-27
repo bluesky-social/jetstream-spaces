@@ -20,6 +20,7 @@ type config struct {
 	hasBeforeSeq       bool
 	beforeSeq          uint64
 	snapshotOnly       bool
+	progress           bool
 	liveCursor         uint64
 	legacyLiveFallback bool
 	batchSize          int
@@ -174,6 +175,16 @@ func WithBeforeSeq(seq uint64) Option {
 // live tail and are therefore not included in the snapshot.
 func WithSnapshotOnly() Option {
 	return func(c *config) { c.snapshotOnly = true }
+}
+
+// WithProgress requests ordered scan coverage, including filtered ranges and
+// an empty stream. Batch.Progress reports coverage separately from event cursors;
+// persist it only after all preceding events have been committed. CaughtUp marks
+// coverage through the connection's pinned initial live edge, not sealed pages.
+// Live sources that do not explicitly support progress are rejected. A skipped
+// data/decode failure suppresses later coverage for the rest of that Events run.
+func WithProgress() Option {
+	return func(c *config) { c.progress = true }
 }
 
 // WithLiveCursor resumes a pure live tail from a previously saved cursor

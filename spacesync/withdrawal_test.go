@@ -17,10 +17,10 @@ import (
 
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -245,7 +245,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 	}
 }
 
-func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, routes []archive.Route, source testSource) (*archive.Runtime, *archive.Sink, func()) {
+func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, routes []archive.Route, source testSource, options ...func(*archive.Config)) (*archive.Runtime, *archive.Sink, func()) {
 	t.Helper()
 	sinks := make(chan *archive.Sink, 1)
 	source.run = func(ctx context.Context, sink *archive.Sink) error { sinks <- sink; <-ctx.Done(); return ctx.Err() }
@@ -253,7 +253,11 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: source, Routes: routes, LogOutput: io.Discard, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second})
+	cfg := archive.Config{DataDir: dir, Listener: listener, Upstream: source, Routes: routes, LogOutput: io.Discard, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second}
+	for _, option := range options {
+		option(&cfg)
+	}
+	runtime, err := archive.New(cfg)
 	if err != nil {
 		listener.Close()
 		t.Fatal(err)
@@ -414,7 +418,7 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, final, cid.DagCBOR).String()))
 	digest := hash.Sum256()
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: finalRev, Hash: digest[:]})
+	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: finalRev, Data: digest[:]})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -150,7 +150,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 	defer authority.Close()
 	plc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		plcHits.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": did, "service": []any{map[string]any{"id": "#atproto_space_host", "type": "AtprotoSpaceHost", "serviceEndpoint": authority.URL}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": did, "service": []any{map[string]any{"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": authority.URL}}})
 	}))
 	defer plc.Close()
 	// The public account source is also denied loopback without opt-in. Drive

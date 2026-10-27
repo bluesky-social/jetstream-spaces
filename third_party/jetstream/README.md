@@ -22,6 +22,14 @@ The local patch set extends canonical `network.bsky.jetstream` schemas, the stan
 
 See Indigo's `HACKING.md` and `SPACE_JETSTREAM_PLAN.md` for deployment, identity, durability and purge contracts. Generated Jetstream bindings remain owned by this module's canonical `just lexgen` workflow.
 
+The bundled client also supports opt-in ordered scan coverage with
+`WithProgress()`. `Batch.Progress()` / `TypedBatch.Progress()` distinguish absent
+coverage from a valid zero and include filtered/empty ranges; `CaughtUp()` marks
+coverage through the finite live-edge target pinned at connection start. Commit
+preceding events before persisting coverage. Progress-only batches contain no
+events and leave `LastCursor()` at zero. Unsupported live servers fail explicitly,
+and skipped data/decode failures prevent later coverage in the same iteration.
+
 
 ## User Documentation
 

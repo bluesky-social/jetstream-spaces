@@ -197,7 +197,7 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var rejection *oauth.AuthRequestCallbackError
 		if errors.As(err, &rejection) && rejection.ErrorCode == "invalid_scope" {
-			webError(w, "Your account provider rejected the requested permissions. The app may not be set up for this provider yet. See demo/README.md for setup.", http.StatusBadRequest)
+			webError(w, "Your account provider rejected the requested permissions. The app may not be set up for this provider yet. See demo/privatefeed/README.md for setup.", http.StatusBadRequest)
 			return
 		}
 		webError(w, "Sign-in did not finish. Try again. If it still fails, check your account provider and the app setup.", http.StatusBadRequest)

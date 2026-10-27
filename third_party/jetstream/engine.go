@@ -45,6 +45,7 @@ func newEngine(host string, cfg config) engine {
 		Backfill:       cfg.backfillRequested(),
 		BackfillOnly:   cfg.snapshotOnly,
 		LiveCursor:     cfg.liveCursor,
+		Progress:       cfg.progress,
 		BatchSize:      cfg.batchSize,
 		Concurrency:    cfg.downloadConc,
 		SegmentStripes: cfg.segmentStripes,
@@ -183,6 +184,16 @@ func (e *replayEngine) run(ctx context.Context, yield func(*Batch, error) bool) 
 					stopped = true
 					return false
 				}
+			}
+			return true
+		},
+		progress: func(through uint64, caughtUp bool) bool {
+			if stopped {
+				return false
+			}
+			if !yield(&Batch{throughSeq: through, hasProgress: true, caughtUp: caughtUp}, nil) {
+				stopped = true
+				return false
 			}
 			return true
 		},

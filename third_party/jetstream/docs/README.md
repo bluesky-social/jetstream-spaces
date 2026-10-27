@@ -667,22 +667,24 @@ Every frame is exactly one self-describing JSON object. A **message** frame wrap
 }
 ```
 
-The message union has five variants:
+The message union has seven variants:
 
 - `#commit` — a record mutation. `record` is its [atproto JSON data-model](https://atproto.com/specs/data-model) value and is absent on deletes. Per [DRISL](https://dasl.ing/drisl.html), consumers can encode this value as canonical DAG-CBOR for CID verification, MST reconstruction, or typed decoding; the stream does not duplicate it as base64 CBOR.
 - `#identity`, `#account`, `#sync` — wrap the upstream `com.atproto.sync.subscribeRepos` events verbatim (the wrapped event's `seq` and `time` are the upstream relay's, distinct from jetstream's envelope fields). `#sync` is never emitted on the legacy v1 wire.
+- `#scope` — a sequenced service-owned Space lifecycle statement (`repoRemoved` or `spaceDeleted`), rather than an authored record deletion.
 - `#info` — a seq-less advisory (`OutdatedCursor` after a clamped timestamp-cursor resume).
+- `#progress` — opt-in ordered scan coverage, described below; it has no event `seq` or `time`.
 
 > TODO: `prevRev` on all events (Fig suggestion) — carried over from the pre-lexicon draft; would be an additive lexicon change.
 
 An **error** frame (`{"$type":"error","error":"ConsumerTooSlow","message":"..."}`) is terminal: the connection closes immediately after. Pre-upgrade rejections are standard XRPC JSON error envelopes (`{"error": "CursorTooOld", "message": "..."}`); clients match the structured error name.
 
-Every event message (`#info` excepted — it is seq-less and time-less) carries jetstream's `seq` (the stream cursor) and `time` — the display timestamp as an RFC 3339 datetime with exactly six fractional digits (microsecond precision, UTC): the `indexed_at` value if a timestamp import set one, otherwise the `witnessed_at` time jetstream first saw the event (Section 8). Timestamp cursors translate against `witnessed_at` (Section 5.1), so after an import a frame's `time` is not necessarily a faithful resume position; `seq` always is.
+Every event message (excluding the `#info` and `#progress` control messages) carries jetstream's `seq` (the stream cursor) and `time` — the display timestamp as an RFC 3339 datetime with exactly six fractional digits (microsecond precision, UTC): the `indexed_at` value if a timestamp import set one, otherwise the `witnessed_at` time jetstream first saw the event (Section 8). Timestamp cursors translate against `witnessed_at` (Section 5.1), so after an import a frame's `time` is not necessarily a faithful resume position; `seq` always is.
 
 Filtering is three orthogonal, AND-composed query parameters — each match-all when omitted, so no parameters means the full stream:
 
-- `kinds` (repeated) — event kinds (`commit`, `identity`, `account`, `sync`; the `$type` fragment names). Unknown values are rejected with HTTP 400 rather than silently never matching.
-- `dids` (repeated) — repo DIDs; applies to every event kind.
+- `kinds` (repeated) — event kinds (`commit`, `identity`, `account`, `sync`, `scope`; the event `$type` fragment names). Unknown values are rejected with HTTP 400 rather than silently never matching. Control messages are not event kinds and cannot be selected here.
+- `dids` (repeated) — author DIDs; applies to every event kind except space-wide `#scope` markers, which must reach every replica of that space.
 - `collections` (repeated) — collection NSIDs or `<prefix>.*` patterns; constrains **only** commit events and never drops other kinds — excluding those is `kinds`' job. `collections=X` alone is "X's commits plus everyone's account/identity/sync"; `kinds=commit&collections=X` is the commits-only stream. Setting `collections` while `kinds` excludes `commit` is a 400 (the filter could never apply).
 
 The legacy v1 parameter names (`wantedCollections`, `wantedDids`) are rejected with a 400 naming the replacement — never silently ignored. The endpoint is server-push only: any client data frame closes the connection, and v1's `options_update`/`requireHello` mechanism does not exist here.
@@ -690,6 +692,22 @@ The legacy v1 parameter names (`wantedCollections`, `wantedDids`) are rejected w
 The v2 endpoint also diverges from v1 in presentation policy (deliberate, per-endpoint contracts): it emits Sync 1.1 resync replacement rows (v1 advances over them silently for wire parity), and it rejects a below-floor seq cursor with a pre-upgrade 400 as described in Section 5.1 (v1 silently clamps).
 
 Compression is the dict-zstd scheme only: fetch the dictionary via `network.bsky.jetstream.getZstdDictionary`, connect with `?zstdDictionary=<id>`, and frames arrive as binary websocket messages — each one zstd frame whose decompressed bytes are exactly the `xrpc.v1.json` text frame. An unknown or retired ID is a pre-upgrade 400 (`UnknownZstdDictionary`) carrying the current ID. permessage-deflate is never negotiated (the proposal recommends it; our measurements say per-connection deflate is the dominant server cost at fanout scale — see `specs/notes/2026-07-09-subscribe-compression-cpu-analysis.md`).
+
+#### Ordered progress (opt-in)
+
+Add `progress=true` to request coverage messages. Omitted or `progress=false` preserves the existing event-only stream. The parameter accepts exactly one `true` or `false` value; malformed or repeated values are HTTP 400s. The legacy `/subscribe` endpoint does not support it. A successful opted-in upgrade includes **`Jetstream-Progress: true`**; clients must fail if this acknowledgement is missing rather than infer support from a successful connection. This does not change `xrpc.v1.json` negotiation or the logical `protocolVersion` parameter.
+
+```json
+{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":12345,"caughtUp":true}}
+```
+
+`throughSeq` is inclusive: the server emits the successfully scanned reader's exclusive next cursor minus one, after all eligible event frames in that prefix. Coverage includes rows excluded by subscription filters or source privacy predicates, compacted rows, and explicitly registered seq vacancies. It does not create an archive event, consume a sequence number, or change the last delivered event cursor. Zero is a valid present value: an empty archive can immediately emit `throughSeq: 0` without waiting for its first event.
+
+Before upgrading, the server pins one finite live-edge target. `caughtUp` is false on partial-prefix messages and becomes true only when the successfully scanned prefix reaches that target, including a genuinely empty completed scan. It may remain true afterward: new writes do not move the target, so a busy writer cannot prevent initial catch-up. The server finishes each bounded scan and emits its coverage before parking at an idle tip, even if no row matched. A no-cursor subscription still starts at the live tip rather than replaying history; its coverage describes that requested range, not an implicit historical snapshot. `caughtUp` is an archive-scan statement, not a claim that upstream ingestion or source import is complete.
+
+Read, event-encoding, compression, or size-cap failures terminate an opted-in subscription instead of silently skipping data and later certifying across it. In particular, `maxMessageSizeBytes` becomes fail-closed with progress enabled; without progress its existing lossy skip behavior is unchanged. A previously emitted certificate remains valid only for its own prefix.
+
+Consumers must process progress in iterator order, after committing all preceding events. The bundled client also exposes successful sealed-page `plannedThroughSeq` coverage through this ordered abstraction, but only after every required download, decode, and delivery succeeds; sealed-page progress alone never sets `caughtUp`. Neither control messages nor empty progress-only batches change the existing matching-event `LastCursor` meaning.
 
 The bundled Go client consumes this wire on its live tail. It canonicalizes `record` to DAG-CBOR according to DRISL when a caller requests typed or CBOR records; archive backfills continue to decode segment CBOR directly for throughput.
 

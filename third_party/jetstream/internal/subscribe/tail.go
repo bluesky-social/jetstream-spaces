@@ -3,6 +3,7 @@ package subscribe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -173,6 +174,38 @@ func (t *Tail) ReadFrom(ctx context.Context, cursor uint64, max int) ([]*Entry, 
 		case <-notify:
 		}
 	}
+}
+
+// readThrough scans a finite prefix ending at the pinned exclusive stop.
+// Unlike ReadFrom, completing an empty range succeeds immediately instead of
+// parking at the tip. The caller must pin stop to a published Tail.Tip before
+// starting the scan; new writes cannot extend this range.
+func (t *Tail) readThrough(ctx context.Context, cursor uint64, max int, stop uint64) ([]*Entry, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, cursor, err
+	}
+	if cursor > stop {
+		return nil, cursor, fmt.Errorf("subscribe: cursor %d exceeds pinned scan boundary %d", cursor, stop)
+	}
+	if cursor == stop {
+		return nil, cursor, nil
+	}
+	if remaining := stop - cursor; max > 0 && remaining < uint64(max) {
+		max = int(remaining)
+	}
+	batch, next, err := t.ReadFrom(ctx, cursor, max)
+	if err != nil {
+		return nil, cursor, err
+	}
+	// A cold read can cross vacancies or compacted rows and thus advance more
+	// seqs than its entry count. Keep its proven prefix within the pinned range.
+	for len(batch) > 0 && batch[len(batch)-1].Event.Seq >= stop {
+		batch = batch[:len(batch)-1]
+	}
+	if next > stop {
+		next = stop
+	}
+	return batch, next, nil
 }
 
 // Tip returns the live-edge seq where a no-cursor (live) subscriber starts: it

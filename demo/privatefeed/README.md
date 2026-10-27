@@ -4,7 +4,7 @@ This Go app provides text posts with author-approved readers. It uses real OAuth
 
 The app stores a local view of posts. The separate space-sync daemon reads protected records and sends updates to the app. The daemon does not need an account password or its own account.
 
-The demo uses the importable [`appserver` package](../appserver) for catalogue pagination, authorization responses, signed notifications, and new-space hints. The [adapters](sync.go) keep owner selection and grant checks in the demo. OAuth, the post database, feed recovery, and viewer access remain app code. See the [Go integration guide](../SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) to use the package in another app.
+The demo uses the importable [`appserver` package](../../appserver) for catalogue pagination, authorization responses, signed notifications, and new-space hints. The [adapters](sync.go) keep owner selection and grant checks in the demo. OAuth, the post database, feed recovery, and viewer access remain app code. See the [Go integration guide](../../SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) to use the package in another app.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ Run one app process against each app database. The demo does not coordinate OAut
 
 The reverse proxy examples use `feed.example.com`. Replace it with your public app hostname. The Compose defaults below use `syndrome.rehab`.
 
-The public account stream does not carry private posts. The daemon reads private posts through permissions supplied by the app. See the [app development guide](../SPACE_SYNC_APP_GUIDE.md) for protocol details.
+The public account stream does not carry private posts. The daemon reads private posts through permissions supplied by the app. See the [app development guide](../../SPACE_SYNC_APP_GUIDE.md) for protocol details.
 
 ## Public HTTPS and private services
 
@@ -63,9 +63,9 @@ The broker secret authenticates requests between the app and daemon. Both proces
 
 ```sh
 umask 077
-mkdir -p .secrets
-if [ ! -e .secrets/demo-broker-token ]; then
-  (set -C; openssl rand -hex 32 > .secrets/demo-broker-token)
+mkdir -p demo/privatefeed/.secrets
+if [ ! -e demo/privatefeed/.secrets/demo-broker-token ]; then
+  (set -C; openssl rand -hex 32 > demo/privatefeed/.secrets/demo-broker-token)
 fi
 ```
 
@@ -123,13 +123,13 @@ Goat stores the app password and tokens in its local state file. Protect that fi
 Preview the public records without login, network access, or publication:
 
 ```sh
-demo/publish-lexicons.sh --dry-run
+demo/privatefeed/publish-lexicons.sh --dry-run
 ```
 
 Review the JSON before publishing. The next command creates or replaces both schema records at their fixed record keys:
 
 ```sh
-demo/publish-lexicons.sh
+demo/privatefeed/publish-lexicons.sh
 ```
 
 The script prints the logged-in publisher's DID and the required DNS TXT records. With the default names, add `_lexicon.syndrome.rehab` with value `did=<publisher-DID>` from that output. The value includes the full DID, so a PLC DID value starts with `did=did:plc:`. An `_atproto` handle record does not replace it. The script does not change or check DNS. Make sure that the PDS can resolve the TXT record and fetch the published schemas before app login.
@@ -150,13 +150,13 @@ at://<publisher-DID>/com.atproto.lexicon.schema/rehab.syndrome.privatefeed
 at://<publisher-DID>/com.atproto.lexicon.schema/rehab.syndrome.privatepost
 ```
 
-For manual publication, obtain the schema JSON from the app's `/lexicons/<nsid>.json` routes or use `demo/lexicons/space.json` and `demo/lexicons/post.json`. Replace all template placeholders with the configured schema names and add the top-level `$type` field. The script performs these steps for you.
+For manual publication, obtain the schema JSON from the app's `/lexicons/<nsid>.json` routes or use `demo/privatefeed/lexicons/space.json` and `demo/privatefeed/lexicons/post.json`. Replace all template placeholders with the configured schema names and add the top-level `$type` field. The script performs these steps for you.
 
 A Cloudflare tunnel or another HTTPS proxy does not register schemas. Serving JSON under `/lexicons/` does not register them either. DNS and repository publication are separate steps. If you change either schema name, publish the matching declarations and use separate app and daemon data. Do not delete the previous data to change namespaces.
 
 ## Run with Docker Compose
 
-The root `compose.yaml` starts services named `app`, `space-sync`, and `cloudflared`. It builds both Go programs into the `space-sync-demo:local` image. The tunnel uses `cloudflare/cloudflared:2026.10.0`. Create the broker secret above before startup.
+The [`compose.yaml`](compose.yaml) in this directory starts services named `app`, `space-sync`, and `cloudflared`. It builds both Go programs into the `space-sync-demo:local` image. Its build context is the repository root. The tunnel uses `cloudflare/cloudflared:2026.10.0`. Create the broker secret above before startup.
 
 Compose sets its own deployment values. It does not source or execute `run.sh`. That script ends with `go run`, so do not execute it to load Compose configuration.
 
@@ -204,27 +204,27 @@ export DEMO_HTTP_PORT=3001
 Start all three containers from the repository root:
 
 ```sh
-docker compose up --build -d
-docker compose logs -f app space-sync cloudflared
+docker compose -f demo/privatefeed/compose.yaml up --build -d
+docker compose -f demo/privatefeed/compose.yaml logs -f app space-sync cloudflared
 ```
 
 Keep the tunnel token and the same overrides set for later Compose commands. Open the public HTTPS app URL only after you finish Lexicon publication. New Compose data requires a new login.
 
 The app listens on `0.0.0.0:3000` inside its container. Compose publishes only `127.0.0.1:${DEMO_HTTP_PORT:-3000}:3000` on the host. The daemon uses `network_mode: service:app`, so both processes share the app container's loopback network. The app reaches the daemon at `http://127.0.0.1:3002`. The daemon listens only on `127.0.0.1:3002` and reaches the app at `http://127.0.0.1:3000`. Do not publish port 3002 or expose the aggregate archive through your proxy.
 
-The app and daemon mount `.secrets/demo-broker-token` read-only at `/run/secrets/demo-broker-token`. Their image runs as root to read the unchanged host-owned `0600` file and initialize the named volumes. Compose does not change host secret permissions or ownership. Keep the broker secret in the file, not in an environment variable. Only `cloudflared` receives the tunnel token. It does not mount the broker secret or either data volume.
+The app and daemon mount `demo/privatefeed/.secrets/demo-broker-token` read-only at `/run/secrets/demo-broker-token`. Their image runs as root to read the unchanged host-owned `0600` file and initialize the named volumes. Compose does not change host secret permissions or ownership. Keep the broker secret in the file, not in an environment variable. Only `cloudflared` receives the tunnel token. It does not mount the broker secret or either data volume.
 
 Compose creates two persistent named volumes. The `demo-data` volume mounts at `/data/demo` for app state. The `space-sync-data` volume mounts at `/data/archive` for the daemon archive. Docker prefixes these names with the Compose project name. These volumes start with separate state and do not mount or migrate your existing `data/` directories.
 
-Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. For a different namespace or other bound configuration, use a separate project with `docker compose -p another-feed up --build -d`. Select a free host port or stop the old project first. Keep the original volumes for their original configuration.
+Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. Moving the Compose file changes the default project name to `privatefeed`. If you used the root Compose file, pass its previous project name with `-p` to reuse those volumes. For a different namespace or other bound configuration, use `docker compose -f demo/privatefeed/compose.yaml -p another-feed up --build -d`. Select a free host port or stop the old project first. Keep the original volumes for their original configuration.
 
 Stop all three containers without deleting their data:
 
 ```sh
-docker compose stop
+docker compose -f demo/privatefeed/compose.yaml stop
 ```
 
-To resume them with the same volumes, run `docker compose up -d`. Do not run `docker compose down -v` if you need the data. The `-v` flag deletes the named volumes.
+To resume them with the same volumes, run `docker compose -f demo/privatefeed/compose.yaml up -d`. Do not run `docker compose -f demo/privatefeed/compose.yaml down -v` if you need the data. The `-v` flag deletes the named volumes.
 
 ## Run with local Go processes
 
@@ -237,7 +237,7 @@ umask 077
 mkdir -p data/demo data/demo-space-sync
 export DEMO_PDS_URL='https://spaces-alpha.host.bsky.network/'
 export DEMO_PUBLIC_URL='https://syndrome.rehab'
-export DEMO_BROKER_TOKEN_FILE="$PWD/.secrets/demo-broker-token"
+export DEMO_BROKER_TOKEN_FILE="$PWD/demo/privatefeed/.secrets/demo-broker-token"
 export DEMO_SPACE_TYPE='rehab.syndrome.privatefeed'
 export DEMO_POST_COLLECTION='rehab.syndrome.privatepost'
 ```
@@ -261,7 +261,7 @@ All app flags have environment equivalents. An explicit flag takes priority over
 Start the app in the terminal with the exports above:
 
 ```sh
-go run ./demo
+go run ./demo/privatefeed
 ```
 
 Keep the reverse proxy running. OAuth servers and space authorities must reach the public app hostname. Open that HTTPS address rather than the loopback app URL.
@@ -273,7 +273,7 @@ export SPACE_SYNC_PUBLIC_JETSTREAM_URL='https://jetstream.us-east.bsky.network/'
 go run ./cmd/space-sync \
   --app-url http://127.0.0.1:3000 \
   --listen 127.0.0.1:3002 \
-  --broker-token-file "$PWD/.secrets/demo-broker-token" \
+  --broker-token-file "$PWD/demo/privatefeed/.secrets/demo-broker-token" \
   --public-jetstream-url "$SPACE_SYNC_PUBLIC_JETSTREAM_URL" \
   --data-dir ./data/demo-space-sync
 ```

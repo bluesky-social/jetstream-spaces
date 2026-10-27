@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Private scratchpad</title>
+</head>
+<body>
+<main>
+  <h1>Private scratchpad</h1>
+  <p>One private note. Text lives in a blob on your PDS. Space Sync supplies this app's record view.</p>
+  {{if .Viewer}}
+    <p>Signed in as {{if .Viewer.Handle}}{{.Viewer.Handle}}{{else}}{{.Viewer.DID}}{{end}}.</p>
+    <form action="/logout" method="post">
+      <input type="hidden" name="csrf" value="{{.Viewer.CSRF}}">
+      <button type="submit">Sign out</button>
+    </form>
+    {{if .Deleted}}
+      <p>Your space was permanently deleted. This app will not recreate it.</p>
+    {{else if not .Space}}
+      <p>Your private space is not registered yet. Existing note records will be imported through Space Sync.</p>
+      <form action="/space" method="post">
+        <input type="hidden" name="csrf" value="{{.Viewer.CSRF}}">
+        <button type="submit">Set up my private space</button>
+      </form>
+    {{else if not .Ready}}
+      <h2>Synchronizing your scratchpad</h2>
+      <p>The editor stays locked until the app confirms that the initial import reached its database. A missing record does not mean an empty note.</p>
+      {{if .SyncError}}<p role="status">{{.SyncError}}</p>{{end}}
+      <p><a href="/">Reload to check synchronization</a></p>
+    {{else if .Pending}}
+      <h2>Waiting for Space Sync</h2>
+      <p>The PDS accepted your change. The editor will return when Space Sync delivers it to this app.</p>
+      <p><a href="/">Reload to check the saved note</a></p>
+    {{else}}
+      <p>Record view synchronized through Space Sync. Only your signed-in account can open this scratchpad.</p>
+      {{if .Invalid}}
+        <p role="alert">The synchronized record is not a valid scratchpad note. Clear it before saving a replacement.</p>
+      {{else}}
+        {{if not .HasNote}}<p>Your synchronized scratchpad is empty.</p>{{end}}
+        <form action="/note" method="post" accept-charset="UTF-8">
+          <input type="hidden" name="csrf" value="{{.Viewer.CSRF}}">
+          <input type="hidden" name="version" value="{{.Version}}">
+          <p><label for="text">Your note</label></p>
+          <p><textarea id="text" name="text" rows="20" cols="80" maxlength="65536" aria-describedby="text-help">
+{{.Text}}</textarea></p>
+          <p id="text-help">Up to 64 KiB of UTF-8 text. Save replaces the note. Saving empty text creates an empty text blob.</p>
+          <button type="submit">Save</button>
+        </form>
+      {{end}}
+      {{if or .HasNote .Invalid}}
+      <form action="/note/clear" method="post">
+        <input type="hidden" name="csrf" value="{{.Viewer.CSRF}}">
+        <input type="hidden" name="version" value="{{.Version}}">
+        <p><button type="submit">Clear note</button></p>
+      </form>
+      <p>Clear removes the note record. It does not guarantee immediate erasure of old blob bytes.</p>
+      {{end}}
+      <p><a href="/">Reload the synchronized note</a></p>
+    {{end}}
+  {{else}}
+    <p>Sign in with your Spaces-capable PDS account. There are no sharing controls or public notes.</p>
+    <p><a href="/login">Sign in</a></p>
+  {{end}}
+</main>
+</body>
+</html>

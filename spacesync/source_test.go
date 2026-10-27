@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -29,10 +29,7 @@ import (
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/ipfs/go-cid"
-	car "github.com/ipld/go-car"
-	carutil "github.com/ipld/go-car/util"
 	"github.com/multiformats/go-multihash"
-	cbg "github.com/whyrusleeping/cbor-gen"
 )
 
 func fixtureAuthorization() AuthorizationSource {
@@ -63,65 +60,25 @@ func snapshotFixture(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer a
 func snapshotFixtureAt(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atcrypto.PrivateKey, records []fixtureRecord, rev syntax.TID) ([]byte, string) {
 	t.Helper()
 	hash := lthash.New()
-	var index bytes.Buffer
-	cw := cbg.NewCborWriter(&index)
-	if err := cw.WriteMajorTypeHeader(cbg.MajMap, uint64(len(records))); err != nil {
-		t.Fatal(err)
+	for _, record := range records {
+		c := fixtureCID(t, record.data, cid.DagCBOR)
+		// Build the protocol element independently of production indexElement.
+		hash.Add([]byte(record.collection.String() + "/" + record.rkey.String() + "/" + c.String()))
 	}
-	cids := make([]cid.Cid, len(records))
-	for i, record := range records {
-		cids[i] = fixtureCID(t, record.data, cid.DagCBOR)
-		path := record.collection.String() + "/" + record.rkey.String()
-		if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len(path))); err != nil {
-			t.Fatal(err)
-		}
-		index.WriteString(path)
-		if err := cbg.WriteCid(cw, cids[i]); err != nil {
-			t.Fatal(err)
-		}
-		// Fixture deliberately builds the protocol element independently of indexElement.
-		hash.Add([]byte(path + "/" + cids[i].String()))
-	}
-	commit, err := spaces.NewCommit(hash.Sum256(), rev, ref, did)
+	output, err := fixtureSTARSnapshot(ref, did, rev, hash.Sum256(), records)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commit.Sign(ref, did, signer); err != nil {
-		t.Fatal(err)
-	}
-	var commitBlock bytes.Buffer
-	if err := commit.MarshalCBOR(&commitBlock); err != nil {
-		t.Fatal(err)
-	}
-	roots := []cid.Cid{fixtureCID(t, commitBlock.Bytes(), cid.DagCBOR), fixtureCID(t, index.Bytes(), cid.DagCBOR)}
-	var output bytes.Buffer
-	if err := car.WriteHeader(&car.CarHeader{Roots: roots, Version: 1}, &output); err != nil {
-		t.Fatal(err)
-	}
-	if err := carutil.LdWrite(&output, roots[0].Bytes(), commitBlock.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if err := carutil.LdWrite(&output, roots[1].Bytes(), index.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	for i, record := range records {
-		if err := carutil.LdWrite(&output, cids[i].Bytes(), record.data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return output.Bytes(), rev.String()
+	return output, rev.String()
 }
 
 func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atcrypto.PrivateKey, handler http.Handler) *worker {
 	t.Helper()
-	server := httptest.NewServer(handler)
+	host := newFixtureHost(t)
+	server := httptest.NewServer(host.handler(handler))
 	t.Cleanup(server.Close)
-	key, err := signer.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := identity.NewMockDirectory()
-	dir.Insert(identity.Identity{DID: did, Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: key.Multibase()}}})
+	dir.Insert(host.identity(did, server.URL, signer))
 	credentialKey, err := atcrypto.GeneratePrivateKeyP256()
 	if err != nil {
 		t.Fatal(err)
@@ -164,18 +121,25 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 			records = nil
 		}
 		carData, rev := snapshotFixture(t, ref, did, signer, records)
-		for _, corrupt := range []bool{false, true} {
+		for _, failure := range []string{"", "truncated", "missing-mac", "bad-mac", "wrong-digest"} {
 			name := "full"
 			if empty {
 				name = "empty"
 			}
-			if corrupt {
-				name += "-truncated"
+			if failure != "" {
+				name += "-" + failure
 			}
 			t.Run(name, func(t *testing.T) {
 				payload := bytes.Clone(carData)
-				if corrupt {
+				switch failure {
+				case "truncated":
 					payload = append(payload, 0x80)
+				case "wrong-digest":
+					var err error
+					payload, err = fixtureSTARSnapshot(ref, did, syntax.TID(rev), [32]byte{}, records)
+					if err != nil {
+						t.Fatal(err)
+					}
 				}
 				w := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 					if request.URL.Path != "/xrpc/com.atproto.space.getRepo" {
@@ -184,16 +148,22 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 					if request.Header.Get("Atproto-Space-Audience") != did.String() {
 						t.Error("repo read did not use author audience")
 					}
-					response.Header().Set("Content-Type", "application/vnd.ipld.car")
+					switch failure {
+					case "missing-mac":
+						fixtureMACFault(response, "missing")
+					case "bad-mac":
+						fixtureMACFault(response, "bad")
+					}
+					response.Header().Set("Content-Type", "application/vnd.atproto.star")
 					response.Write(payload)
 				}))
 				stage, err := w.stageSnapshot(context.Background(), did, nil)
-				if corrupt {
+				if failure != "" {
 					if err == nil || stage != nil {
-						t.Fatal("partial verified snapshot escaped staging")
+						t.Fatal("untrusted snapshot escaped staging")
 					}
 					if !retryableSourceFailure(err) {
-						t.Fatal("untrusted CAR error would terminate the app-wide source instead of retrying")
+						t.Fatal("untrusted STAR error would terminate the app-wide source instead of retrying")
 					}
 					filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
 						if err == nil && entry != nil && !entry.IsDir() {

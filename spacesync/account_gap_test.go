@@ -21,6 +21,7 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
+	"github.com/bluesky-social/space-sync/internal/identitycache"
 	"github.com/coder/websocket"
 )
 
@@ -94,7 +95,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 		directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: host}}})
 	}
 	insert(migrated, old.URL)
-	cache := identity.NewCacheDirectory(directory, 32, time.Hour, time.Minute, time.Minute)
+	cache := identitycache.NewCacheDirectory(directory, 32, time.Hour, time.Minute, time.Minute)
 	if _, err := cache.LookupDID(ctx, migrated); err != nil {
 		t.Fatal(err)
 	}

@@ -113,7 +113,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 						w.WriteHeader(http.StatusGone)
 						return
 					}
-					// The active account supplies the complete authentic CAR. Hold
+					// The active account supplies the complete authentic STAR. Hold
 					// only its clean EOF so account deletion can arrive while the
 					// first snapshot is staged but not materialized.
 					_, _ = w.Write(car)

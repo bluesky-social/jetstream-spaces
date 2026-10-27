@@ -14,6 +14,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/identitycache"
 )
 
 func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
@@ -35,7 +36,7 @@ func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
 	}))
 	defer current.Close()
 	setAuthority := func(host string) {
-		directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: host}}})
+		directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: host}}})
 	}
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		oldCalls.Add(1)
@@ -119,7 +120,7 @@ func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
 			var release sync.Once
 			unblock := func() { release.Do(func() { close(held.release) }) }
 			defer unblock()
-			cache := identity.NewCacheDirectory(held, 32, time.Hour, time.Minute, time.Minute)
+			cache := identitycache.NewCacheDirectory(held, 32, time.Hour, time.Minute, time.Minute)
 			oldDone := make(chan error, 1)
 			go func() {
 				var err error
@@ -174,13 +175,13 @@ func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
 	}))
 	defer current.Close()
 	setAuthority := func(host string) {
-		inner.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: host}}})
+		inner.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: host}}})
 	}
 	held := &heldIdentityDirectory{Directory: inner, started: make(chan struct{}), release: make(chan struct{})}
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(held.release) }) }
 	defer unblock()
-	cache := identity.NewCacheDirectory(inner, 32, time.Hour, time.Minute, time.Minute)
+	cache := identitycache.NewCacheDirectory(inner, 32, time.Hour, time.Minute, time.Minute)
 	oldDone := make(chan error, 1)
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if oldCalls.Add(1) == 1 {
@@ -230,7 +231,7 @@ func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	ident, err := cache.LookupDID(ctx, ref.SpaceAuthority())
-	if err != nil || ident.Services["atproto_space_host"].URL != current.URL {
+	if err != nil || ident.Services["atproto_pds"].URL != current.URL {
 		t.Fatalf("obsolete authority lookup repopulated cache: %v", err)
 	}
 }

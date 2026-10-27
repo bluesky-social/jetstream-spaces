@@ -93,6 +93,9 @@ type liveConfig struct {
 	// an uncompressed tail on rejection. See refreshDict.
 	refetchDict     func(ctx context.Context) []byte
 	connectionState func(bool)
+	progress        bool
+	emitProgress    func(uint64, bool) bool
+	blockProgress   func()
 }
 
 func (c liveConfig) minBackoff() time.Duration {
@@ -122,8 +125,11 @@ type liveConsumer struct {
 	// value resumes/dedups above it. seenAny disambiguates a from-tip start
 	// (lastSeq 0, nothing delivered → omit the wire cursor on reconnect) from a
 	// replay-from-0 start.
-	lastSeq uint64
-	seenAny bool
+	lastSeq         uint64
+	seenAny         bool
+	coveredSeq      uint64
+	hasCoverage     bool
+	progressBlocked bool
 
 	// zstd decompression state, set only when cfg.zstdDict is non-nil.
 	zstdDictID  uint32
@@ -131,10 +137,24 @@ type liveConsumer struct {
 }
 
 // LastSeq returns the highest seq the consumer has delivered, or its seeded
-// dedup floor if it delivered nothing. Read it only after Run returns (the
-// field is mutated on Run's goroutine); the cutover engine uses it to resume a
-// re-backfill from the last durably-processed seq after a too-old 400.
+// dedup floor if it delivered nothing. Read it only after Run returns; progress
+// does not change matching-event state. The engine uses resumeSeq when it also
+// needs delivered scan coverage for a reconnect or re-backfill.
 func (c *liveConsumer) LastSeq() uint64 { return c.lastSeq }
+
+// resumeSeq includes successfully delivered coverage so a filtered/empty
+// from-tip subscription reconnects at its scanned prefix, not a newer tip.
+func (c *liveConsumer) resumeSeq() uint64 { return max(c.lastSeq, c.coveredSeq) }
+
+func (c *liveConsumer) blockCoverage() {
+	if !c.cfg.progress || c.progressBlocked {
+		return
+	}
+	c.progressBlocked = true
+	if c.cfg.blockProgress != nil {
+		c.cfg.blockProgress()
+	}
+}
 
 func newLiveConsumer(cfg liveConfig) *liveConsumer {
 	if cfg.readLimit <= 0 {
@@ -277,6 +297,7 @@ func (c *liveConsumer) session(ctx context.Context, emit func(*Event, error) boo
 			data, err = c.zstdDecoder.DecodeAll(data, nil)
 			if err != nil {
 				// Upstream input, never crash: surface and keep the tail.
+				c.blockCoverage()
 				if !emit(nil, fmt.Errorf("jetstream: zstd frame decode: %w", err)) {
 					return errEmitStop
 				}
@@ -287,11 +308,20 @@ func (c *liveConsumer) session(ctx context.Context, emit func(*Event, error) boo
 		}
 		ev, info, derr := decodeLiveFrame(data, c.cfg.mode)
 		if errors.Is(derr, errSkipFrame) {
-			if info != nil {
-				// An #info advisory (OutdatedCursor on a clamped timestamp
-				// resume, or a future advisory). Not an event: no seq, no
-				// cursor advance. Operator-relevant, so log it.
+			if info != nil && info.hasProgress {
+				if c.cfg.progress && !c.progressBlocked {
+					if c.cfg.emitProgress != nil && !c.cfg.emitProgress(info.throughSeq, info.caughtUp) {
+						return errEmitStop
+					}
+					c.coveredSeq = max(c.coveredSeq, info.throughSeq)
+					c.hasCoverage = true
+				}
+			} else if info != nil {
 				c.cfg.logger.Info("live stream info frame", "name", info.Name, "message", info.Message)
+			} else {
+				// Forward-compatible unknown frames may be data. Ordinary callers
+				// still skip them, but cannot certify a prefix they did not decode.
+				c.blockCoverage()
 			}
 			continue
 		}
@@ -312,6 +342,7 @@ func (c *liveConsumer) session(ctx context.Context, emit func(*Event, error) boo
 		if derr != nil {
 			// A malformed data frame is upstream input; surface it but keep the
 			// connection (one bad frame must not drop the tail).
+			c.blockCoverage()
 			if !emit(nil, derr) {
 				return errEmitStop
 			}
@@ -397,8 +428,8 @@ func (c *liveConsumer) subscribeURL() string {
 	// param when fromTip (the WithLiveCursor(0) "live from tip" contract),
 	// otherwise send cursor=cfg.cursor (cursor=0 replays from the beginning).
 	switch {
-	case c.seenAny:
-		q.Set("cursor", strconv.FormatUint(c.lastSeq, 10))
+	case c.seenAny || c.hasCoverage:
+		q.Set("cursor", strconv.FormatUint(c.resumeSeq(), 10))
 	case !c.cfg.fromTip:
 		q.Set("cursor", strconv.FormatUint(c.cfg.cursor, 10))
 	}
@@ -421,6 +452,9 @@ func (c *liveConsumer) subscribeURL() string {
 	}
 	if c.cfg.protocolVersion > 0 {
 		q.Set("protocolVersion", strconv.Itoa(c.cfg.protocolVersion))
+	}
+	if c.cfg.progress {
+		q.Set("progress", "true")
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -537,6 +571,11 @@ func dialWebsocket(ctx context.Context, rawURL string, hc *http.Client) (wsConn,
 	if echoed := conn.Subprotocol(); echoed != "" && echoed != subscribeSubprotocol {
 		_ = conn.Close(websocket.StatusProtocolError, "unoffered subprotocol")
 		return nil, fmt.Errorf("%w: server selected unoffered subprotocol %q", errLiveInvalidRequest, echoed)
+	}
+	requested, parseErr := url.Parse(rawURL)
+	if parseErr == nil && requested.Query().Get("progress") == "true" && (resp == nil || resp.Header.Get("Jetstream-Progress") != "true") {
+		_ = conn.Close(websocket.StatusPolicyViolation, "progress unsupported")
+		return nil, fmt.Errorf("%w: source did not acknowledge ordered progress", errLiveInvalidRequest)
 	}
 	return conn, nil
 }

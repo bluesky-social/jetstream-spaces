@@ -2,15 +2,19 @@
 
 This guide explains how to connect an app to the space-sync daemon in this checkout. It targets the draft Spaces APIs, not ordinary public repository indexing. Your PDS and space authority must support those APIs.
 
+This checkout uses STAR-lite repo snapshots and response authentication with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repo commits contain their data digest, not embedded signatures or response secrets. Use PDS and authority services that support this protocol version.
+
 The example app hosts boards with the space type `com.example.board`. Its users write `com.example.note` records. The app keeps a database for its UI and uses space-sync to maintain that database from verified records.
 
-The host interfaces are defined in the [space-sync lexicons](lexicons/network/bsky/spacesync). The [operating reference](HACKING.md#app-wide-spaces-archive) covers daemon configuration and protocol details. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
+The host interfaces are defined in the [space-sync lexicons](lexicons/network/bsky/spacesync). The [README](README.md#run) explains daemon startup. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
 
 ## Go integration with appserver
 
 Go apps can import `github.com/bluesky-social/space-sync/appserver` instead of implementing the host HTTP protocol themselves. The package provides catalogue pagination, broker authentication, authorization responses, signed notification checks, and notification forwarding. It also sends new-space hints to the private daemon. It does not open listeners or start background work.
 
-Keep your existing OAuth implementation and database. Supply an `appserver.Catalogue` and an `appserver.Authorizer` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/sync.go) show this boundary with SQLite and Indigo OAuth.
+Keep your existing OAuth implementation and database. Supply an `appserver.Catalogue` and an `appserver.Authorizer` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/privatefeed/sync.go) show this boundary with SQLite and Indigo OAuth.
+
+The [scratchpad demo](demo/scratchpad/README.md) is a smaller owner-only app. It stores text in a protected blob and builds its record view only from Space Sync. Its [readiness code](demo/scratchpad/readiness.go) shows how to distinguish a confirmed empty note from an unfinished import.
 
 In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `catalogue` and `authorizeSync` are your app adapters. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
 
@@ -304,7 +308,7 @@ Return standard XRPC JSON errors, such as `{"error":"NoEligibleGrant"}`:
 
 An exclusion applies only to this acquisition attempt. Do not permanently disable that grant or deny it for other spaces. The authority still makes the final membership decision when it exchanges the delegation.
 
-Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](demo/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
+Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](demo/privatefeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
 
 Do not switch profiles just to run space-sync. The authorization server controls session lifetimes, and user revocation still ends access. Do not promise indefinite synchronization from a saved grant.
 
@@ -323,7 +327,7 @@ For every notification, the app must:
 
 A decoded JWT claim is not authentication. Use the service-auth library rather than trusting an unverified `aud` or `iss`. The daemon independently authenticates the forwarded notification.
 
-Keep Lexicon byte encoding intact. For example, the JSON `hash` field in `notifyWrite` uses a `{"$bytes":"..."}` value. It is not a plain base64 string.
+Keep Lexicon byte encoding intact. For example, the JSON `data` field in `notifyWrite` uses a `{"$bytes":"..."}` value. It is not a plain base64 string.
 
 Do not replace an authority signature with the broker secret or a new app signature. Do not return success when forwarding fails. Keep enrolment hints separate from authority write and deletion notifications.
 
@@ -488,16 +492,29 @@ Keep these signals separate:
 
 | Signal | Meaning |
 | --- | --- |
+| `archiveId` | Durable identity of this archive, available after source startup |
 | Source `complete` | Default: the daemon backfilled current state. Relay-only: it registered for notifications. Deleted spaces also count as complete. |
+| Source `initialImportThrough`, `initialImportToken` | A durable current-state import fence and its runtime/enrollment generation; absent for relay-only registration |
 | Source `authorization` | Current credential acquisition state or refusal |
 | Source `credentialExpiresAt` | Expiry of a credential that is still held |
 | Account `connected`, `receivedCursor`, `appliedCursor` | Public account connection and processing progress |
 | Account `replayGapAt` | A gap that required present-status reconciliation |
-| App projection cursor and error | The app consumer's local progress and failure state |
+| App projection cursor, committed coverage, and error | The app consumer's local progress and failure state |
 
 Keep account cursors as strings when reading status. Do not infer current access from completed backfill. A saved credential can remain usable until expiry after a later acquisition fails.
 
 A TypeScript `onCaughtUp` callback marks sealed archive cutover for that sweep. It does not prove live connection readiness, active-segment consumption, complete source coverage, or valid authorization. Do not label those states as one healthy flag.
+
+For a Go consumer, request `jetstream.WithProgress()` and process `Batch.Progress()` in iterator order. A progress-only batch can contain no records. Its `LastCursor()` is zero, so do not use that value as its coverage. Commit preceding record changes before saving the inclusive progress cursor. The typed client exposes the same methods.
+
+`Batch.CaughtUp()` identifies coverage through a finite live-edge target captured when that live subscription started. Sealed-page progress does not set it. A connected socket or a sampled client statistic does not prove that active records reached the app. A skipped download, decode, or delivery failure prevents further coverage certification for that iterator run.
+
+To unlock an initially empty view, bind the app's checkpoint to `archiveId`. Read the exact space's current `initialImportToken` and `initialImportThrough`. Wait until the app commits coverage through that fence and commits a live caught-up statement. A present cursor of `"0"` is valid proof for an empty archive. An absent field is not proof. Clear saved readiness after app restart and recheck the daemon's current generation.
+
+The first import of each space forces archive data to disk before it reports ready. During this flush, a shared lock delays other source updates. This keeps the completion proof ordered with deletion and enrollment. A slow disk can therefore delay updates for other spaces.
+
+Keep the editor locked during failed imports, unfinished replay recovery, or inactive account visibility. The fence describes a completed import, not current viewer permission or every later write. Continue to authorize blob downloads with the signed-in user's credential. Do not expose the app-wide status response to browsers.
+
 
 Before deployment, exercise these cases:
 

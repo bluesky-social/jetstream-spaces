@@ -28,12 +28,14 @@ type liveEnvelope struct {
 	Message string          `json:"message"` // error frames: optional description
 }
 
-// liveInfo is surfaced to the session loop when the server sends an #info
-// advisory (e.g. OutdatedCursor on a clamped timestamp resume). Info
-// frames carry no seq and are not events; the consumer logs and continues.
+// liveInfo carries non-event controls to the session loop. Advisory text is
+// bounded for logging; progress carries explicit coverage rather than an Event.
 type liveInfo struct {
-	Name    string
-	Message string
+	Name        string
+	Message     string
+	throughSeq  uint64
+	hasProgress bool
+	caughtUp    bool
 }
 
 // liveStreamError is a terminal xrpc.v1.json error frame ({"$type":
@@ -79,6 +81,7 @@ func (e *liveStreamError) Error() string {
 //   - message frames decode through the lexgen-generated union — the same
 //     types the server encodes with, so the two sides cannot drift.
 //   - #info advisories return (info, errSkipFrame) so the caller can log.
+//   - #progress controls return (control, errSkipFrame), never an Event.
 //   - unknown payload $types return errSkipFrame (forward compat: a newer
 //     server's new message kind must not break an old client).
 //   - error frames return *liveStreamError.
@@ -216,6 +219,19 @@ func decodeLiveFrame(data []byte, mode recordDecodeMode) (Event, *liveInfo, erro
 		}
 		return Event{DID: did, Space: v.Space, Seq: seq, TimeUS: timeUS, Kind: KindScope,
 			Scope: &Scope{Operation: v.Operation, Cause: v.Cause.ValOr(""), LastKnownRev: v.LastKnownRev.ValOr("")}}, nil, nil
+	case msg.JetstreamSubscribeEvents_Progress.HasVal():
+		v := msg.JetstreamSubscribeEvents_Progress.Val()
+		// Required zero/false scalars are indistinguishable from omission in
+		// generated structs. Check presence so a malformed control cannot claim
+		// an empty prefix or silently lose its caught-up distinction.
+		var present struct {
+			ThroughSeq *int64 `json:"throughSeq"`
+			CaughtUp   *bool  `json:"caughtUp"`
+		}
+		if err := json.Unmarshal(env.Payload, &present); err != nil || present.ThroughSeq == nil || present.CaughtUp == nil || v.ThroughSeq < 0 {
+			return Event{}, nil, errors.New("jetstream: live progress frame missing or invalid throughSeq/caughtUp")
+		}
+		return Event{}, &liveInfo{throughSeq: uint64(v.ThroughSeq), hasProgress: true, caughtUp: v.CaughtUp}, errSkipFrame
 	case msg.JetstreamSubscribeEvents_Info.HasVal():
 		v := msg.JetstreamSubscribeEvents_Info.Val()
 		// Bounded at decode so every consumer of liveInfo (currently the

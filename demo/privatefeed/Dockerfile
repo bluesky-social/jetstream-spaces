@@ -9,7 +9,7 @@ WORKDIR /src
 
 # The root module replaces Jetstream with this local module.
 COPY go.mod go.sum ./
-COPY third_party/jetstream/go.mod third_party/jetstream/go.sum ./third_party/jetstream/
+COPY ./third_party/jetstream/go.mod third_party/jetstream/go.sum ./third_party/jetstream/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go mod download
@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -buildvcs=false -ldflags="-s -w -extldflags=-static" \
-      -o /out/demo ./demo && \
+      -o /out/demo ./demo/privatefeed && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -buildvcs=false -ldflags="-s -w -extldflags=-static" \
       -o /out/space-sync ./cmd/space-sync

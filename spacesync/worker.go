@@ -56,6 +56,9 @@ type worker struct {
 	rejectedReplacement         bool
 	notifyRenew                 time.Time
 	hintGeneration, appliedHint uint64
+	// The manager lock guards this runtime/enrollment's first durable import.
+	initialImportToken   string
+	initialImportThrough uint64
 }
 
 func renewalTime(now, expiry time.Time) time.Time {
@@ -716,7 +719,7 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 		if err != nil {
 			return err
 		}
-		if head != nil && head.Rev == info.RepoRev.String() && head.Hash == info.Hash {
+		if head != nil && head.Rev == info.RepoRev.String() && head.Hash == info.Data {
 			continue
 		}
 		if head == nil && relay {

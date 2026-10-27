@@ -46,7 +46,7 @@ func signed(t *testing.T, key atcrypto.PrivateKey, issuer syntax.DID, audience, 
 }
 
 func notificationBody() []byte {
-	return []byte(" {\n \"repo\":\"" + owner + "\",\"space\":\"" + refA.String() + "\",\"repoRev\":\"3l54abcde2222\",\"hash\":{\"$bytes\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}\n")
+	return []byte(" {\n \"repo\":\"" + owner + "\",\"space\":\"" + refA.String() + "\",\"repoRev\":\"3l54abcde2222\",\"data\":{\"$bytes\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}\n")
 }
 
 func TestRelayVerifiesAndForwardsOriginalNotification(t *testing.T) {
@@ -162,7 +162,8 @@ func TestNotificationStrictInputBounds(t *testing.T) {
 	for _, body := range [][]byte{
 		[]byte(`null`), []byte(`{} {}`), []byte(`{"space":"` + refA.String() + `","unexpected":true}`),
 		bytes.Replace(notificationBody(), []byte("3l54abcde2222"), []byte("not-a-tid"), 1),
-		bytes.Replace(notificationBody(), []byte(`"hash":{"$bytes":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`), []byte(`"hash":{"$bytes":"AA"}`), 1),
+		bytes.Replace(notificationBody(), []byte(`"data":{"$bytes":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`), []byte(`"data":{"$bytes":"AA"}`), 1),
+		bytes.Replace(notificationBody(), []byte(`"data"`), []byte(`"hash"`), 1),
 		[]byte(strings.Repeat(" ", 32<<10) + string(notificationBody())),
 	} {
 		if w := request(h, http.MethodPost, writePath, body, ""); w.Code != 400 {

@@ -327,3 +327,41 @@ func TestTypedEventsRetainsScopedLifecycleAndOriginalRecords(t *testing.T) {
 	require.Equal(t, "repoRemoved", got[3].Event.Scope.Operation)
 	require.Equal(t, "last-observed", got[4].Event.Scope.LastKnownRev)
 }
+
+func TestTypedFallbackPreservesProgressAndCaughtUp(t *testing.T) {
+	t.Parallel()
+	c := clientWithBatches(&Batch{throughSeq: 0, hasProgress: true, caughtUp: true})
+	var batches int
+	for batch, err := range TypedEvents[bsky.FeedLike](context.Background(), c, "app.bsky.feed.like") {
+		require.NoError(t, err)
+		through, ok := batch.Progress()
+		require.True(t, ok)
+		require.Zero(t, through)
+		require.True(t, batch.CaughtUp())
+		require.Empty(t, batch.Events())
+		require.Zero(t, batch.LastCursor())
+		batches++
+	}
+	require.Equal(t, 1, batches)
+}
+
+func TestTypedFallbackDecodeFailureBlocksLaterProgress(t *testing.T) {
+	t.Parallel()
+	bad := Event{Seq: 1, Kind: KindCommit, Commit: &Commit{
+		Operation: OpCreate, Collection: "app.bsky.feed.like", Rkey: "bad", RecordCBOR: []byte{0xff},
+	}}
+	c := clientWithBatches(&Batch{events: []Event{bad}}, &Batch{throughSeq: 10, hasProgress: true, caughtUp: true})
+	var decodeErrors int
+	for batch, err := range TypedEvents[bsky.FeedLike](context.Background(), c, "app.bsky.feed.like") {
+		require.NoError(t, err)
+		for _, event := range batch.Events() {
+			if event.DecodeErr != nil {
+				decodeErrors++
+			}
+		}
+		_, ok := batch.Progress()
+		require.False(t, ok)
+		require.False(t, batch.CaughtUp())
+	}
+	require.Equal(t, 1, decodeErrors)
+}

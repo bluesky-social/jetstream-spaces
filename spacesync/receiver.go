@@ -126,8 +126,8 @@ func (m *Manager) notifyWrite(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if len(input.Hash) != sha256.Size {
-		receiverError(w, 400, "InvalidRequest", "Invalid repo hash")
+	if len(input.Data) != sha256.Size {
+		receiverError(w, 400, "InvalidRequest", "Invalid repo data digest")
 		return
 	}
 	if !m.notificationAuth(w, r, ref, "com.atproto.space.notifyWrite") {

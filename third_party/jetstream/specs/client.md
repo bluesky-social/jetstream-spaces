@@ -126,6 +126,13 @@ recoverable errors — the good prefix of an entry's blocks is emitted, then
 the error, then the next entry continues. Malformed rows are surfaced
 alongside the block's valid rows, never silently dropped.
 
+With `WithProgress`, successfully downloaded and delivered pages additionally
+yield ordered coverage through `plannedThroughSeq`, after flushing pending
+events. A skipped download/block/row failure disables later coverage for the
+whole iteration, even when the caller accepts its recoverable error. Typed
+record `DecodeErr` likewise prevents subsequent typed coverage. Ordinary event
+iteration and event cursor semantics are unchanged.
+
 `--backfill-only` (`WithSnapshotOnly`) stops here: a point-in-time snapshot of
 the matched *sealed* range, no cutover — rows still in the active
 (unsealed) segment are deliberately not included.
@@ -173,10 +180,23 @@ the client matcher remains the correctness backstop),
 `zstdDictionary=<id>` when compression is on. Read limit: 32 MiB
 (`defaultLiveReadLimit`) — v2 frames embed record CBOR.
 
-**Reconnect resume**: after any delivery, reconnects send
-`cursor=lastSeq` (re-anchoring at the tip would gap); `seenAny`
-disambiguates "from-tip, nothing yet" (keep omitting the cursor) from a
-real resume.
+`WithProgress` additionally sends `progress=true`; successful upgrades must
+acknowledge `Jetstream-Progress: true` or the client fails terminally. This does
+not change protocol-version or `xrpc.v1.json` subprotocol negotiation. Typed
+`#progress` controls carry inclusive `throughSeq` (zero is valid) and `caughtUp`.
+The client flushes earlier events and yields progress-only batches under the
+same serialization lock as event/error delivery. Unknown data kinds or malformed
+frames disable later coverage rather than certifying across skipped data.
+The server pins a finite live-edge target before the subscription starts and
+sets `caughtUp` only after scanning reaches it; all sealed-page progress is
+`caughtUp=false`. Neither a successful connection nor an early prefix certifies
+that the active backlog was consumed.
+
+**Reconnect resume**: after event or progress delivery, reconnects send
+`cursor=max(last matching event, covered prefix)` so a quiet filtered stream
+cannot re-anchor at a newer tip and skip disconnected writes. Explicit zero
+coverage also pins a resume cursor of zero. Without delivered coverage the
+ordinary `seenAny` distinction preserves the from-tip behavior.
 
 **Too-old cursor (§14)**: a seq cursor below the server's lookback floor
 is a pre-upgrade HTTP 400 whose XRPC error envelope names `CursorTooOld`
@@ -256,6 +276,15 @@ is the legacy `/subscribe` endpoint, which uses a different dictionary.
   persistence: process the batch, persist `LastCursor` once (default batch
   size 64, `WithBatchSize`; live partial batches flush on
   `MaxBatchDelay`, default 20ms).
+- `WithProgress`, `Batch.Progress() (uint64, bool)`, and
+  `TypedBatch.Progress()` expose ordered coverage separately from LastCursor.
+  False presence makes no coverage claim; true with zero is valid. Commit all
+  prior events before persisting it. Progress-only batches have no Events and
+  LastCursor zero. `Batch.CaughtUp()` / `TypedBatch.CaughtUp()` flag only live
+  coverage through that connection's pinned start target; this is not a claim
+  that no later writes exist. Coverage is relative to the requested filter and
+  starting cursor, not earlier unrequested history. After skipped data, restart
+  from previously saved coverage to regain progress certification.
 - Replay window: `WithAfterSeq` (exclusive; `WithAfterSeq(0)` = the
   whole archive) / `WithBeforeSeq` (inclusive; requires
   `WithSnapshotOnly` — a live tail with an upper bound would silently

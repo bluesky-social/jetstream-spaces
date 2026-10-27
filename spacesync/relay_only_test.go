@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/api/atproto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -85,6 +85,9 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 		if source.Complete != (source.Space != stopped.String()) {
 			t.Fatalf("relay-only completion does not mean registration: %+v", source)
 		}
+		if source.InitialImportThrough != nil || source.InitialImportToken != nil {
+			t.Fatalf("relay-only registration claimed historical import: %+v", source)
+		}
 	}
 	if repoCalls, listCalls, registrations := f.counts(); repoCalls != 0 || listCalls != 0 || registrations != 2 {
 		t.Fatalf("relay-only background work: repo=%d list=%d registrations=%d", repoCalls, listCalls, registrations)
@@ -99,6 +102,12 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 	}
 	if status := authorizationStatus(t, ctx, runtime); status.CompletedSpaces != 2 {
 		t.Fatalf("reconcile changed relay-only completion: %+v", status)
+	} else {
+		for _, source := range status.Sources {
+			if source.InitialImportThrough != nil || source.InitialImportToken != nil {
+				t.Fatalf("relay-only reconcile claimed historical import: %+v", source)
+			}
+		}
 	}
 	for _, ref := range f.refs {
 		if head, err := manager.loadHead(ref, f.repos[ref].did); err != nil || head != nil {
@@ -141,7 +150,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: authorityPublic.Multibase()}}})
+	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: authorityPublic.Multibase()}}})
 	ref := f.refs[0]
 	repo := f.repos[ref]
 	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
@@ -192,9 +201,6 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commit.Sign(ref, repo.did, repo.key); err != nil {
-		t.Fatal(err)
-	}
 	// getRepo must stay consistent with listRepos after the fixture advances:
 	// a retried refresh may legitimately fall back from the oplog to a snapshot.
 	car, _ := snapshotFixtureAt(t, ref, repo.did, repo.key, []fixtureRecord{
@@ -228,7 +234,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 
 	stranger := syntax.DID("did:web:stranger.example")
 	f.mu.Lock()
-	f.extraRepos[ref] = []atproto.SpaceListRepos_Repo{{Did: stranger.String(), RepoRev: rev2.String(), SpaceRev: rev2.String(), Hash: repo.hash[:]}}
+	f.extraRepos[ref] = []atproto.SpaceListRepos_Repo{{Did: stranger.String(), RepoRev: rev2.String(), SpaceRev: rev2.String(), Data: repo.hash[:]}}
 	f.mu.Unlock()
 	if err := manager.reconcile(ctx, relaySink(manager)); err != nil {
 		t.Fatal(err)

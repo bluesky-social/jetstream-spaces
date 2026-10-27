@@ -11,9 +11,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
@@ -275,36 +275,23 @@ func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous 
 			retErr = sourceFailure(retErr)
 		}
 	}()
-	releaseIdentity, err := w.manager.globalPermit(parent)
-	if err != nil {
-		return nil, err
-	}
-	ident, err := w.manager.opts.Directory.LookupDID(parent, did)
-	releaseIdentity()
-	if err != nil {
-		return nil, err
-	}
-	key, err := ident.PublicKey()
-	if err != nil {
-		return nil, err
-	}
 	if err := w.prepareOperation(parent); err != nil {
 		return nil, err
 	}
 	encoder := gob.NewEncoder(stage.file)
 	verified, err := readCredential(w, parent, did, func(space *spaces.Space, ctx context.Context) (*spaces.RepoVerification, error) {
-		body, err := space.Repo(did).GetRepo(ctx, spaces.GetRepoOptions{})
+		download, err := space.Repo(did).GetRepo(ctx)
 		if err != nil {
 			return nil, err
 		}
-		verified, verifyErr := spaces.VerifyRepo(ctx, body, spaces.RepoVerificationOptions{Space: w.ref, Author: did, PublicKey: key}, func(block spaces.RecordBlock) error {
+		verified, verifyErr := spaces.VerifyRepo(ctx, download, spaces.RepoVerificationOptions{Space: w.ref, Author: did, Authentication: download.Authentication}, func(block spaces.RecordBlock) error {
 			row := segment.Event{Kind: segment.KindCreateResync, Space: w.ref.String(), DID: did.String(), Collection: block.Collection.String(), Rkey: block.Rkey.String(), Payload: block.CBOR}
 			if err := segment.ValidateEventVersion(row, segment.FormatVersion2); err != nil {
 				return err
 			}
 			return localFailureOf(encoder.Encode(row))
 		})
-		return verified, errors.Join(verifyErr, body.Close(), ctx.Err())
+		return verified, errors.Join(verifyErr, download.Close(), ctx.Err())
 	})
 	if err != nil {
 		return nil, fmt.Errorf("verifying full repo: %w", err)
@@ -328,25 +315,25 @@ func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous 
 		hash.Add(indexElement(path, entry.CID))
 		stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(repoPrefix(w.ref, did) + "index/" + path), Value: entry.CID.Bytes()})
 	}
-	if hash.Sum256() != verified.Commit.Hash {
+	if hash.Sum256() != verified.Commit.Data {
 		return nil, localFailureOf(errors.New("staged snapshot hash differs from authenticated index"))
 	}
 	epoch := uint64(1)
 	if previous != nil {
 		epoch = previous.Epoch + 1
 	}
-	stage.head = repoHead{did, verified.Commit.Revision.String(), verified.Commit.Hash, hash.Export(), epoch}
+	stage.head = repoHead{did, verified.Commit.Revision.String(), verified.Commit.Data, hash.Export(), epoch}
 	stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(repoPrefix(w.ref, did) + "head"), Value: marshalRepoHead(stage.head)})
 	stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(headIndexKey(w.ref, did)), Value: []byte(did.String())})
 	stage.reset = true
 	return stage, nil
 }
 
-// stageOps verifies a tentative complete index and terminal signed head. Missing
-// superseded values are not history: only the final changed value and its last
+// stageOps verifies a tentative complete index against a MAC-authenticated head.
+// Missing superseded values are not history: only the final changed value and its last
 // genuine preceding deletion are published, at their actual operation revisions.
 // The deletion fences older materializations without rewriting recreate as update.
-// A gap always repairs with a full CAR.
+// A gap always repairs with a full snapshot.
 func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoHead) (result *stagedRepo, retErr error) {
 	stage, err := w.newStage(did)
 	if err != nil {
@@ -449,7 +436,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 			break
 		}
 		if page.Head != nil {
-			return nil, errors.New("oplog supplied terminal signature on nonterminal page")
+			return nil, errors.New("oplog supplied terminal head on nonterminal page")
 		}
 		if seen[*page.Cursor] {
 			return nil, errors.New("oplog repeated opaque pagination cursor")
@@ -458,26 +445,10 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		cursor = page.Cursor
 	}
 	if terminal == nil {
-		return nil, errors.New("oplog terminal signed commit missing")
+		return nil, errors.New("oplog terminal authenticated commit missing")
 	}
-	releaseIdentity, err := w.manager.globalPermit(parent)
-	if err != nil {
-		return nil, err
-	}
-	ident, err := w.manager.opts.Directory.LookupDID(parent, did)
-	releaseIdentity()
-	if err != nil {
-		return nil, err
-	}
-	key, err := ident.PublicKey()
-	if err != nil {
-		return nil, err
-	}
-	if err := terminal.Verify(w.ref, did, key); err != nil {
-		return nil, err
-	}
-	if terminal.Revision.String() < lastRev || terminal.Revision.String() < previous.Rev || terminal.Hash != hash.Sum256() {
-		return nil, errors.New("oplog terminal signature/index digest mismatch")
+	if terminal.Revision.String() < lastRev || terminal.Revision.String() < previous.Rev || terminal.Data != hash.Sum256() {
+		return nil, errors.New("oplog terminal head/index digest mismatch")
 	}
 	operationCount := len(changed)
 	for _, change := range changed {
@@ -556,7 +527,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 			return nil, localFailureOf(err)
 		}
 	}
-	stage.head = repoHead{did, terminal.Revision.String(), terminal.Hash, hash.Export(), previous.Epoch + 1}
+	stage.head = repoHead{did, terminal.Revision.String(), terminal.Data, hash.Export(), previous.Epoch + 1}
 	if stage.head.Rev != previous.Rev || stage.head.Hash != previous.Hash {
 		stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(repoPrefix(w.ref, did) + "head"), Value: marshalRepoHead(stage.head)})
 	}

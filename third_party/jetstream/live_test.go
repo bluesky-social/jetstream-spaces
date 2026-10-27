@@ -437,3 +437,43 @@ func TestLiveConsumerContextCancelCleanStop(t *testing.T) {
 	require.NoError(t, <-errCh, "context cancel is a clean stop")
 	require.Equal(t, 1, got)
 }
+
+func TestLiveProgressResumesFilteredAndEmptyPrefixes(t *testing.T) {
+	t.Parallel()
+	for _, through := range []string{"0", "123"} {
+		conn := &scriptedConn{steps: []readStep{{data: []byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":` + through + `,"caughtUp":true}}`)}}}
+		dial, _ := scriptedDialer(conn)
+		var controls int
+		c := newLiveConsumer(liveConfig{host: "https://h", fromTip: true, dial: dial, progress: true,
+			emitProgress: func(uint64, bool) bool { controls++; return true }})
+		require.ErrorIs(t, c.session(context.Background(), func(*Event, error) bool {
+			t.Fatal("progress must not enter the event/error callback")
+			return false
+		}), errScriptEOF)
+		require.Equal(t, 1, controls)
+		require.Zero(t, c.LastSeq(), "progress must not change the last matching event")
+		u, err := url.Parse(c.subscribeURL())
+		require.NoError(t, err)
+		require.Equal(t, through, u.Query().Get("cursor"), "reconnect cannot re-anchor at a newer tip")
+		require.Equal(t, "true", u.Query().Get("progress"))
+	}
+}
+
+func TestLiveMalformedDataCannotBeCovered(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{`{`, `{"$type":"message","payload":{"$type":"future.kind"}}`} {
+		conn := &scriptedConn{steps: []readStep{
+			{data: []byte(bad)},
+			{data: []byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":10,"caughtUp":true}}`)},
+		}}
+		dial, _ := scriptedDialer(conn)
+		var controls, blocked int
+		c := newLiveConsumer(liveConfig{host: "https://h", dial: dial, progress: true,
+			emitProgress:  func(uint64, bool) bool { controls++; return true },
+			blockProgress: func() { blocked++ }})
+		require.ErrorIs(t, c.session(context.Background(), func(*Event, error) bool { return true }), errScriptEOF)
+		require.Equal(t, 1, blocked)
+		require.Zero(t, controls)
+		require.False(t, c.hasCoverage)
+	}
+}

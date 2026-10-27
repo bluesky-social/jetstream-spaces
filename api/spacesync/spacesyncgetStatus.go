@@ -13,6 +13,8 @@ import (
 // SpacesyncGetStatus_Output is the output of a network.bsky.spacesync.getStatus call.
 type SpacesyncGetStatus_Output struct {
 	Account SpacesyncGetStatus_Account `json:"account" cborgen:"account"`
+	// archiveId: Opaque identity of this archive, persisted before publication and stable across restarts. A replaced archive has a different identity.
+	ArchiveId *string `json:"archiveId,omitempty" cborgen:"archiveId,omitempty"`
 	// completedSpaces: Number of catalogue spaces whose source is complete, as defined by #source complete.
 	CompletedSpaces int64   `json:"completedSpaces" cborgen:"completedSpaces"`
 	Cursor          *string `json:"cursor,omitempty" cborgen:"cursor,omitempty"`
@@ -25,7 +27,7 @@ type SpacesyncGetStatus_Output struct {
 
 // SpacesyncGetStatus calls the XRPC method "network.bsky.spacesync.getStatus".
 //
-// Reports app-wide archive lifecycle and honest initial coverage, with current source failures.
+// Reports app-wide archive lifecycle and honest initial coverage, with current source failures. Private source status does not contain credentials, authorization proofs or record contents.
 func SpacesyncGetStatus(ctx context.Context, c lexutil.LexClient, cursor *string, limit *int64) (*SpacesyncGetStatus_Output, error) {
 	var out SpacesyncGetStatus_Output
 
@@ -61,5 +63,9 @@ type SpacesyncGetStatus_Source struct {
 	Complete            bool    `json:"complete" cborgen:"complete"`
 	CredentialExpiresAt *string `json:"credentialExpiresAt,omitempty" cborgen:"credentialExpiresAt,omitempty"`
 	Error               *string `json:"error,omitempty" cborgen:"error,omitempty"`
-	Space               string  `json:"space" cborgen:"space"`
+	// initialImportThrough: Decimal inclusive uint64 archive sequence for the first durable current-state import in this runtime/enrollment generation. Zero is valid. Present only with initialImportToken, never for relay-only registration or deletion. Readiness additionally requires ordered consumer scan progress committed through this sequence in the same archiveId.
+	InitialImportThrough *string `json:"initialImportThrough,omitempty" cborgen:"initialImportThrough,omitempty"`
+	// initialImportToken: Opaque identity of the first successful current-state import in this runtime/enrollment generation. Stable through maintenance, fresh after restart or re-enrollment, and invalidated on withdrawal, deletion or worker replacement. This is an import marker, not an authorization proof or access grant.
+	InitialImportToken *string `json:"initialImportToken,omitempty" cborgen:"initialImportToken,omitempty"`
+	Space              string  `json:"space" cborgen:"space"`
 }

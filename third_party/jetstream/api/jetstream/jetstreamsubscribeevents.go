@@ -1441,6 +1441,7 @@ type JetstreamSubscribeEvents_Message struct {
 	JetstreamSubscribeEvents_Sync     gt.Ref[JetstreamSubscribeEvents_Sync]
 	JetstreamSubscribeEvents_Scope    gt.Ref[JetstreamSubscribeEvents_Scope]
 	JetstreamSubscribeEvents_Info     gt.Ref[JetstreamSubscribeEvents_Info]
+	JetstreamSubscribeEvents_Progress gt.Ref[JetstreamSubscribeEvents_Progress]
 	Unknown                           gt.Ref[lextypes.UnknownUnionVariant]
 }
 
@@ -1477,6 +1478,11 @@ func (u JetstreamSubscribeEvents_Message) AppendJSON(buf []byte) ([]byte, error)
 	if u.JetstreamSubscribeEvents_Info.HasVal() {
 		v := *u.JetstreamSubscribeEvents_Info.Val()
 		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#info"
+		return v.AppendJSON(buf)
+	}
+	if u.JetstreamSubscribeEvents_Progress.HasVal() {
+		v := *u.JetstreamSubscribeEvents_Progress.Val()
+		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#progress"
 		return v.AppendJSON(buf)
 	}
 	if u.Unknown.HasVal() {
@@ -1548,6 +1554,14 @@ func (u *JetstreamSubscribeEvents_Message) UnmarshalJSONAt(data []byte, pos int)
 		}
 		u.JetstreamSubscribeEvents_Info = gt.SomeRef(v)
 		return endPos, nil
+	case "network.bsky.jetstream.subscribeEvents#progress":
+		var v JetstreamSubscribeEvents_Progress
+		endPos, err = v.UnmarshalJSONAt(data, pos)
+		if err != nil {
+			return 0, err
+		}
+		u.JetstreamSubscribeEvents_Progress = gt.SomeRef(v)
+		return endPos, nil
 	default:
 		u.Unknown = gt.SomeRef(lextypes.UnknownUnionVariant{Type: typ, Raw: json.RawMessage(data[pos:endPos])})
 		return endPos, nil
@@ -1587,6 +1601,11 @@ func (u JetstreamSubscribeEvents_Message) AppendCBOR(buf []byte) ([]byte, error)
 	if u.JetstreamSubscribeEvents_Info.HasVal() {
 		v := *u.JetstreamSubscribeEvents_Info.Val()
 		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#info"
+		return v.AppendCBOR(buf)
+	}
+	if u.JetstreamSubscribeEvents_Progress.HasVal() {
+		v := *u.JetstreamSubscribeEvents_Progress.Val()
+		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#progress"
 		return v.AppendCBOR(buf)
 	}
 	if u.Unknown.HasVal() {
@@ -1657,6 +1676,14 @@ func (u *JetstreamSubscribeEvents_Message) UnmarshalCBORAt(data []byte, pos int)
 		}
 		u.JetstreamSubscribeEvents_Info = gt.SomeRef(v)
 		return pos, nil
+	case "network.bsky.jetstream.subscribeEvents#progress":
+		var v JetstreamSubscribeEvents_Progress
+		pos, err = v.UnmarshalCBORAt(data, pos)
+		if err != nil {
+			return 0, err
+		}
+		u.JetstreamSubscribeEvents_Progress = gt.SomeRef(v)
+		return pos, nil
 	default:
 		startPos := pos
 		pos, err = cbor.SkipValue(data, pos)
@@ -1667,6 +1694,247 @@ func (u *JetstreamSubscribeEvents_Message) UnmarshalCBORAt(data []byte, pos int)
 		copy(raw, data[startPos:pos])
 		u.Unknown = gt.SomeRef(lextypes.UnknownUnionVariant{Type: typ, RawCBOR: raw})
 		return pos, nil
+	}
+}
+
+// JetstreamSubscribeEvents_Progress is a "progress" in the network.bsky.jetstream.subscribeEvents schema.
+//
+// Ordered coverage control message, emitted only with progress=true after every eligible event in a successfully scanned prefix. Does not consume an archive sequence or change the event cursor. Encoding, compression, size-limit, or read failures terminate the subscription without certifying past the failure.
+type JetstreamSubscribeEvents_Progress struct {
+	LexiconTypeID string `json:"$type,omitempty"`
+	CaughtUp      bool   `json:"caughtUp"`   // True only after this subscription has successfully scanned through the finite live edge pinned be...
+	ThroughSeq    int64  `json:"throughSeq"` // Inclusive scanned-through archive sequence, including filtered rows and registered vacancies. Zer...
+
+	// extra preserves unknown fields for same-format round-trips.
+	extra []extraField
+}
+
+// Precomputed CBOR key tokens for JetstreamSubscribeEvents_Progress.
+var (
+	cborKey_JetstreamSubscribeEvents_Progress_dollar_type = cbor.AppendTextKey(nil, "$type")
+	cborKey_JetstreamSubscribeEvents_Progress_caughtUp    = cbor.AppendTextKey(nil, "caughtUp")
+	cborKey_JetstreamSubscribeEvents_Progress_throughSeq  = cbor.AppendTextKey(nil, "throughSeq")
+)
+
+func (s *JetstreamSubscribeEvents_Progress) MarshalCBOR() ([]byte, error) {
+	return s.AppendCBOR(make([]byte, 0, 256))
+}
+
+func (s *JetstreamSubscribeEvents_Progress) AppendCBOR(buf []byte) ([]byte, error) {
+	n := 2 + countExtra(s.extra, extraEncodingCBOR)
+	if s.LexiconTypeID != "" {
+		n++
+	}
+	buf = cbor.AppendMapHeader(buf, uint64(n))
+	if len(s.extra) > 0 {
+		ei := 0
+		ei, buf = appendCBORExtrasBefore(s.extra, ei, "$type", buf)
+		if s.LexiconTypeID != "" {
+			buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_dollar_type...)
+			buf = cbor.AppendText(buf, s.LexiconTypeID)
+		}
+		ei, buf = appendCBORExtrasBefore(s.extra, ei, "caughtUp", buf)
+		buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_caughtUp...)
+		buf = cbor.AppendBool(buf, s.CaughtUp)
+		ei, buf = appendCBORExtrasBefore(s.extra, ei, "throughSeq", buf)
+		buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_throughSeq...)
+		buf = cbor.AppendInt(buf, s.ThroughSeq)
+		_, buf = appendCBORExtrasBefore(s.extra, ei, "", buf)
+	} else {
+		if s.LexiconTypeID != "" {
+			buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_dollar_type...)
+			buf = cbor.AppendText(buf, s.LexiconTypeID)
+		}
+		buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_caughtUp...)
+		buf = cbor.AppendBool(buf, s.CaughtUp)
+		buf = append(buf, cborKey_JetstreamSubscribeEvents_Progress_throughSeq...)
+		buf = cbor.AppendInt(buf, s.ThroughSeq)
+	}
+	return buf, nil
+}
+
+func (s *JetstreamSubscribeEvents_Progress) UnmarshalCBOR(data []byte) error {
+	pos, err := s.UnmarshalCBORAt(data, 0)
+	if err != nil {
+		return err
+	}
+	return cbor.CheckTrailingData(pos, len(data))
+}
+
+func (s *JetstreamSubscribeEvents_Progress) UnmarshalCBORAt(data []byte, pos int) (int, error) {
+	s.extra = clearExtra(s.extra, extraEncodingCBOR)
+	count, pos, err := cbor.ReadMapHeader(data, pos)
+	if err != nil {
+		return 0, err
+	}
+	var prevKeyStart, prevKeyEnd int
+	keyOrderValid := false
+	for i := uint64(0); i < count; i++ {
+		keyStart, keyEnd, newPos, err := cbor.ReadTextKey(data, pos)
+		if err != nil {
+			return 0, err
+		}
+		if keyOrderValid {
+			if err := cbor.CheckMapKeyOrder(data, prevKeyStart, prevKeyEnd, keyStart, keyEnd); err != nil {
+				return 0, err
+			}
+		}
+		prevKeyStart, prevKeyEnd = keyStart, keyEnd
+		keyOrderValid = true
+		pos = newPos
+		switch keyEnd - keyStart {
+		case 5:
+			if string(data[keyStart:keyEnd]) == "$type" {
+				s.LexiconTypeID, pos, err = cbor.ReadText(data, pos)
+				if err != nil {
+					return 0, err
+				}
+			} else {
+				valueStart := pos
+				pos, err = cbor.SkipValue(data, pos)
+				if err != nil {
+					return 0, err
+				}
+				s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
+			}
+		case 8:
+			if string(data[keyStart:keyEnd]) == "caughtUp" {
+				s.CaughtUp, pos, err = cbor.ReadBool(data, pos)
+				if err != nil {
+					return 0, err
+				}
+			} else {
+				valueStart := pos
+				pos, err = cbor.SkipValue(data, pos)
+				if err != nil {
+					return 0, err
+				}
+				s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
+			}
+		case 10:
+			if string(data[keyStart:keyEnd]) == "throughSeq" {
+				s.ThroughSeq, pos, err = cbor.ReadInt(data, pos)
+				if err != nil {
+					return 0, err
+				}
+			} else {
+				valueStart := pos
+				pos, err = cbor.SkipValue(data, pos)
+				if err != nil {
+					return 0, err
+				}
+				s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
+			}
+		default:
+			valueStart := pos
+			pos, err = cbor.SkipValue(data, pos)
+			if err != nil {
+				return 0, err
+			}
+			s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
+		}
+	}
+	return pos, nil
+}
+
+// Precomputed JSON key tokens for JetstreamSubscribeEvents_Progress.
+var (
+	jsonKey_JetstreamSubscribeEvents_Progress_dollar_type = []byte("\"$type\":")
+	jsonKey_JetstreamSubscribeEvents_Progress_caughtUp    = []byte("\"caughtUp\":")
+	jsonKey_JetstreamSubscribeEvents_Progress_throughSeq  = []byte("\"throughSeq\":")
+)
+
+func (s *JetstreamSubscribeEvents_Progress) MarshalJSON() ([]byte, error) {
+	return s.AppendJSON(make([]byte, 0, 256))
+}
+
+func (s *JetstreamSubscribeEvents_Progress) AppendJSON(buf []byte) ([]byte, error) {
+	buf = append(buf, '{')
+	first := true
+	if s.LexiconTypeID != "" {
+		if !first {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, jsonKey_JetstreamSubscribeEvents_Progress_dollar_type...)
+		buf = cbor.AppendJSONString(buf, s.LexiconTypeID)
+		first = false
+	}
+	if !first {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, jsonKey_JetstreamSubscribeEvents_Progress_caughtUp...)
+	buf = cbor.AppendJSONBool(buf, s.CaughtUp)
+	first = false
+	if !first {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, jsonKey_JetstreamSubscribeEvents_Progress_throughSeq...)
+	buf = cbor.AppendJSONInt(buf, s.ThroughSeq)
+	first = false
+	for _, ef := range s.extra {
+		if ef.Encoding != extraEncodingJSON {
+			continue
+		}
+		if !first {
+			buf = append(buf, ',')
+		}
+		buf = cbor.AppendJSONString(buf, ef.Key)
+		buf = append(buf, ':')
+		buf = append(buf, ef.Value...)
+		first = false
+	}
+	buf = append(buf, '}')
+	return buf, nil
+}
+
+func (s *JetstreamSubscribeEvents_Progress) UnmarshalJSON(data []byte) error {
+	_, err := s.UnmarshalJSONAt(data, 0)
+	return err
+}
+
+func (s *JetstreamSubscribeEvents_Progress) UnmarshalJSONAt(data []byte, pos int) (int, error) {
+	s.extra = clearExtra(s.extra, extraEncodingJSON)
+	var err error
+	pos, err = cbor.ReadJSONObjectStart(data, pos)
+	if err != nil {
+		return 0, err
+	}
+	for {
+		var done bool
+		pos, done = cbor.ReadJSONObjectEnd(data, pos)
+		if done {
+			return pos, nil
+		}
+		var key string
+		key, pos, err = cbor.ReadJSONKey(data, pos)
+		if err != nil {
+			return 0, err
+		}
+		switch key {
+		case "$type":
+			s.LexiconTypeID, pos, err = cbor.ReadJSONString(data, pos)
+			if err != nil {
+				return 0, err
+			}
+		case "caughtUp":
+			s.CaughtUp, pos, err = cbor.ReadJSONBool(data, pos)
+			if err != nil {
+				return 0, err
+			}
+		case "throughSeq":
+			s.ThroughSeq, pos, err = cbor.ReadJSONInt(data, pos)
+			if err != nil {
+				return 0, err
+			}
+		default:
+			valueStart := pos
+			pos, err = cbor.SkipJSONValue(data, pos)
+			if err != nil {
+				return 0, err
+			}
+			s.extra = append(s.extra, extraField{Key: key, Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingJSON})
+		}
+		pos = cbor.SkipJSONComma(data, pos)
 	}
 }
 

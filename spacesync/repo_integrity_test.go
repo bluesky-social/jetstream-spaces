@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -24,7 +24,7 @@ import (
 )
 
 func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
-	for _, failure := range []string{"wrong-previous-cid", "create-over-existing", "revision-regression", "value-cid-mismatch", "missing-terminal", "wrong-signature", "wrong-terminal-digest", "terminal-before-operation", "nonterminal-signature", "cursor-cycle"} {
+	for _, failure := range []string{"wrong-previous-cid", "create-over-existing", "revision-regression", "value-cid-mismatch", "missing-terminal", "bad-mac", "missing-mac", "wrong-terminal-digest", "terminal-before-operation", "nonterminal-head", "cursor-cycle"} {
 		t.Run(failure, func(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "integrity")
 			did := syntax.DID("did:web:writer.example")
@@ -50,14 +50,8 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := terminal.Sign(ref, did, signer); err != nil {
-				t.Fatal(err)
-			}
 			badTerminal := *terminal
 			switch failure {
-			case "wrong-signature":
-				badTerminal.Signature = bytes.Clone(terminal.Signature)
-				badTerminal.Signature[0] ^= 1
 			case "wrong-terminal-digest", "terminal-before-operation":
 				hash, revision := digest.Sum256(), rev
 				if failure == "wrong-terminal-digest" {
@@ -67,9 +61,6 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 				}
 				commit, err := spaces.NewCommit(hash, revision, ref, did)
 				if err != nil {
-					t.Fatal(err)
-				}
-				if err := commit.Sign(ref, did, signer); err != nil {
 					t.Fatal(err)
 				}
 				badTerminal = *commit
@@ -101,7 +92,11 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 							op["value"] = map[string]any{"$type": collection.String(), "value": 99}
 						case "missing-terminal":
 							delete(page, "commit")
-						case "nonterminal-signature":
+						case "bad-mac":
+							fixtureMACFault(response, "bad")
+						case "missing-mac":
+							fixtureMACFault(response, "missing")
+						case "nonterminal-head":
 							page["cursor"] = "opaque-next"
 						case "cursor-cycle":
 							delete(page, "commit")
@@ -158,7 +153,7 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if head.Rev != rev.String() || head.Hash != terminal.Hash || pending {
+				if head.Rev != rev.String() || head.Hash != terminal.Data || pending {
 					return errors.New("verified recovery did not atomically advance head and consume receipt")
 				}
 				return nil

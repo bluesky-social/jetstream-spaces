@@ -21,6 +21,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/identitycache"
 	"github.com/coder/websocket"
 )
 
@@ -523,7 +524,7 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 		directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: host}}})
 	}
 	setHost(old.URL)
-	cache := identity.NewCacheDirectory(directory, 32, time.Hour, time.Minute, time.Minute)
+	cache := identitycache.NewCacheDirectory(directory, 32, time.Hour, time.Minute, time.Minute)
 	if _, err := cache.LookupDID(ctx, did); err != nil {
 		t.Fatal(err)
 	}

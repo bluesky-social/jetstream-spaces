@@ -6,7 +6,9 @@ Your app supplies the spaces to follow and the authorization to read them. See t
 
 Go apps can import [`appserver`](appserver) to serve the app-side protocol through their existing OAuth sessions and database. The [Go integration section](SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) explains the adapters and public and private routes.
 
-The [Go demo app](demo/README.md) provides private text posts with author-approved readers. Configure it to use an existing Spaces-capable PDS.
+The [private feed demo](demo/privatefeed/README.md) provides text posts with author-approved readers. The existing Compose setup runs this app.
+
+The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. Its SQLite record view comes only from Space Sync. Both demos require an existing Spaces-capable PDS.
 
 ## Requirements
 
@@ -61,4 +63,12 @@ go test -race ./...
 
 The [workflow](.github/workflows/ci.yml) lists the other commands that run on code changes.
 
-The Indigo dependency in `go.mod` uses a fixed commit from [Spaces PR #1521](https://github.com/bluesky-social/indigo/pull/1521).
+The Indigo dependency in `go.mod` is pinned to commit `803adb37d550` from the [`identity-cache-sizing` branch](https://github.com/bluesky-social/indigo/tree/identity-cache-sizing).
+
+A MAC checks response data with a shared secret. This version uses STAR repo snapshots, response MACs, and dedicated writer `#atproto_kem` keys. The PDS and space authority must support the same Spaces draft.
+
+The daemon uses its own bounded identity cache. Clearing a cached identity also stops older lookups from restoring it. The `--did-cache-size` flag limits each of the DID and handle caches.
+
+An identity refresh can also discard pending handle lookups whose account is not yet known. This favors safe identity checks over avoiding a repeated lookup.
+
+Identity lookups use the configured DNS resolver and HTTPS. They do not dial nameservers advertised by a handle's domain.

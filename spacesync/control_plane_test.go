@@ -14,10 +14,10 @@ import (
 
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -35,7 +35,7 @@ func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address st
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, record, cid.DagCBOR).String()))
 	digest := hash.Sum256()
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev, Hash: digest[:]})
+	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev, Data: digest[:]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
+	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	m, err := New(Options{Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), AppURL: authority.URL, Service: service, PublicJetstreamURL: authority.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)

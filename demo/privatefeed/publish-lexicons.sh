@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: demo/publish-lexicons.sh [--dry-run]
+Usage: demo/privatefeed/publish-lexicons.sh [--dry-run]
 
 Publish or replace both public schema records using the current goat login.
 --dry-run prints the schema records without login, network access, or publication.

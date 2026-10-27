@@ -3,6 +3,8 @@ package spacesync
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,29 +28,57 @@ func (m *Manager) lockRepo(ref syntax.SpaceRef, did syntax.DID) func() {
 }
 
 func (m *Manager) finishSpace(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, w *worker, revision string) error {
-	key := []byte(spacePrefix(ref) + "complete")
-	value, exists, err := m.state.Get(key)
+	if m.opts.RelayOnly {
+		return nil
+	}
+	// Serialize the first proof with other source mutations. Old completion
+	// metadata is never evidence for this runtime or a replacement worker.
+	m.apply.Lock()
+	defer m.apply.Unlock()
+	m.mu.Lock()
+	_, selected := m.catalogue.spaces[ref]
+	allowed := selected && !m.deletedSpaces[ref] && m.workers[ref] == w && w.ctx.Err() == nil
+	proved := w.initialImportToken != ""
+	m.mu.Unlock()
+	if !allowed || proved {
+		return nil
+	}
+	token := rand.Text()
+	value, err := json.Marshal(struct {
+		Revision string `json:"revision"`
+		Token    string `json:"token"`
+	}{revision, token})
 	if err != nil {
 		return err
 	}
-	if !exists || string(value) != revision {
-		m.apply.Lock()
-		if m.allowed(ref, "", w) {
-			_, err = sink.Apply(ctx, events(), []archive.Mutation{{Key: key, Value: []byte(revision)}})
-		}
-		m.apply.Unlock()
-		if errors.Is(err, archive.ErrDeletedScope) {
-			err = nil
-		}
+	key := []byte(spacePrefix(ref) + "complete")
+	through, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: key, Value: value}})
+	if errors.Is(err, archive.ErrDeletedScope) {
+		return nil
 	}
-	if err == nil {
-		m.mu.Lock()
-		if m.workers[ref] == w && !m.deletedSpaces[ref] {
-			m.setCompleteLocked(ref, true)
-		}
-		m.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	return err
+	if err := sink.Flush(ctx); err != nil {
+		return err
+	}
+	durable, exists, err := m.state.GetDurable(key)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, selected := m.catalogue.spaces[ref]; !selected || m.deletedSpaces[ref] || m.workers[ref] != w || w.ctx.Err() != nil {
+		return nil
+	}
+	// A deletion can suppress admitted metadata at commit time. Only the
+	// intended fresh mutation, not a pre-existing revision, certifies import.
+	if !exists || !bytes.Equal(durable, value) {
+		return errors.New("source import completion mutation is not durable")
+	}
+	w.initialImportToken, w.initialImportThrough = token, through
+	m.setCompleteLocked(ref, true)
+	return nil
 }
 
 func (m *Manager) enqueueHint(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, cat catalogue) error {
@@ -71,7 +101,7 @@ func (m *Manager) enqueueHint(ctx context.Context, sink *archive.Sink, ref synta
 
 func (m *Manager) recoverSpace(ctx context.Context, w *worker) error {
 	m.mu.Lock()
-	sink, complete, revision := m.sink, m.completed[w.ref], m.catalogue.revision
+	sink, complete, revision := m.sink, m.completed[w.ref] && w.initialImportToken != "", m.catalogue.revision
 	_, selected := m.catalogue.spaces[w.ref]
 	m.mu.Unlock()
 	if !selected || sink == nil {
@@ -171,6 +201,17 @@ func (m *Manager) refreshCatalogue(ctx context.Context) (old, cat catalogue, ret
 	old = m.catalogue
 	m.catalogue = cat
 	changed := old.revision != cat.revision || len(old.spaces) != len(cat.spaces)
+	// Invalidate enrollment immediately at catalogue publication, even if a
+	// targeted re-enrollment races the later durable scope retirement.
+	for ref := range old.spaces {
+		if _, present := cat.spaces[ref]; !present {
+			if w := m.workers[ref]; w != nil {
+				w.cancel()
+				delete(m.workers, ref)
+			}
+			m.setCompleteLocked(ref, false)
+		}
+	}
 	if changed {
 		m.statusSpaces = nil
 		m.statusCountsValid = false

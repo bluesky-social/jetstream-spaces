@@ -1,4 +1,4 @@
-/.secrets/
+.secrets/
 /data/
 /.env
 /.env.*

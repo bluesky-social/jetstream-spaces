@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,4 +120,48 @@ func toWS(t *testing.T, httpURL string) string {
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
 	u.Path = "/xrpc/" + subscribeNSID
 	return u.String()
+}
+
+func TestDialProgressRequiresExplicitAcknowledgement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		request   bool
+		ack       string
+		wantError bool
+	}{
+		{name: "ordinary caller unchanged"},
+		{name: "unsupported source", request: true, wantError: true},
+		{name: "wrong acknowledgement", request: true, ack: "false", wantError: true},
+		{name: "supported source", request: true, ack: "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.ack != "" {
+					w.Header().Set("Jetstream-Progress", tc.ack)
+				}
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{subscribeSubprotocol}})
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+				<-conn.CloseRead(r.Context()).Done()
+			}))
+			defer srv.Close()
+			rawURL := toWS(t, srv.URL)
+			if tc.request {
+				rawURL += "?progress=true"
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			conn, err := dialWebsocket(ctx, rawURL, nil)
+			if tc.wantError {
+				require.ErrorIs(t, err, errLiveInvalidRequest)
+				require.Nil(t, conn)
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, conn.Close(websocket.StatusNormalClosure, "done"))
+			}
+		})
+	}
 }

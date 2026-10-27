@@ -14,6 +14,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream/archive"
+	"github.com/bluesky-social/space-sync/internal/identitycache"
 	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/bluesky-social/space-sync/spacesync"
 	"github.com/prometheus/client_golang/prometheus"
@@ -114,7 +115,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
 	registry := prometheus.NewRegistry()
-	dir := identity.NewDefaultDirectory(cmd.Int("did-cache-size"))
+	dir := identitycache.NewDefaultDirectory(cmd.Int("did-cache-size"))
 	base := dir.Inner.(*identity.BaseDirectory)
 	// Keep the default resolver and cache, but apply the source network policy to
 	// DID, handle and PLC HTTP traffic too, including the explicit fixture opt-in.

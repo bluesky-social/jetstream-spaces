@@ -56,7 +56,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 		return "Bearer " + token
 	}
 	validAuth := sign(ref.SpaceAuthority(), service, method, time.Minute)
-	valid := atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1234).String(), Hash: make([]byte, 32)}
+	valid := atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1234).String(), Data: make([]byte, 32)}
 	encode := func(input atproto.SpaceNotifyWrite_Input) string {
 		t.Helper()
 		body, err := json.Marshal(input)
@@ -69,7 +69,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	invalidSpace.Space = "not-a-space"
 	invalidRepo.Repo = "not-a-did"
 	invalidRev.RepoRev = "not-a-tid"
-	invalidHash.Hash = make([]byte, 31)
+	invalidHash.Data = make([]byte, 31)
 	invalidSpaceRev.SpaceRev = new("not-a-tid")
 	unknown := valid
 	unknown.Space = syntax.NewSpaceRef(ref.SpaceAuthority(), "com.example.space", "unknown").String()
@@ -85,12 +85,13 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 		{name: "malformed-json", body: `{`, status: 400, errorName: "InvalidRequest"},
 		{name: "multiple-json", body: encode(valid) + `{}`, status: 400, errorName: "InvalidRequest"},
 		{name: "unknown-property", body: strings.TrimSuffix(encode(valid), "}") + `,"unexpected":true}`, status: 400, errorName: "InvalidRequest"},
+		{name: "legacy-hash-field", body: strings.Replace(encode(valid), `"data":`, `"hash":`, 1), status: 400, errorName: "InvalidRequest"},
 		{name: "body-limit", body: strings.Repeat(" ", receiverBodyLimit) + encode(valid), status: 413, errorName: "InvalidRequest"},
 		{name: "space", body: encode(invalidSpace), status: 400, errorName: "InvalidRequest"},
 		{name: "repo", body: encode(invalidRepo), status: 400, errorName: "InvalidRequest"},
 		{name: "repo-revision", body: encode(invalidRev), status: 400, errorName: "InvalidRequest"},
 		{name: "space-revision", body: encode(invalidSpaceRev), status: 400, errorName: "InvalidRequest"},
-		{name: "hash", body: encode(invalidHash), status: 400, errorName: "InvalidRequest"},
+		{name: "digest-length", body: encode(invalidHash), status: 400, errorName: "InvalidRequest"},
 		{name: "missing-authorization", authorization: "missing", status: 401, errorName: "AuthenticationRequired"},
 		{name: "duplicate-authorization", duplicate: true, status: 401, errorName: "AuthenticationRequired"},
 		{name: "wrong-issuer", authorization: sign("did:web:unrelated.example", service, method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
@@ -266,7 +267,7 @@ func TestAnonymousEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 	if err != nil || len(hints) != 1 || string(hints[0].Value) != ref.String() {
 		t.Fatalf("duplicate hint did not retain one durable enrollment request: hints=%d err=%v", len(hints), err)
 	}
-	input, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: "did:web:writer.example", RepoRev: syntax.NewTIDFromInteger(1234).String(), Hash: make([]byte, 32)})
+	input, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: "did:web:writer.example", RepoRev: syntax.NewTIDFromInteger(1234).String(), Data: make([]byte, 32)})
 	if err != nil {
 		t.Fatal(err)
 	}

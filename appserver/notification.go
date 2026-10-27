@@ -45,7 +45,7 @@ func (s *Server) notification(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if len(input.Hash) != sha256.Size {
+		if len(input.Data) != sha256.Size {
 			protocolError(w, http.StatusBadRequest, "InvalidRequest")
 			return
 		}

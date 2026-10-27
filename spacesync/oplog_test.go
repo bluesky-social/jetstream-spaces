@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -26,7 +26,7 @@ import (
 )
 
 // testSource supplies only the archive lifecycle seam; the exercised network,
-// signature/index verification, staged rows, Pebble and ledger are production.
+// MAC/index verification, staged rows, Pebble and ledger are production.
 // Sources that start a Manager must close it before the archive closes its store.
 type testSource struct {
 	start     func(*archive.State) error
@@ -91,10 +91,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := terminal.Sign(ref, did, signer); err != nil {
-				t.Fatal(err)
-			}
-			// Repair CAR has a newer genuine head, not record content attached to c3.
+			// Repair STAR has a newer genuine head, not record content attached to c3.
 			repairCAR, _ := snapshotFixtureAt(t, ref, did, signer, []fixtureRecord{{collection, "same", repaired}}, rev4)
 			var phase atomic.Int32
 			var pages atomic.Int32
@@ -311,9 +308,6 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	hash.Add([]byte(path + "/" + newCID.String()))
 	terminal, err := spaces.NewCommit(hash.Sum256(), headRev, ref, did)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := terminal.Sign(ref, did, signer); err != nil {
 		t.Fatal(err)
 	}
 	var pages, snapshots, fetchedFinal atomic.Int32

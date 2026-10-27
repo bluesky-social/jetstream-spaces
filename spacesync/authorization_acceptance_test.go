@@ -20,11 +20,11 @@ import (
 
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -63,6 +63,7 @@ type authorizationFixture struct {
 	logs                                               authorizationFixtureLog
 	secrets                                            []string
 	server                                             *httptest.Server
+	host                                               *fixtureHost
 	directory                                          *identity.MockDirectory
 	userKey, authorityKey                              atcrypto.PrivateKey
 	config                                             oauth.ClientConfig
@@ -111,15 +112,15 @@ func newAuthorizationFixture(t *testing.T, types ...string) *authorizationFixtur
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &authorizationFixture{t: t, directory: identity.NewMockDirectory(), userKey: key, authorityKey: authorityKey,
+	f := &authorizationFixture{t: t, host: newFixtureHost(t), directory: identity.NewMockDirectory(), userKey: key, authorityKey: authorityKey,
 		config:       oauth.ClientConfig{ClientID: "https://host.example/client-metadata.json", PrivateKey: clientKey, KeyID: new("app-key")},
 		confidential: true, repos: make(map[syntax.SpaceRef]*authorizationFixtureRepo), grants: []string{"grant-one", "grant-two"},
 		maxAcquisitionsPerSecond: 1000,
 		credentialLifetime:       time.Hour, delegations: make(map[string]bool), credentialKeys: make(map[string]atcrypto.PublicKey), exchangeKeys: make(map[string]bool), attestations: make(map[string]bool),
 		listCalls: make(map[syntax.SpaceRef]int), extraRepos: make(map[syntax.SpaceRef][]atproto.SpaceListRepos_Repo), repoOps: make(map[syntax.SpaceRef]any)}
-	f.server = httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	f.server = httptest.NewServer(f.host.handler(http.HandlerFunc(f.serveHTTP)))
 	t.Cleanup(f.server.Close)
-	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: f.server.URL}}})
+	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}})
 	for i, typ := range types {
 		ref := syntax.NewSpaceRef("did:web:authority.example", syntax.NSID(typ), syntax.RecordKey(fmt.Sprintf("board-%d", i)))
 		did := syntax.DID(fmt.Sprintf("did:web:writer-%d.example", i))
@@ -127,11 +128,7 @@ func newAuthorizationFixture(t *testing.T, types ...string) *authorizationFixtur
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub, err := writerKey.PublicKey()
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: pub.Multibase()}}})
+		f.directory.Insert(f.host.identity(did, f.server.URL, writerKey))
 		collection := fmt.Sprintf("org.future.unknown%d", i)
 		record, err := atdata.MarshalCBOR(map[string]any{"$type": collection, "unknown": []any{true, "kept"}, "integer": int64(9007199254740993)})
 		if err != nil {
@@ -164,21 +161,16 @@ func authorizationFixtureError(w http.ResponseWriter, status int, name string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": name})
 }
 
-func verifyAuthorizationFixtureSignature(r *http.Request, public atcrypto.PublicKey, exchange bool) error {
-	params := strings.TrimPrefix(r.Header.Get("Signature-Input"), "atproto-space=")
-	expected := `("authorization" "atproto-space-audience")`
-	if exchange {
-		expected = `("authorization");keyid="` + public.DIDKey() + `"`
-	}
+func verifyAuthorizationFixtureSignature(r *http.Request, public atcrypto.PublicKey) error {
+	params := strings.TrimPrefix(r.Header.Get("Signature-Input"), "atproto-space-credential=")
+	expected := `("authorization" "atproto-space-audience");tag="atproto-space-credential"`
 	if params != expected {
 		return errors.New("incorrect HTTP signature components")
 	}
 	base := "\"authorization\": " + r.Header.Get("Authorization")
-	if !exchange {
-		base += "\n\"atproto-space-audience\": " + r.Header.Get("Atproto-Space-Audience")
-	}
+	base += "\n\"atproto-space-audience\": " + r.Header.Get("Atproto-Space-Audience")
 	base += "\n\"@signature-params\": " + params
-	encoded := strings.TrimPrefix(r.Header.Get("Signature"), "atproto-space=:")
+	encoded := strings.TrimPrefix(r.Header.Get("Signature"), "atproto-space-credential=:")
 	if encoded == r.Header.Get("Signature") || !strings.HasSuffix(encoded, ":") {
 		return errors.New("missing HTTP signature")
 	}
@@ -244,7 +236,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			f.shortDelegations--
 			lifetime = 5 * time.Second
 		}
-		delegation := f.signedToken(f.userKey, jwt.MapClaims{"iss": "did:web:user.example", "aud": "did:web:authority.example#atproto_space_host", "space": input.Space, "exp": time.Now().Add(lifetime).Unix(), "jti": fmt.Sprint(f.serial)})
+		delegation := f.signedToken(f.userKey, jwt.MapClaims{"iss": "did:web:user.example", "aud": "did:web:authority.example", "space": input.Space, "exp": time.Now().Add(lifetime).Unix(), "jti": fmt.Sprint(f.serial)})
 		out := spacesyncapi.SpacesyncGetAuthorization_Output{Space: input.Space, DelegationToken: delegation, GrantId: grant}
 		if f.confidential {
 			attestation, err := f.config.NewClientAttestation("did:web:authority.example")
@@ -259,10 +251,21 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		_ = json.NewEncoder(w).Encode(out)
 	case "/xrpc/com.atproto.space.getSpaceCredential":
 		f.exchanges++
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Signature-Input") != "" || r.Header.Get("Signature") != "" {
+			f.t.Error("credential issuance used HTTP authentication")
+			authorizationFixtureError(w, 400, "InvalidRequest")
+			return
+		}
+		var input atproto.SpaceGetSpaceCredential_Input
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.DelegationToken == nil {
+			f.t.Error("credential issuance omitted delegation body")
+			authorizationFixtureError(w, 400, "InvalidRequest")
+			return
+		}
+		token := *input.DelegationToken
 		public, _ := f.userKey.PublicKey()
 		claims := jwt.MapClaims{}
-		if _, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return public, nil }, jwt.WithValidMethods([]string{"ES256"}), jwt.WithAudience("did:web:authority.example#atproto_space_host")); err != nil {
+		if _, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return public, nil }, jwt.WithValidMethods([]string{"ES256"}), jwt.WithAudience("did:web:authority.example")); err != nil {
 			f.t.Errorf("invalid delegation sent: %v", err)
 			authorizationFixtureError(w, 400, "InvalidDelegationToken")
 			return
@@ -273,11 +276,10 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		f.delegations[token] = true
-		params := strings.TrimPrefix(r.Header.Get("Signature-Input"), `atproto-space=("authorization");keyid="`)
-		keyID := strings.TrimSuffix(params, `"`)
+		keyID := input.CredentialKid
 		boundKey, err := atcrypto.ParsePublicDIDKey(keyID)
-		if err != nil || verifyAuthorizationFixtureSignature(r, boundKey, true) != nil {
-			f.t.Error("credential exchange did not prove fresh holder key")
+		if err != nil {
+			f.t.Error("credential issuance did not bind a valid holder key")
 			authorizationFixtureError(w, 400, "InvalidRequest")
 			return
 		}
@@ -287,8 +289,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		f.exchangeKeys[keyID] = true
-		var input atproto.SpaceGetSpaceCredential_Input
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != claims["space"] {
+		if input.Space != claims["space"] {
 			f.t.Error("delegation targets another space")
 			authorizationFixtureError(w, 400, "InvalidDelegationToken")
 			return
@@ -299,7 +300,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		if input.ClientAttestation != nil {
 			clientPublic, _ := f.config.PrivateKey.PublicKey()
-			attestation, err := jwt.Parse(*input.ClientAttestation, func(*jwt.Token) (any, error) { return clientPublic, nil }, jwt.WithValidMethods([]string{"ES256"}), jwt.WithIssuer(f.config.ClientID), jwt.WithSubject(f.config.ClientID), jwt.WithAudience("did:web:authority.example#atproto_space_host"))
+			attestation, err := jwt.Parse(*input.ClientAttestation, func(*jwt.Token) (any, error) { return clientPublic, nil }, jwt.WithValidMethods([]string{"ES256"}), jwt.WithIssuer(f.config.ClientID), jwt.WithSubject(f.config.ClientID), jwt.WithAudience("did:web:authority.example#atproto_pds"))
 			if err != nil || attestation.Header["typ"] != "atproto-client-attestation+jwt" || attestation.Header["kid"] != *f.config.KeyID {
 				authorizationFixtureError(w, 400, "InvalidClientAttestation")
 				return
@@ -334,14 +335,14 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		f.credentialKeys[credential] = boundKey
 		_ = json.NewEncoder(w).Encode(atproto.SpaceGetSpaceCredential_Output{Credential: credential})
 	case "/xrpc/com.atproto.space.registerNotify", "/xrpc/com.atproto.space.listRepos", "/xrpc/com.atproto.space.getRepo", "/xrpc/com.atproto.space.listRepoOps":
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Atproto-Space ") {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Atproto-Space-Credential ") {
 			f.t.Error("wrong credential authorization scheme")
 			authorizationFixtureError(w, 401, "AuthenticationRequired")
 			return
 		}
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Atproto-Space ")
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Atproto-Space-Credential ")
 		key := f.credentialKeys[token]
-		if key == nil || verifyAuthorizationFixtureSignature(r, key, false) != nil {
+		if key == nil || verifyAuthorizationFixtureSignature(r, key) != nil {
 			f.t.Error("unverified credential read")
 			authorizationFixtureError(w, 401, "AuthenticationRequired")
 			return
@@ -398,7 +399,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			f.listCalls[ref]++
 			entries := []atproto.SpaceListRepos_Repo{}
 			if repo := f.repos[ref]; repo != nil && repo.present {
-				entries = append(entries, atproto.SpaceListRepos_Repo{Did: repo.did.String(), RepoRev: repo.rev, SpaceRev: repo.rev, Hash: repo.hash[:]})
+				entries = append(entries, atproto.SpaceListRepos_Repo{Did: repo.did.String(), RepoRev: repo.rev, SpaceRev: repo.rev, Data: repo.hash[:]})
 			}
 			entries = append(entries, f.extraRepos[ref]...)
 			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: entries})
@@ -409,7 +410,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 				http.NotFound(w, r)
 				return
 			}
-			w.Header().Set("Content-Type", "application/vnd.ipld.car")
+			w.Header().Set("Content-Type", "application/octet-stream")
 			_, _ = w.Write(repo.car)
 		case "/xrpc/com.atproto.space.listRepoOps":
 			f.repoCalls++

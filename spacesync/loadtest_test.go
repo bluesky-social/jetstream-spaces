@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +26,11 @@ import (
 
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto/lthash"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
@@ -38,10 +39,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
-	car "github.com/ipld/go-car"
-	carutil "github.com/ipld/go-car/util"
 	"github.com/multiformats/go-multihash"
-	cbg "github.com/whyrusleeping/cbor-gen"
 )
 
 const (
@@ -509,7 +507,8 @@ func loadRepoIndex(did syntax.DID) (int, error) {
 type loadDirectory struct {
 	authorities [loadHosts]string
 	pds         [loadHosts]string
-	key         string
+	host        *fixtureHost
+	signer      atcrypto.PrivateKey
 }
 
 func (d *loadDirectory) LookupDID(ctx context.Context, did syntax.DID) (*identity.Identity, error) {
@@ -523,7 +522,7 @@ func (d *loadDirectory) LookupDID(ctx context.Context, did syntax.DID) (*identit
 		found := false
 		for i := range loadHosts {
 			if did == loadRef(i).SpaceAuthority() {
-				services["atproto_space_host"] = identity.ServiceEndpoint{Type: "AtprotoSpaceHost", URL: d.authorities[i]}
+				services["atproto_pds"] = identity.ServiceEndpoint{Type: "AtprotoPersonalDataServer", URL: d.authorities[i]}
 				found = true
 				break
 			}
@@ -532,7 +531,9 @@ func (d *loadDirectory) LookupDID(ctx context.Context, did syntax.DID) (*identit
 			return nil, identity.ErrDIDNotFound
 		}
 	}
-	return &identity.Identity{DID: did, Handle: syntax.HandleInvalid, Services: services, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: d.key}}}, nil
+	id := d.host.identity(did, services["atproto_pds"].URL, d.signer)
+	id.Services = services
+	return &id, nil
 }
 func (d *loadDirectory) LookupHandle(context.Context, syntax.Handle) (*identity.Identity, error) {
 	return nil, identity.ErrHandleNotFound
@@ -550,12 +551,10 @@ func (d *loadDirectory) Lookup(ctx context.Context, id syntax.AtIdentifier) (*id
 func (d *loadDirectory) Purge(context.Context, syntax.AtIdentifier) error { return nil }
 
 type loadSnapshot struct {
-	records  []fixtureRecord
-	cids     []cid.Cid
-	hash     [32]byte
-	lanes    [2048]byte
-	indexCID cid.Cid
-	tail     []byte
+	records []fixtureRecord
+	cids    []cid.Cid
+	hash    [32]byte
+	lanes   [2048]byte
 }
 
 func loadContentCID(data []byte) (cid.Cid, error) {
@@ -563,11 +562,8 @@ func loadContentCID(data []byte) (cid.Cid, error) {
 }
 func newLoadSnapshot(records []fixtureRecord) (*loadSnapshot, error) {
 	s := &loadSnapshot{records: records, cids: make([]cid.Cid, len(records))}
-	var index bytes.Buffer
-	cw := cbg.NewCborWriter(&index)
-	if err := cw.WriteMajorTypeHeader(cbg.MajMap, uint64(len(records))); err != nil {
-		return nil, err
-	}
+	// Keep only the source records and digest lanes; STAR records stream directly
+	// to the response without allocating a second complete snapshot body.
 	hash := lthash.New()
 	for i, record := range records {
 		c, err := loadContentCID(record.data)
@@ -576,61 +572,48 @@ func newLoadSnapshot(records []fixtureRecord) (*loadSnapshot, error) {
 		}
 		s.cids[i] = c
 		path := record.collection.String() + "/" + record.rkey.String()
-		if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len(path))); err != nil {
-			return nil, err
-		}
-		index.WriteString(path)
-		if err := cbg.WriteCid(cw, c); err != nil {
-			return nil, err
-		}
 		hash.Add([]byte(path + "/" + c.String()))
 	}
 	s.hash, s.lanes = hash.Sum256(), hash.Export()
-	var err error
-	s.indexCID, err = loadContentCID(index.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	var tail bytes.Buffer
-	if err := carutil.LdWrite(&tail, s.indexCID.Bytes(), index.Bytes()); err != nil {
-		return nil, err
-	}
-	for i, record := range records {
-		if err := carutil.LdWrite(&tail, s.cids[i].Bytes(), record.data); err != nil {
-			return nil, err
-		}
-	}
-	s.tail = tail.Bytes()
 	return s, nil
 }
-func (s *loadSnapshot) commit(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, signer atcrypto.PrivateKey) (*spaces.Commit, error) {
-	commit, err := spaces.NewCommit(s.hash, rev, ref, did)
-	if err != nil {
-		return nil, err
-	}
-	if err := commit.Sign(ref, did, signer); err != nil {
-		return nil, err
-	}
-	return commit, nil
+func (s *loadSnapshot) commit(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID) (*spaces.Commit, error) {
+	return spaces.NewCommit(s.hash, rev, ref, did)
 }
-func (s *loadSnapshot) car(commit *spaces.Commit) ([]byte, error) {
-	var block bytes.Buffer
-	if err := commit.MarshalCBOR(&block); err != nil {
-		return nil, err
-	}
-	root, err := loadContentCID(block.Bytes())
+func (s *loadSnapshot) writeSTAR(w io.Writer, ref syntax.SpaceRef, did syntax.DID, rev syntax.TID) error {
+	metadata, err := atdata.MarshalCBOR(map[string]any{
+		"$type": "atproto-space-repo", "ver": int64(1), "repo": did.String(),
+		"space": ref.String(), "rev": rev.String(), "data": s.hash[:],
+	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out bytes.Buffer
-	if err := car.WriteHeader(&car.CarHeader{Roots: []cid.Cid{root, s.indexCID}, Version: 1}, &out); err != nil {
-		return nil, err
+	header := binary.AppendUvarint([]byte{0x2a, 0x6c, 0x01, 0x00}, uint64(len(metadata)))
+	if _, err := w.Write(header); err != nil {
+		return err
 	}
-	if err := carutil.LdWrite(&out, root.Bytes(), block.Bytes()); err != nil {
-		return nil, err
+	if _, err := w.Write(metadata); err != nil {
+		return err
 	}
-	out.Write(s.tail)
-	return out.Bytes(), nil
+	var framing [binary.MaxVarintLen64]byte
+	for _, record := range s.records {
+		path := record.collection.String() + "/" + record.rkey.String()
+		n := binary.PutUvarint(framing[:], uint64(len(path)))
+		if _, err := w.Write(framing[:n]); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, path); err != nil {
+			return err
+		}
+		n = binary.PutUvarint(framing[:], uint64(len(record.data)))
+		if _, err := w.Write(framing[:n]); err != nil {
+			return err
+		}
+		if _, err := w.Write(record.data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type loadUpdate struct {
@@ -646,6 +629,7 @@ type loadUpdate struct {
 }
 type loadFixture struct {
 	ctx                                            context.Context
+	host                                           *fixtureHost
 	directory                                      *loadDirectory
 	signer                                         atcrypto.PrivateKey
 	initial                                        *loadSnapshot
@@ -666,10 +650,6 @@ func newLoadFixture(t *testing.T, ctx context.Context) *loadFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey, err := signer.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
 	records := make([]fixtureRecord, loadRecords)
 	for i := range records {
 		data, err := atdata.MarshalCBOR(map[string]any{"$type": loadCollection, "initial": int64(i)})
@@ -682,7 +662,8 @@ func newLoadFixture(t *testing.T, ctx context.Context) *loadFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &loadFixture{ctx: ctx, signer: signer, initial: initial, initialRev: syntax.NewTIDFromInteger(1000), directory: &loadDirectory{key: publicKey.Multibase()}, accounts: make(chan []byte, 1), updates: make(map[int][]*loadUpdate)}
+	host := newFixtureHost(t)
+	f := &loadFixture{host: host, ctx: ctx, signer: signer, initial: initial, initialRev: syntax.NewTIDFromInteger(1000), directory: &loadDirectory{host: host, signer: signer}, accounts: make(chan []byte, 1), updates: make(map[int][]*loadUpdate)}
 	for i := range loadHosts {
 		authority := httptest.NewServer(http.HandlerFunc(f.authority))
 		pds := httptest.NewServer(http.HandlerFunc(f.pds))
@@ -781,7 +762,7 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n := f.delegations.Add(1)
-		token, err := loadJWT(jwt.MapClaims{"iss": "did:web:load-provider.example", "sub": loadDID(0).String(), "aud": ref.SpaceAuthority().String() + "#atproto_space_host", "space": ref.String(), "exp": time.Now().Add(time.Minute).Unix(), "jti": strconv.FormatUint(n, 10)})
+		token, err := loadJWT(jwt.MapClaims{"iss": "did:web:load-provider.example", "sub": loadDID(0).String(), "aud": ref.SpaceAuthority().String(), "space": ref.String(), "exp": time.Now().Add(time.Minute).Unix(), "jti": strconv.FormatUint(n, 10)})
 		if err != nil {
 			f.fail(w, err)
 			return
@@ -810,11 +791,32 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, err)
 			return
 		}
-		if r.Header.Get("Signature") == "" || r.Header.Get("Signature-Input") == "" || r.Header.Get("Authorization") == "" {
-			f.fail(w, errors.New("credential exchange did not use signed delegation transport"))
+		if r.Method != http.MethodPost || r.Header.Get("Signature") != "" || r.Header.Get("Signature-Input") != "" || r.Header.Get("Authorization") != "" {
+			f.fail(w, errors.New("credential exchange must use an unauthenticated POST"))
 			return
 		}
-		token, err := loadJWT(jwt.MapClaims{"space": ref.String(), "exp": time.Now().Add(15 * time.Minute).Unix()})
+		boundKey, err := atcrypto.ParsePublicDIDKey(input.CredentialKid)
+		if err != nil {
+			f.fail(w, err)
+			return
+		}
+		if _, ok := boundKey.(*atcrypto.PublicKeyP256); !ok {
+			f.fail(w, errors.New("credential bound key must be P-256"))
+			return
+		}
+		if input.DelegationToken == nil || *input.DelegationToken == "" {
+			f.fail(w, errors.New("credential exchange omitted body delegation token"))
+			return
+		}
+		claims := jwt.MapClaims{}
+		delegation, err := jwt.ParseWithClaims(*input.DelegationToken, claims, func(token *jwt.Token) (any, error) {
+			return []byte("load-fixture-only-token-signing-key"), nil
+		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithIssuer("did:web:load-provider.example"), jwt.WithAudience(ref.SpaceAuthority().String()))
+		if err != nil || !delegation.Valid || claims["space"] != ref.String() || claims["sub"] != loadDID(0).String() {
+			f.fail(w, errors.New("credential exchange supplied invalid body delegation token"))
+			return
+		}
+		token, err := loadJWT(jwt.MapClaims{"space": ref.String(), "cnf": map[string]any{"kid": input.CredentialKid}, "exp": time.Now().Add(15 * time.Minute).Unix()})
 		if err != nil {
 			f.fail(w, err)
 			return
@@ -868,7 +870,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			if cursor != "" && spaceRev.String() <= cursor {
 				continue
 			}
-			out.Repos = append(out.Repos, atproto.SpaceListRepos_Repo{Did: loadDID(repo).String(), RepoRev: rev.String(), SpaceRev: spaceRev.String(), Hash: digest[:]})
+			out.Repos = append(out.Repos, atproto.SpaceListRepos_Repo{Did: loadDID(repo).String(), RepoRev: rev.String(), SpaceRev: spaceRev.String(), Data: digest[:]})
 		}
 		sort.Slice(out.Repos, func(i, j int) bool { return out.Repos[i].SpaceRev < out.Repos[j].SpaceRev })
 		// Real listRepos cursors are revisions. Return a terminal watermark,
@@ -926,18 +928,15 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 			}
 			rev = last.rev
 		}
-		commit, err := snapshot.commit(ref, did, rev, f.signer)
-		if err != nil {
-			f.fail(w, err)
-			return
+		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, rev, snapshot.hash))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if err := snapshot.writeSTAR(w, ref, did, rev); err != nil {
+			f.mu.Lock()
+			if f.failure == nil {
+				f.failure = err
+			}
+			f.mu.Unlock()
 		}
-		body, err := snapshot.car(commit)
-		if err != nil {
-			f.fail(w, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/vnd.ipld.car")
-		_, _ = w.Write(body)
 	case "/xrpc/com.atproto.space.listRepoOps":
 		ops := make([]map[string]any, 0, len(updates))
 		previous := f.initial.cids[0]
@@ -949,13 +948,47 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 			previous, terminal = update.cid, update.commit
 		}
 		if terminal == nil {
-			terminal, err = f.initial.commit(ref, did, f.initialRev, f.signer)
+			terminal, err = f.initial.commit(ref, did, f.initialRev)
 			if err != nil {
 				f.fail(w, err)
 				return
 			}
 		}
+		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
 		_ = json.NewEncoder(w).Encode(map[string]any{"ops": ops, "commit": terminal})
+	case "/xrpc/com.atproto.space.getLatestCommit":
+		terminal, err := f.initial.commit(ref, did, f.initialRev)
+		if err != nil {
+			f.fail(w, err)
+			return
+		}
+		if len(updates) > 0 {
+			terminal = updates[len(updates)-1].commit
+		}
+		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
+		_ = json.NewEncoder(w).Encode(map[string]any{"commit": terminal})
+	case "/xrpc/com.atproto.space.getRecord":
+		collection, rkey := r.URL.Query().Get("collection"), r.URL.Query().Get("rkey")
+		for i, record := range f.initial.records {
+			if record.collection.String() != collection || record.rkey.String() != rkey {
+				continue
+			}
+			data, recordCID := record.data, f.initial.cids[i]
+			if i == 0 && len(updates) > 0 {
+				last := updates[len(updates)-1]
+				data, recordCID = last.data, last.cid
+			}
+			value, err := atdata.UnmarshalCBOR(data)
+			if err != nil {
+				f.fail(w, err)
+				return
+			}
+			uri := syntax.NewSpaceURI(ref, did, record.collection, record.rkey)
+			f.host.setMAC(w, r, "atproto-space-record", fixtureRecordContext(uri, recordCID))
+			_ = json.NewEncoder(w).Encode(map[string]any{"uri": uri.String(), "cid": recordCID.String(), "value": value})
+			return
+		}
+		http.NotFound(w, r)
 	default:
 		f.fail(w, fmt.Errorf("unexpected PDS method %s", r.URL.Path))
 	}
@@ -1109,7 +1142,7 @@ func loadEventually(t *testing.T, ctx context.Context, timeout time.Duration, wh
 }
 
 func loadPostNotification(ctx context.Context, client *http.Client, address string, ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, digest [32]byte, token string) error {
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev.String(), Hash: digest[:]})
+	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev.String(), Data: digest[:]})
 	if err != nil {
 		return err
 	}
@@ -1190,9 +1223,6 @@ func (f *loadFixture) update(number int) (*loadUpdate, error) {
 	u := &loadUpdate{repo: repo, number: number, rev: syntax.NewTIDFromInteger(uint64(10_000 + number)), data: data, raw: raw, cid: c, hash: hash.Sum256()}
 	u.commit, err = spaces.NewCommit(u.hash, u.rev, loadRef(repo/loadWriters), loadDID(repo))
 	if err != nil {
-		return nil, err
-	}
-	if err := u.commit.Sign(loadRef(repo/loadWriters), loadDID(repo), f.signer); err != nil {
 		return nil, err
 	}
 	return u, nil

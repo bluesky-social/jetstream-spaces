@@ -4,6 +4,7 @@ package spacesync
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -24,13 +25,18 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/identitycache"
 	"github.com/bluesky-social/space-sync/internal/localnet"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 type Options struct {
-	Directory                                    identity.Directory
-	Authorization                                AuthorizationSource
+	// Directory resolves identities. If nil, New uses a bounded source-owned cache.
+	// An injected caching directory must fence pre-purge work: later lookups must
+	// neither join that work nor observe cache entries it publishes after Purge.
+	Directory     identity.Directory
+	Authorization AuthorizationSource
+	// Client, when injected, must use the same Directory for identity resolution.
 	Client                                       *spaces.Client
 	AppURL, Service, PublicJetstreamURL, DataDir string
 	ReconcileInterval                            time.Duration
@@ -81,6 +87,7 @@ type Manager struct {
 	proofs                          usedProofs
 	state                           *archive.State
 	sink                            *archive.Sink
+	archiveID                       string
 	workers                         map[syntax.SpaceRef]*worker
 	knownSpaces                     map[syntax.SpaceRef]bool
 	deletedSpaces                   map[syntax.SpaceRef]bool
@@ -134,7 +141,12 @@ func New(opts Options) (*Manager, error) {
 		}
 	}
 	if opts.Directory == nil {
-		opts.Directory = identity.DefaultDirectory()
+		directory := identitycache.NewDefaultDirectory(250_000)
+		base := directory.Inner.(*identity.BaseDirectory)
+		client := DefaultHTTPClient(opts.AllowLoopback)
+		base.HTTPClient = *client
+		base.PLCClient = client
+		opts.Directory = directory
 	}
 	if opts.Client == nil {
 		opts.Client = spaces.NewClient(spaces.ClientOptions{Directory: opts.Directory, HTTPClient: DefaultHTTPClient(opts.AllowLoopback)})
@@ -224,6 +236,22 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if state == nil {
 		return errors.New("archive source state is required")
 	}
+	archiveID, exists, err := state.GetDurable([]byte("source/archiveId"))
+	if err != nil {
+		return err
+	}
+	if !exists {
+		archiveID = []byte(rand.Text())
+		if err := state.Journal([]archive.Mutation{{Key: []byte("source/archiveId"), Value: archiveID}}); err != nil {
+			return err
+		}
+	}
+	if len(archiveID) == 0 {
+		return errors.New("invalid durable archive identity")
+	}
+	m.mu.Lock()
+	m.archiveID = string(archiveID)
+	m.mu.Unlock()
 	m.log.Info("source starting",
 		"app_url", m.opts.AppURL,
 		"data_dir", m.opts.DataDir,
@@ -406,6 +434,7 @@ func (m *Manager) ensureWorker(ref syntax.SpaceRef) *worker {
 	ctx, cancel := context.WithCancel(ctx)
 	w := &worker{manager: m, ref: ref, ctx: ctx, cancel: cancel, authorization: "pending"}
 	m.workers[ref] = w
+	m.setCompleteLocked(ref, false)
 	return w
 }
 
@@ -1024,8 +1053,9 @@ func (m *Manager) statusPage(after string, limit int) *spacesyncapi.SpacesyncGet
 	}
 	out := &spacesyncapi.SpacesyncGetStatus_Output{
 		Phase: m.phase, Error: optionalString(m.globalError), KnownSpaces: int64(len(refs)), CompletedSpaces: completed,
-		Sources: make([]spacesyncapi.SpacesyncGetStatus_Source, 0, end-start),
-		Account: spacesyncapi.SpacesyncGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
+		ArchiveId: optionalString(m.archiveID),
+		Sources:   make([]spacesyncapi.SpacesyncGetStatus_Source, 0, end-start),
+		Account:   spacesyncapi.SpacesyncGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
 	for _, ref := range refs[start:end] {
 		state := "idle"
@@ -1044,7 +1074,12 @@ func (m *Manager) statusPage(after string, limit int) *spacesyncapi.SpacesyncGet
 			}
 			w.mu.Unlock()
 		}
-		out.Sources = append(out.Sources, spacesyncapi.SpacesyncGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry})
+		source := spacesyncapi.SpacesyncGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
+		if w := m.workers[ref]; !m.opts.RelayOnly && !m.deletedSpaces[ref] && w != nil && w.ctx.Err() == nil && w.initialImportToken != "" {
+			source.InitialImportToken = optionalString(w.initialImportToken)
+			source.InitialImportThrough = new(fmt.Sprint(w.initialImportThrough))
+		}
+		out.Sources = append(out.Sources, source)
 	}
 	if end < len(refs) && end > start {
 		out.Cursor = optionalString(encoded(refs[end-1].String()))

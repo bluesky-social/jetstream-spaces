@@ -33,7 +33,10 @@ type Client struct {
 // amortizes per-event overhead (notably cursor persistence): handle the whole
 // batch, then save LastCursor to your database of choice once.
 type Batch struct {
-	events []Event
+	events      []Event
+	throughSeq  uint64
+	hasProgress bool
+	caughtUp    bool
 }
 
 // Events returns the events in this batch. The slice is owned by the caller
@@ -53,6 +56,20 @@ func (b *Batch) LastCursor() uint64 {
 	return max
 }
 
+// Progress returns the inclusive sequence through which this subscription has
+// successfully scanned and delivered every matching event. Presence is explicit:
+// (0, true) certifies an empty prefix; false makes no coverage statement.
+// Progress-only batches have no Events and LastCursor is zero. Commit preceding
+// events before persisting coverage. Coverage is relative to this subscription's
+// filters and starting cursor, not a statement about an unrequested earlier range.
+func (b *Batch) Progress() (uint64, bool) { return b.throughSeq, b.hasProgress }
+
+// CaughtUp reports whether this progress certificate has reached the finite
+// live-edge target pinned when its current connection started. Sealed-page
+// coverage and batches without progress always return false. It is not a claim
+// that no writes have happened since that target was captured.
+func (b *Batch) CaughtUp() bool { return b.hasProgress && b.caughtUp }
+
 // Stats is a point-in-time snapshot of replay-loop progress, returned by
 // Client.Stats. The Jetstream client library has no metrics registry, so this
 // accessor is how a caller observes how far a replay has progressed and the
@@ -70,8 +87,8 @@ type Stats struct {
 	// download before cutover. Zero once the sweep has consumed the archive.
 	ResidualGap uint64
 	// LiveConnected is true only while a successfully negotiated live connection
-	// is open. On a replay client it also proves the sealed sweep reached cutover,
-	// even when an empty archive and a quiet live tail have delivered no events.
+	// is open. It does not prove that its active backlog has been scanned or that
+	// preceding event callbacks have committed; use WithProgress for coverage.
 	LiveConnected bool
 }
 

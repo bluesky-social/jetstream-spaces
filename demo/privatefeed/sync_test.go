@@ -716,7 +716,7 @@ func TestSyncAttestationConfidentialSignatureAudienceFreshness(t *testing.T) {
 		}, jwt.WithValidMethods([]string{"ES256"}),
 			jwt.WithIssuer(metadata.ClientID),
 			jwt.WithSubject(metadata.ClientID),
-			jwt.WithAudience(syncTestOwner+"#atproto_space_host"),
+			jwt.WithAudience(syncTestOwner+"#atproto_pds"),
 			jwt.WithExpirationRequired(),
 			jwt.WithIssuedAt())
 		if err != nil || !token.Valid {

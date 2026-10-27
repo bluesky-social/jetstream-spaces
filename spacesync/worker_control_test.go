@@ -32,7 +32,7 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := func(author syntax.DID, rev uint64, hash byte) atproto.SpaceListRepos_Repo {
-		return atproto.SpaceListRepos_Repo{Did: author.String(), RepoRev: syntax.NewTIDFromInteger(rev).String(), SpaceRev: syntax.NewTIDFromInteger(rev).String(), Hash: bytes.Repeat([]byte{hash}, 32)}
+		return atproto.SpaceListRepos_Repo{Did: author.String(), RepoRev: syntax.NewTIDFromInteger(rev).String(), SpaceRev: syntax.NewTIDFromInteger(rev).String(), Data: bytes.Repeat([]byte{hash}, 32)}
 	}
 	var requests atomic.Int32
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,12 +62,12 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 	}))
 	defer authority.Close()
 	worker := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
-	worker.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}})
+	worker.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
 	inventory, err := worker.inventory(context.Background())
 	if err != nil || len(inventory) != 2 || requests.Load() != 3 {
 		t.Fatalf("opaque inventory did not reach clean EOF: repos=%d requests=%d err=%v", len(inventory), requests.Load(), err)
 	}
-	if got := inventory[did]; got.SpaceRev != syntax.NewTIDFromInteger(200) || got.RepoRev != syntax.NewTIDFromInteger(200) || got.Hash != [32]byte(bytes.Repeat([]byte{2}, 32)) {
+	if got := inventory[did]; got.SpaceRev != syntax.NewTIDFromInteger(200) || got.RepoRev != syntax.NewTIDFromInteger(200) || got.Data != [32]byte(bytes.Repeat([]byte{2}, 32)) {
 		t.Fatalf("later stale discovery replaced newer writer state: %+v", got)
 	}
 	if got := inventory[other]; got.Author != other || got.SpaceRev != syntax.NewTIDFromInteger(300) {
@@ -111,7 +111,7 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 				}
 			}))
 			t.Cleanup(authority.Close)
-			worker.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}})
+			worker.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
 			var runtime *archive.Runtime
 			_, sink, stop := launchWithdrawalRuntime(t, ctx, worker.manager.opts.DataDir, nil, testSource{
 				start:     func(state *archive.State) error { worker.manager.state = state; return nil },
@@ -219,6 +219,13 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/xrpc/com.atproto.space.getSpaceCredential":
+			var input atproto.SpaceGetSpaceCredential_Input
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.DelegationToken == nil || input.CredentialKid == "" {
+				t.Errorf("invalid renewal credential body: %+v %v", input, err)
+			}
+			if r.Header.Get("Authorization") != "" || r.Header.Get("Signature") != "" || r.Header.Get("Signature-Input") != "" {
+				t.Error("credential issuance used HTTP authentication")
+			}
 			call := exchanges.Add(1)
 			if call > int32(len(issued)) {
 				t.Error("registration retry unnecessarily exchanged a credential")
@@ -251,7 +258,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	}))
 	defer authority.Close()
 	directory := identity.NewMockDirectory()
-	directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}})
+	directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
 	m, err := New(Options{Directory: directory, Authorization: provider, Client: spaces.NewClient(spaces.ClientOptions{Directory: directory, HTTPClient: DefaultHTTPClient(true)}), AppURL: authority.URL, Service: service, PublicJetstreamURL: authority.URL, DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +323,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	if _, err := fresh.ListRepos(freshCtx, spaces.ListReposOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if oldAuthorization, newAuthorization := <-authorizations, <-authorizations; oldAuthorization != "Atproto-Space "+issued[0] || newAuthorization != "Atproto-Space "+issued[1] {
+	if oldAuthorization, newAuthorization := <-authorizations, <-authorizations; oldAuthorization != "Atproto-Space-Credential "+issued[0] || newAuthorization != "Atproto-Space-Credential "+issued[1] {
 		t.Fatal("renewal mutated in-flight credential")
 	}
 	if delegationCalls.Load() != 2 || exchanges.Load() != 2 || registrations.Load() != 3 {
@@ -433,7 +440,7 @@ func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *t
 			if _, present := request.URL.Query()["cursor"]; present {
 				t.Error("initial full inventory used an incremental cursor")
 			}
-			_ = json.NewEncoder(response).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{{Did: did.String(), RepoRev: head.Rev, SpaceRev: spaceRev, Hash: head.Hash[:]}}})
+			_ = json.NewEncoder(response).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{{Did: did.String(), RepoRev: head.Rev, SpaceRev: spaceRev, Data: head.Hash[:]}}})
 		case 2:
 			if request.URL.Query().Get("cursor") != spaceRev {
 				t.Error("incremental inventory did not resume its processed spaceRev")
@@ -450,7 +457,7 @@ func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *t
 		}
 	}))
 	defer authority.Close()
-	w.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_space_host": {Type: "AtprotoSpaceHost", URL: authority.URL}}})
+	w.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
 	if err := w.reconcile(ctx, sink); err != nil {
 		t.Fatal(err)
 	}
