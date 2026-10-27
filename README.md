@@ -61,7 +61,7 @@ The Nix shell includes the development tools. Run the tests from the repository 
 go test -race ./...
 ```
 
-The [workflow](.github/workflows/ci.yml) lists the other commands that run on code changes.
+The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `staticcheck ./...` and `actionlint` before pushing.
 
 The Indigo dependency in `go.mod` is pinned to commit `803adb37d550` from the [`identity-cache-sizing` branch](https://github.com/bluesky-social/indigo/tree/identity-cache-sizing).
 

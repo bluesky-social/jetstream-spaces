@@ -17,7 +17,7 @@ import (
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
-var errArchiveStarting = errors.New("Space Sync has not published its archive identity")
+var errArchiveStarting = errors.New("space sync has not published its archive identity")
 var errArchiveChanged = errors.New("the saved projection belongs to a different archive; restore the matching app and archive data")
 
 type importProof struct {
@@ -66,7 +66,7 @@ func (a *App) fetchImportStatus(ctx context.Context) (string, []importProof, err
 				}
 			}
 			if limited.N == 0 {
-				err = errors.New("Space Sync status response is too large")
+				err = errors.New("space sync status response is too large")
 			}
 		}()
 		if err != nil {

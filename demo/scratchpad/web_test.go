@@ -69,12 +69,12 @@ func verifyFixtureSignature(request *http.Request, key *atcrypto.PublicKeyP256, 
 	if err != nil || len(signature) != 64 {
 		return errors.New("invalid signature encoding")
 	}
-	x, y := elliptic.UnmarshalCompressed(elliptic.P256(), key.Bytes())
-	if x == nil {
+	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key.UncompressedBytes())
+	if err != nil {
 		return errors.New("invalid P-256 public key")
 	}
 	digest := sha256.Sum256([]byte(base))
-	if !ecdsa.Verify(&ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])) {
+	if !ecdsa.Verify(public, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])) {
 		return errors.New("invalid bound signature")
 	}
 	return nil
@@ -132,11 +132,11 @@ func (p *notePDS) serve(w http.ResponseWriter, r *http.Request) {
 		const params = `("authorization" "atproto-space-audience");tag="atproto-space-credential"`
 		base := "\"authorization\": Atproto-Space-Credential " + token + "\n\"atproto-space-audience\": " + testOwner + "\n\"@signature-params\": " + params
 		if key == nil || r.Header.Get("Atproto-Space-Audience") != testOwner || r.Header.Get("Signature-Input") != "atproto-space-credential="+params || verifyFixtureSignature(r, key, base) != nil {
-			http.Error(w, "unauthorized", 401)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		if r.URL.Query().Get("space") != testSpace || r.URL.Query().Get("repo") != testOwner || !found {
-			http.Error(w, "wrong reference", 404)
+			http.Error(w, "wrong reference", http.StatusNotFound)
 			return
 		}
 		p.downloads.Add(1)
@@ -148,30 +148,30 @@ func (p *notePDS) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("Authorization") != "DPoP saved-access" || r.Header.Get("DPoP") == "" {
-		http.Error(w, "unauthorized", 401)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	switch r.URL.Path {
 	case "/xrpc/com.atproto.space.getDelegationToken":
 		if r.URL.Query().Get("space") != testSpace {
-			http.Error(w, "wrong space", 403)
+			http.Error(w, "wrong space", http.StatusForbidden)
 			return
 		}
 		_, _ = io.WriteString(w, `{"token":"viewer-delegation"}`)
 	case "/xrpc/com.atproto.repo.uploadBlob":
 		if r.Header.Get("Content-Type") != "text/plain" {
-			http.Error(w, "wrong type", 400)
+			http.Error(w, "wrong type", http.StatusBadRequest)
 			return
 		}
 		data, err := io.ReadAll(io.LimitReader(r.Body, maxNoteBytes+1))
 		if err != nil || len(data) > maxNoteBytes {
-			http.Error(w, "invalid data", 400)
+			http.Error(w, "invalid data", http.StatusBadRequest)
 			return
 		}
 		c, err := (cid.Prefix{Version: 1, Codec: cid.Raw, MhType: multihash.SHA2_256, MhLength: 32}).Sum(data)
 		if err != nil {
 			p.t.Error(err)
-			http.Error(w, "hash failed", 500)
+			http.Error(w, "hash failed", http.StatusInternalServerError)
 			return
 		}
 		p.mu.Lock()
@@ -185,23 +185,23 @@ func (p *notePDS) serve(w http.ResponseWriter, r *http.Request) {
 			Record                        json.RawMessage
 		}
 		if json.NewDecoder(r.Body).Decode(&input) != nil || input.Space != testSpace || input.Repo != testOwner || input.Collection != testCollection || input.Rkey != noteKey {
-			http.Error(w, "wrong note", 400)
+			http.Error(w, "wrong note", http.StatusBadRequest)
 			return
 		}
 		value, err := atdata.UnmarshalJSON(input.Record)
 		if err != nil {
-			http.Error(w, "bad record", 400)
+			http.Error(w, "bad record", http.StatusBadRequest)
 			return
 		}
 		raw, err := atdata.MarshalCBOR(value)
 		if err != nil {
-			http.Error(w, "bad record", 400)
+			http.Error(w, "bad record", http.StatusBadRequest)
 			return
 		}
 		c, err := (cid.Prefix{Version: 1, Codec: cid.DagCBOR, MhType: multihash.SHA2_256, MhLength: 32}).Sum(raw)
 		if err != nil {
 			p.t.Error(err)
-			http.Error(w, "hash failed", 500)
+			http.Error(w, "hash failed", http.StatusInternalServerError)
 			return
 		}
 		p.mu.Lock()
@@ -211,7 +211,7 @@ func (p *notePDS) serve(w http.ResponseWriter, r *http.Request) {
 	case "/xrpc/com.atproto.space.deleteRecord":
 		var input struct{ Space, Repo, Collection, Rkey string }
 		if json.NewDecoder(r.Body).Decode(&input) != nil || input.Space != testSpace || input.Repo != testOwner || input.Collection != testCollection || input.Rkey != noteKey {
-			http.Error(w, "wrong note", 400)
+			http.Error(w, "wrong note", http.StatusBadRequest)
 			return
 		}
 		p.mu.Lock()

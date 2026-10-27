@@ -55,11 +55,6 @@ type putMemberInput struct {
 	Write bool   `json:"write"`
 }
 
-type removeMemberInput struct {
-	Space string `json:"space"`
-	DID   string `json:"did"`
-}
-
 // nativeRPC preserves the OAuth SDK's authenticated transport, while bounding
 // draft API responses. It never retries a mutation after an uncertain outcome.
 func nativeRPC(ctx context.Context, api *atclient.APIClient, endpoint string, params url.Values, input, output any) error {
