@@ -129,7 +129,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer response.Body.Close()
+			defer func() { _ = response.Body.Close() }()
 			var result struct{ Error, Message string }
 			if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 				t.Fatal(err)
@@ -153,7 +153,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	if err != nil || response.StatusCode != 204 || len(body) != 0 {
 		t.Fatalf("valid notification contract: HTTP %d body=%q err=%v", response.StatusCode, body, err)
@@ -182,7 +182,7 @@ func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	var status struct {
 		Phase, Error string
 		Known        int `json:"knownSpaces"`
@@ -224,7 +224,7 @@ func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		response.Body.Close()
+		_ = response.Body.Close()
 		if response.StatusCode != scenario.status || response.Header.Get("Allow") != scenario.allow {
 			t.Fatalf("status request contract: HTTP %d headers=%v", response.StatusCode, response.Header)
 		}
@@ -258,7 +258,7 @@ func TestAnonymousEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response.Body.Close()
+		_ = response.Body.Close()
 		if response.StatusCode != http.StatusNoContent {
 			t.Fatalf("anonymous enrollment hint: HTTP %d", response.StatusCode)
 		}
@@ -280,7 +280,7 @@ func TestAnonymousEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	var rejection struct{ Error string }
 	if err := json.NewDecoder(response.Body).Decode(&rejection); err != nil {
 		t.Fatal(err)

@@ -44,7 +44,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		}
 		runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: source, LogOutput: io.Discard, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second})
 		if err != nil {
-			listener.Close()
+			_ = listener.Close()
 			t.Fatal(err)
 		}
 		runCtx, stop := context.WithCancel(ctx)
@@ -224,7 +224,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response.Body.Close()
+		_ = response.Body.Close()
 		if response.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("accepted/pending purge served payload: HTTP %d", response.StatusCode)
 		}
@@ -309,14 +309,14 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		var accounts []jetstream.Account
 		for batch, err := range replay.Events(ctx) {
 			if err != nil {
-				replay.Close()
+				_ = replay.Close()
 				t.Fatal(err)
 			}
 			for _, event := range batch.Events() {
 				accounts = append(accounts, *event.Account)
 			}
 		}
-		replay.Close()
+		_ = replay.Close()
 		if len(accounts) != 2 || accounts[0] != *suspension.Account || accounts[1] != account {
 			t.Fatalf("purge lost original public account history at %s: %+v", endpoint, accounts)
 		}

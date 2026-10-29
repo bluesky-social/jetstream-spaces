@@ -42,7 +42,7 @@ func configureOAuthClient(ctx context.Context, store *Store, cfg Config) (*oauth
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 
 	savedMode, err := readClientModeSetting(ctx, tx, oauthClientModeSetting)
 	if err != nil {

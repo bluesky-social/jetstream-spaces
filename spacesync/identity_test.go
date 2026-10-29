@@ -14,7 +14,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/internal/identitycache"
+	"github.com/bluesky-social/space-sync/identitycache"
 )
 
 func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
@@ -32,7 +32,9 @@ func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
 		if r.URL.Path != "/xrpc/com.atproto.space.listRepos" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String() {
 			t.Error("current authority request lost protocol audience")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"repos": []any{}})
+		if err := json.NewEncoder(w).Encode(map[string]any{"repos": []any{}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer current.Close()
 	setAuthority := func(host string) {
@@ -42,7 +44,9 @@ func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
 		oldCalls.Add(1)
 		setAuthority(current.URL)
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{"error": "SpaceDeleted", "message": "Old hosting endpoint no longer has this namespace"})
+		if err := json.NewEncoder(w).Encode(map[string]any{"error": "SpaceDeleted", "message": "Old hosting endpoint no longer has this namespace"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer old.Close()
 	setAuthority(old.URL)
@@ -100,7 +104,9 @@ func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
 			var oldCalls, currentCalls atomic.Int32
 			old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				oldCalls.Add(1)
-				json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"})
+				if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"}); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer old.Close()
 			current := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +114,9 @@ func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
 				if r.URL.Path != "/xrpc/com.atproto.sync.getRepoStatus" || r.URL.Query().Get("did") != did.String() {
 					t.Error("migration check lost current account identity")
 				}
-				json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": true})
+				if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": true}); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer current.Close()
 			inner := identity.NewMockDirectory()
@@ -171,7 +179,9 @@ func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
 		if r.URL.Path != "/xrpc/com.atproto.space.listRepos" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String() {
 			t.Error("current authority retry lost original space audience")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"repos": []any{}})
+		if err := json.NewEncoder(w).Encode(map[string]any{"repos": []any{}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer current.Close()
 	setAuthority := func(host string) {
@@ -207,7 +217,9 @@ func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
 			setAuthority(current.URL)
 		}
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]any{"error": "SpaceDeleted", "message": "Obsolete authority host"})
+		if err := json.NewEncoder(w).Encode(map[string]any{"error": "SpaceDeleted", "message": "Obsolete authority host"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer old.Close()
 	setAuthority(old.URL)

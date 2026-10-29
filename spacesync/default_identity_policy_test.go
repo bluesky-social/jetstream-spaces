@@ -14,7 +14,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/internal/identitycache"
+	"github.com/bluesky-social/space-sync/identitycache"
 )
 
 const defaultPolicyDID = syntax.DID("did:plc:abcdefghijklmnopqrstuvwx")
@@ -51,7 +51,7 @@ func defaultPolicyRequest(t *testing.T, manager *Manager, base *identity.BaseDir
 	}
 	response, err := base.HTTPClient.Do(req)
 	if response != nil {
-		response.Body.Close()
+		_ = response.Body.Close()
 	}
 	return err
 }

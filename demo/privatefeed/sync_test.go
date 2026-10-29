@@ -34,7 +34,11 @@ func syncTestApp(t *testing.T) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := initProjection(t.Context(), store, "http://127.0.0.1:3002"); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +304,11 @@ func TestProjectionInterruptedRebuildStaysPausedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	app.store = store
 	if err := initProjection(t.Context(), store, "archive-b"); err == nil {
 		t.Fatal("checkpoint accepted a different archive")
@@ -471,7 +479,11 @@ func TestProjectionNormalizesTimestampOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	want := []string{"exact", "fraction", "later"}
 	index := 0
 	for rows.Next() {

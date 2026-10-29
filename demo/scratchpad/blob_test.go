@@ -61,7 +61,11 @@ func TestStaleGrantGenerationCannotReadOrDeleteReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	store := &Store{DB: db}
 	if err := initAuthStore(ctx, store); err != nil {

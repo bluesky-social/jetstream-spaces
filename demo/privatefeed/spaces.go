@@ -103,7 +103,7 @@ func nativeRPC(ctx context.Context, api *atclient.APIClient, endpoint string, pa
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
 		return err

@@ -142,7 +142,11 @@ func TestAuthConsentSurvivesRestartAndBrowserExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := initAuthStore(ctx, reopened); err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +530,9 @@ func TestAuthScopeRejectionDoesNotExchangeTokensOrExposeCallbackData(t *testing.
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(response.Body)
-	response.Body.Close()
+	if closeErr := response.Body.Close(); closeErr != nil {
+		t.Error(closeErr)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,8 +874,8 @@ func TestAuthSlowRevocationDoesNotBlockAnotherAccountsLogout(t *testing.T) {
 				done <- result{err: err}
 				return
 			}
-			response.Body.Close()
-			done <- result{status: response.StatusCode}
+			closeErr := response.Body.Close()
+			done <- result{status: response.StatusCode, err: closeErr}
 		}()
 		return done
 	}

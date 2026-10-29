@@ -31,17 +31,27 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 	}
 	// A valid record key named "head" must never be mistaken for source metadata.
 	carData, rev := snapshotFixture(t, ref, did, signer, []fixtureRecord{{"com.example.record", "head", data}})
-	writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(carData) }))
+	writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(carData); err != nil {
+			t.Error(err)
+		}
+	}))
 	service := "did:web:app.example#space-sync"
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new(service), Spaces: []string{}, Revision: "2"})
+		if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new(service), Spaces: []string{}, Revision: "2"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer app.Close()
 	restarted, err := New(Options{Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restarted.Close()
+	defer func() {
+		if err := restarted.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	source := testSource{start: func(state *archive.State) error { writer.manager.state = state; restarted.state = state; return nil }, bootstrap: func(ctx context.Context, sink *archive.Sink) error {
 		if err := writer.refresh(ctx, sink, did, nil); err != nil {
 			return err
@@ -75,14 +85,20 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 	}
 	runtime, err := archive.New(archive.Config{DataDir: writer.manager.opts.DataDir, Listener: listener, Upstream: source, ShutdownTimeout: 5 * time.Second})
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- runtime.Run(ctx) }()
-	defer func() { cancel(); runtime.Close(); <-done }()
+	defer func() {
+		cancel()
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+		<-done
+	}()
 	if err := runtime.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +106,7 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	found := false
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

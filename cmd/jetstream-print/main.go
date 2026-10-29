@@ -45,7 +45,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	output := bufio.NewWriterSize(os.Stdout, 64*1024)
 	encoder := json.NewEncoder(output)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -191,7 +192,11 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		webError(w, "This sign-in expired or belongs to another browser. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
-	defer a.store.DeleteAuthRequestInfo(ctx, state)
+	defer func() {
+		if err := a.store.DeleteAuthRequestInfo(ctx, state); err != nil {
+			slog.Error("could not delete completed sign-in request", "err", err)
+		}
+	}()
 	a.setAuthCookie(w, oauthCookieName, "", 0)
 	data, err := a.oauth.ProcessCallback(ctx, params)
 	if err != nil {

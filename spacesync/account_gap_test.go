@@ -21,7 +21,7 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	"github.com/bluesky-social/space-sync/internal/identitycache"
+	"github.com/bluesky-social/space-sync/identitycache"
 	"github.com/coder/websocket"
 )
 
@@ -121,7 +121,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			liveCaptured.Store(true)
 			for i, did := range []syntax.DID{migrated, unrelated} {
 				account := jetstream.Account{DID: did.String(), Active: did != unrelated, Status: "", Seq: int64(900 + i), Time: "2026-10-08T00:00:00Z"}

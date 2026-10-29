@@ -37,7 +37,7 @@ func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			frame := []byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#account","seq":7,"did":"` + did + `","time":"2026-10-08T12:00:00Z","account":{"seq":701,"did":"` + did + `","time":"2026-10-08T11:59:59Z","active":true}}}`)
 			if err := conn.Write(r.Context(), websocket.MessageText, frame); err != nil {
 				return
@@ -133,7 +133,7 @@ func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T)
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			for {
 				select {
 				case frame := <-frames:

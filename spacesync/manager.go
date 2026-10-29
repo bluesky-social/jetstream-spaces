@@ -25,8 +25,8 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/internal/identitycache"
-	"github.com/bluesky-social/space-sync/internal/localnet"
+	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

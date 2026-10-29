@@ -355,7 +355,12 @@ func TestNotePDSRequiresTaggedBoundBlobSignatures(t *testing.T) {
 		original := app.client.Transport
 		app.client.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/xrpc/com.atproto.space.getSpaceCredential" {
-				defer r.Body.Close()
+				bodyToClose := r.Body
+				defer func() {
+					if err := bodyToClose.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
 				var body map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					return nil, err

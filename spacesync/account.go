@@ -226,7 +226,7 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 			}
 			m.signal()
 		}
-		client.Close()
+		_ = client.Close() // The finished subscription is being discarded.
 		m.mu.Lock()
 		if m.accountClient == client {
 			m.accountClient = nil

@@ -71,7 +71,9 @@ func projectionArchiveRuntime(t *testing.T, ctx context.Context, initial ...segm
 	}
 	runtime, err := archive.New(archive.Config{DataDir: t.TempDir(), Listener: listener, Upstream: source, LogOutput: io.Discard, ShutdownTimeout: 3 * time.Second, DurabilityInterval: 10 * time.Millisecond, MaxEventsPerBlock: 2, MaxSegmentBytes: 1 << 30})
 	if err != nil {
-		listener.Close()
+		if closeErr := listener.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		t.Fatal(err)
 	}
 	runtimeCtx, stopRuntime := context.WithCancel(ctx)
@@ -161,7 +163,11 @@ func TestProjectionRealArchiveRecoversAfterRestartWhileInactive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	app.store = store
 	if err := initProjection(ctx, store, sourceURL); err != nil {
 		t.Fatal(err)
@@ -216,7 +222,11 @@ func TestProjectionRealArchiveRebuildIncludesUnsealedLiveChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := initProjection(ctx, store, server.URL); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +288,11 @@ func TestProjectionRealArchiveRebuildIncludesUnsealedLiveChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sealed.Close()
+	defer func() {
+		if err := sealed.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	for _, err := range sealed.Events(ctx) {
 		if err != nil {
 			t.Fatal(err)

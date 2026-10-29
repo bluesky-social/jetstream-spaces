@@ -70,18 +70,6 @@
             doCheck = false;
             ldflags = [ "-s" "-w" ];
           };
-          staticcheck = buildGoModule {
-            pname = "staticcheck";
-            version = "2026.2.2";
-            src = pkgs.fetchFromGitHub {
-              owner = "dominikh";
-              repo = "go-tools";
-              rev = "2026.2.2";
-              hash = "sha256-nmcXIQf9Mws4CMQDKQ1NUYHLYkm+ggSnh5sDiuvdnK4=";
-            };
-            vendorHash = "sha256-YC+DQZ3xjLGzhUXq/KBYhi1PGE63hBFaFor+XUZE1Ng=";
-            subPackages = [ "cmd/staticcheck" ];
-          };
           modernize = buildGoModule {
             pname = "modernize";
             version = "0.23.0";
@@ -108,7 +96,6 @@
               pkgs.jq
               pkgs.python3
               golangci-lint
-              staticcheck
               pkgs.actionlint
               pkgs.gotestsum
               govulncheck
@@ -124,7 +111,7 @@
               case $- in
                 *i*)
                   echo "space-sync dev shell: Go ${goVersion} ($(go version))"
-                  echo "tools: just $(just --version | awk '{print $2}'), golangci-lint 2.14.0, staticcheck 2026.2.2, actionlint 1.7.12, gotestsum 1.13.0, govulncheck 1.9.0, modernize 0.23.0"
+                  echo "tools: just $(just --version | awk '{print $2}'), golangci-lint 2.14.0, actionlint 1.7.12, gotestsum 1.13.0, govulncheck 1.9.0, modernize 0.23.0"
                   ;;
               esac
             '';

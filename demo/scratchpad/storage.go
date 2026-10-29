@@ -98,7 +98,7 @@ func (s *Store) bindConfig(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	for key, value := range map[string]string{
 		"pds_url": cfg.PDSURL, "public_url": cfg.PublicURL,
 		"space_type": cfg.SpaceType, "note_collection": cfg.Collection,
@@ -139,7 +139,7 @@ func (s *Store) registerSpace(ctx context.Context, space ManagedSpace) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var owner string
 	err = tx.QueryRowContext(ctx, "SELECT owner FROM spaces WHERE space=?", space.Space).Scan(&owner)
 	if err == nil {

@@ -126,7 +126,7 @@ func deactivationDownload(t *testing.T, ctx context.Context, runtime *archive.Ru
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func deactivationDownloadSegment(t *testing.T, ctx context.Context, runtime *arc
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	var blocks [][]segment.Event
 	for i := range reader.Blocks() {
 		rows, err := reader.DecodeBlock(i)
@@ -264,7 +264,7 @@ func deactivationLiveThrough(t *testing.T, ctx context.Context, runtime *archive
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var rows []jetstream.Event
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

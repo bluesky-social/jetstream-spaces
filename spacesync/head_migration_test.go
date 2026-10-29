@@ -66,7 +66,7 @@ func assertMigrationReplay(t *testing.T, ctx context.Context, host string, want 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	count := 0
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

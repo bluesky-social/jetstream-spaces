@@ -75,7 +75,9 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 						// the durable hint or publish a tentative record.
 						payload = append(bytes.Clone(payload), 0x80)
 					}
-					response.Write(payload)
+					if _, err := response.Write(payload); err != nil {
+						t.Error(err)
+					}
 				case "/xrpc/com.atproto.space.listRepoOps":
 					op := map[string]any{"rev": rev.String(), "collection": collection.String(), "rkey": "same", "prev": initialCID.String(), "cid": finalCID.String(), "value": map[string]any{"$type": collection.String(), "value": 1}}
 					page := map[string]any{"ops": []any{op}, "commit": terminal}
@@ -106,7 +108,9 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 							}
 						}
 					}
-					json.NewEncoder(response).Encode(page)
+					if err := json.NewEncoder(response).Encode(page); err != nil {
+						t.Error(err)
+					}
 				default:
 					t.Errorf("unexpected source method: %s", request.URL.Path)
 					response.WriteHeader(http.StatusNotFound)
@@ -164,14 +168,20 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 			}
 			runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, LogOutput: io.Discard, ShutdownTimeout: 5 * time.Second})
 			if err != nil {
-				listener.Close()
+				_ = listener.Close()
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- runtime.Run(ctx) }()
-			defer func() { cancel(); runtime.Close(); <-done }()
+			defer func() {
+				cancel()
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+				<-done
+			}()
 			if err := runtime.WaitReady(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -179,7 +189,7 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			found := false
 			for batch, err := range client.Events(ctx) {
 				if err != nil {

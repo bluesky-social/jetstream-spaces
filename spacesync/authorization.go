@@ -15,7 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/internal/localnet"
+	"github.com/bluesky-social/space-sync/localnet"
 )
 
 // AuthorizationRequest describes one attempt to choose an eligible host-app grant.
@@ -120,7 +120,7 @@ func (c *authorizationRPC) LexDo(ctx context.Context, method, encoding, endpoint
 		// Neither transport errors nor arbitrary response text cross this boundary.
 		return &AuthorizationError{State: "providerUnavailable", Err: ctx.Err()}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized {
 		return &AuthorizationError{State: "brokerUnauthorized"}
 	}

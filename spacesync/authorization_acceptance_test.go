@@ -449,7 +449,7 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	}
 	runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: manager, Routes: manager.Routes(), LogOutput: &f.logs, MaxEventsPerBlock: 1})
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -485,7 +485,7 @@ func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Run
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	var status spacesyncapi.SpacesyncGetStatus_Output
 	if response.StatusCode != 200 {
 		t.Fatalf("status HTTP %d", response.StatusCode)

@@ -12,7 +12,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/internal/localnet"
+	"github.com/bluesky-social/space-sync/localnet"
 )
 
 const catalogueBodyLimit = 4 << 20
@@ -52,12 +52,12 @@ func fetchCatalogue(ctx context.Context, appURL string) (catalogue, error) {
 				return catalogue{}, fmt.Errorf("loading app catalogue: %w", err)
 			}
 			if resp.StatusCode == http.StatusBadRequest && cursor != "" {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				restart = true
 				break
 			}
 			if resp.StatusCode != http.StatusOK {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				return catalogue{}, fmt.Errorf("loading app catalogue: HTTP %d", resp.StatusCode)
 			}
 			// Keep the explicit transport so pagination retains strict body and JSON limits.

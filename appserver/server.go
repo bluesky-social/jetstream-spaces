@@ -16,7 +16,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/internal/localnet"
+	"github.com/bluesky-social/space-sync/localnet"
 )
 
 const requestTimeout = 12 * time.Second

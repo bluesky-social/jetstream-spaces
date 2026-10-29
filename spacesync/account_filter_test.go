@@ -34,7 +34,7 @@ func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			frame := []byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#account","seq":8,"did":"` + unrelated + `","time":"2026-10-08T00:00:00Z","account":{"seq":77,"did":"` + unrelated + `","time":"2026-10-08T00:00:00Z","active":false,"status":"deleted"}}}`)
 			if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
 				return
@@ -145,7 +145,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 					if err != nil {
 						return
 					}
-					defer conn.CloseNow()
+					defer func() { _ = conn.CloseNow() }()
 					select {
 					case <-sendAccounts:
 					case <-r.Context().Done():

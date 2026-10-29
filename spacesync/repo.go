@@ -40,8 +40,9 @@ type stagedRepo struct {
 }
 
 func (stage *stagedRepo) close() {
-	stage.file.Close()
-	os.RemoveAll(stage.directory)
+	// Staged payload is disposable; cleanup must still release its account lease.
+	_ = stage.file.Close()
+	_ = os.RemoveAll(stage.directory)
 	if stage.accountManager != nil {
 		stage.accountManager.releaseAccountStage(stage.accountAuthor)
 		stage.accountManager = nil
@@ -66,7 +67,7 @@ func (w *worker) newStage(did syntax.DID) (*stagedRepo, error) {
 	}
 	file, err := os.OpenFile(filepath.Join(directory, "events"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
-		os.RemoveAll(directory)
+		_ = os.RemoveAll(directory) // Preserve the file creation failure.
 		return nil, localFailureOf(err)
 	}
 	w.manager.retainAccountStageLocked(did)

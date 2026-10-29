@@ -27,7 +27,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/internal/localnet"
+	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )
@@ -155,7 +155,9 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 						fixtureMACFault(response, "bad")
 					}
 					response.Header().Set("Content-Type", "application/vnd.atproto.star")
-					response.Write(payload)
+					if _, err := response.Write(payload); err != nil {
+						t.Error(err)
+					}
 				}))
 				stage, err := w.stageSnapshot(context.Background(), did, nil)
 				if failure != "" {
@@ -165,12 +167,14 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 					if !retryableSourceFailure(err) {
 						t.Fatal("untrusted STAR error would terminate the app-wide source instead of retrying")
 					}
-					filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
+					if err := filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
 						if err == nil && entry != nil && !entry.IsDir() {
 							t.Errorf("failed stage retained payload: %s", path)
 						}
 						return err
-					})
+					}); err != nil {
+						t.Fatal(err)
+					}
 					return
 				}
 				if err != nil {
@@ -219,7 +223,9 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 		}
 		switch n {
 		case 1:
-			json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"})
+			if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"}); err != nil {
+				t.Error(err)
+			}
 		case 2:
 			if r.URL.Query().Get("cursor") != "opaque-not-a-revision" {
 				t.Error("cursor was reinterpreted")
@@ -229,7 +235,9 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 			if r.URL.Query().Get("cursor") != "" {
 				t.Error("stale inventory was not discarded")
 			}
-			json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refB}, Revision: "2"})
+			if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refB}, Revision: "2"}); err != nil {
+				t.Error(err)
+			}
 		default:
 			t.Error("unexpected catalogue retry")
 		}
@@ -270,9 +278,13 @@ func TestAccountDeletionRequiresFreshCurrentPDSEvidence(t *testing.T) {
 			t.Error("incorrect current-host status confirmation")
 		}
 		if status.Load() == 1 {
-			json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"})
+			if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"}); err != nil {
+				t.Error(err)
+			}
 		} else {
-			json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deactivated"})
+			if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deactivated"}); err != nil {
+				t.Error(err)
+			}
 		}
 	}))
 	defer server.Close()
@@ -322,7 +334,11 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Close()
+	defer func() {
+		if err := manager.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if requests.Load() != 0 {
 		t.Fatal("constructor performed network work")
 	}
@@ -392,7 +408,11 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 		records[i] = fixtureRecord{"com.example.record", syntax.RecordKey(fmt.Sprintf("r%04d", i)), data}
 	}
 	carData, _ := snapshotFixture(t, ref, did, signer, records)
-	w := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) { response.Write(carData) }))
+	w := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if _, err := response.Write(carData); err != nil {
+			t.Error(err)
+		}
+	}))
 	m := w.manager
 	m.retryAt = make(map[repoID]time.Time)
 	m.completed = make(map[syntax.SpaceRef]bool)
@@ -424,13 +444,19 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	}
 	runtime, err := archive.New(archive.Config{DataDir: m.opts.DataDir, Listener: listener, Upstream: source, MaxEventsPerBlock: 32, ShutdownTimeout: 5 * time.Second})
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	done := make(chan error, 1)
 	go func() { done <- runtime.Run(ctx) }()
-	defer func() { cancel(); runtime.Close(); <-done }()
+	defer func() {
+		cancel()
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+		<-done
+	}()
 	var sink *archive.Sink
 	select {
 	case sink = <-sinks:
@@ -497,7 +523,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatal("accepted deletion did not close serving before producer release")
 	}
@@ -519,7 +545,11 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	}
 	// A producer whose source-generation maps lag durable runtime admission
 	// must also suppress ErrDeletedScope, rather than report a local failure.
-	stale := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) { response.Write(carData) }))
+	stale := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if _, err := response.Write(carData); err != nil {
+			t.Error(err)
+		}
+	}))
 	stale.manager.state = m.state
 	stale.manager.opts.DataDir = m.opts.DataDir
 	if err := stale.refresh(ctx, sink, did, nil); err != nil {
@@ -544,7 +574,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		t.Fatal("canonical marker/purge did not restore serving after expected suppression")
 	}

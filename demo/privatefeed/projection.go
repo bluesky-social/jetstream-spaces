@@ -54,7 +54,7 @@ func initProjection(ctx context.Context, store *Store, source string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var hasRebuild, hasRecovering, hasLifecycle bool
 	for _, column := range []struct {
 		table, name string
@@ -216,13 +216,13 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 				if event.Seq < cursor {
 					stopMonitor()
 					<-monitorDone
-					client.Close()
+					_ = client.Close() // Preserve the archive failure while stopping the client.
 					return errors.New("archive sequence moved backwards")
 				}
 				if err := a.applyProjectionEvent(ctx, event); err != nil {
 					stopMonitor()
 					<-monitorDone
-					client.Close()
+					_ = client.Close() // Preserve the projection failure while stopping the client.
 					return err
 				}
 				cursor = event.Seq
@@ -235,7 +235,7 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 		}
 		stopMonitor()
 		<-monitorDone
-		client.Close()
+		_ = client.Close() // The stream result determines whether to reconnect.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -364,7 +364,7 @@ func (a *App) applyProjectionEvent(ctx context.Context, event jetstream.Event) e
 	if err != nil {
 		return errors.New("cannot begin projection transaction")
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var cursor uint64
 	if err := tx.QueryRowContext(ctx, "SELECT cursor FROM checkpoint WHERE id=1").Scan(&cursor); err != nil {
 		return errors.New("cannot read projection cursor")
@@ -506,7 +506,7 @@ func (a *App) beginProjectionRebuild(ctx context.Context) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var trigger uint64
 	if err := tx.QueryRowContext(ctx, "SELECT rebuild_at FROM checkpoint WHERE id=1").Scan(&trigger); err != nil {
 		return 0, err
@@ -561,7 +561,7 @@ func (a *App) applyRebuildEvent(ctx context.Context, trigger uint64, event jetst
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var current uint64
 	if err := tx.QueryRowContext(ctx, "SELECT rebuild_at FROM checkpoint WHERE id=1").Scan(&current); err != nil {
 		return err
@@ -584,7 +584,7 @@ func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error
 	if err != nil {
 		return errors.New("cannot create history replay client")
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }() // Replay completion or failure determines the result.
 	replayCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	var covered atomic.Uint64
@@ -664,7 +664,7 @@ func (a *App) publishProjectionRebuild(ctx context.Context, trigger, covered uin
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var current, cursor uint64
 	if err := tx.QueryRowContext(ctx, "SELECT rebuild_at,cursor FROM checkpoint WHERE id=1").Scan(&current, &cursor); err != nil {
 		return false, err

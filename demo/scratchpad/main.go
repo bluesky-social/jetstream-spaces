@@ -59,7 +59,11 @@ func runScratchpad(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	defer app.store.Close()
+	defer func() {
+		if err := app.store.Close(); err != nil {
+			slog.Error("could not close app database", "err", err)
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	handler, err := app.Handler()

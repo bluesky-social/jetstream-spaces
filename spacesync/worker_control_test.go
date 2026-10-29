@@ -149,7 +149,7 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			retained, withdrawals := 0, 0
 			for batch, err := range client.Events(ctx) {
 				if err != nil {

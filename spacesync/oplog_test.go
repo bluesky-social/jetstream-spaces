@@ -106,7 +106,9 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 							payload = append(bytes.Clone(payload), 0x80)
 						}
 					}
-					response.Write(payload)
+					if _, err := response.Write(payload); err != nil {
+						t.Error(err)
+					}
 				case "/xrpc/com.atproto.space.listRepoOps":
 					page := pages.Add(1)
 					query := request.URL.Query()
@@ -152,14 +154,18 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 						response.WriteHeader(500)
 						return
 					}
-					json.NewEncoder(response).Encode(payload)
+					if err := json.NewEncoder(response).Encode(payload); err != nil {
+						t.Error(err)
+					}
 				case "/xrpc/com.atproto.space.getRecord":
 					fetchedFinal.Add(1)
 					returnedCID, raw := c3, raw3
 					if mode != "incremental" {
 						returnedCID, raw = c4, raw4
 					}
-					json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw})
+					if err := json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw}); err != nil {
+						t.Error(err)
+					}
 				default:
 					t.Errorf("unexpected source request: %s", request.URL.Path)
 					response.WriteHeader(404)
@@ -220,14 +226,20 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			}
 			runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, ShutdownTimeout: 5 * time.Second})
 			if err != nil {
-				listener.Close()
+				_ = listener.Close()
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- runtime.Run(ctx) }()
-			defer func() { cancel(); runtime.Close(); <-done }()
+			defer func() {
+				cancel()
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+				<-done
+			}()
 			if err := runtime.WaitReady(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +252,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			found := false
 			for batch, err := range client.Events(ctx) {
 				if err != nil {
@@ -325,7 +337,9 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 		switch request.URL.Path {
 		case "/xrpc/com.atproto.space.getRepo":
 			snapshots.Add(1)
-			response.Write(initialCAR)
+			if _, err := response.Write(initialCAR); err != nil {
+				t.Error(err)
+			}
 		case "/xrpc/com.atproto.space.listRepoOps":
 			page := pages.Add(1)
 			query := request.URL.Query()
@@ -357,13 +371,17 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 				response.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			json.NewEncoder(response).Encode(payload)
+			if err := json.NewEncoder(response).Encode(payload); err != nil {
+				t.Error(err)
+			}
 		case "/xrpc/com.atproto.space.getRecord":
 			fetchedFinal.Add(1)
 			if request.URL.Query().Get("rkey") != "same" {
 				t.Error("superseded sparse value was fetched")
 			}
-			json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew})
+			if err := json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew}); err != nil {
+				t.Error(err)
+			}
 		default:
 			t.Errorf("unexpected delete/recreate source request: %s", request.URL.Path)
 			response.WriteHeader(http.StatusNotFound)
@@ -375,7 +393,9 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 			response.WriteHeader(http.StatusNotFound)
 			return
 		}
-		response.Write(otherCAR)
+		if _, err := response.Write(otherCAR); err != nil {
+			t.Error(err)
+		}
 	}))
 	other.manager.opts.DataDir = w.manager.opts.DataDir
 	source := testSource{start: func(state *archive.State) error {
@@ -429,14 +449,20 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	}
 	runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second, LogOutput: io.Discard})
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- runtime.Run(ctx) }()
-	defer func() { cancel(); runtime.Close(); <-done }()
+	defer func() {
+		cancel()
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+		<-done
+	}()
 	if err := runtime.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -485,10 +511,13 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 		for block := range reader.Blocks() {
 			rows, err := reader.DecodeBlock(block)
 			if err != nil {
-				reader.Close()
+				_ = reader.Close()
 				t.Fatal(err)
 			}
-			inspect(rows)
+			if err := inspect(rows); err != nil {
+				_ = reader.Close()
+				t.Fatal(err)
+			}
 		}
 		if err := reader.Close(); err != nil {
 			t.Fatal(err)
@@ -501,7 +530,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var deleted, created, otherSeen bool
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

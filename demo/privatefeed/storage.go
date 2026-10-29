@@ -83,7 +83,7 @@ func (s *Store) bindConfig(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	for key, value := range map[string]string{
 		"pds_url": cfg.PDSURL, "public_url": cfg.PublicURL,
 		"space_type": cfg.SpaceType, "post_collection": cfg.PostCollection,

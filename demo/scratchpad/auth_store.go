@@ -155,7 +155,7 @@ func (s *Store) SaveSession(ctx context.Context, sd oauth.ClientSessionData) err
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var grantID string
 	var version int64
 	var oldScopes, oldData []byte
@@ -236,7 +236,7 @@ func (s *Store) saveConsent(ctx context.Context, sd oauth.ClientSessionData, con
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	result, err := tx.ExecContext(ctx, `DELETE FROM oauth_requests WHERE state=? AND browser_hash=? AND claimed=1 AND expires_at>?
 	AND (initiator_did='' OR EXISTS(SELECT 1 FROM oauth_grants g WHERE g.did=oauth_requests.initiator_did AND g.session_id=oauth_requests.initiator_session))`,
 		consent.state, consent.browserHash, time.Now().Unix())
@@ -273,7 +273,7 @@ func (s *Store) DeleteSession(ctx context.Context, did syntax.DID, sessionID str
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	query := `DELETE FROM oauth_grants WHERE did=? AND session_id=?`
 	args := []any{did.String(), sessionID}
 	if bound {
@@ -313,7 +313,7 @@ func (s *Store) SaveAuthRequestInfo(ctx context.Context, info oauth.AuthRequestD
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	now := time.Now().Unix()
 	initiator, authenticated := ctx.Value(authInitiatorKey).(Viewer)
 	if authenticated {
@@ -402,7 +402,7 @@ func (s *Store) endBrowserSession(ctx context.Context, viewer *Viewer) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	result, err := tx.ExecContext(ctx, `DELETE FROM oauth_grants WHERE did=? AND session_id=?`, viewer.DID, viewer.SessionID)
 	if err != nil {
 		return err

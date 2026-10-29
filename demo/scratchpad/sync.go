@@ -36,7 +36,7 @@ func (s *Store) ListManagedSpaces(ctx context.Context) ([]syntax.SpaceRef, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // Iteration errors are reported by rows.Err.
 	var spaces []syntax.SpaceRef
 	for rows.Next() {
 		var space string

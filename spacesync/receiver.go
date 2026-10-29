@@ -684,7 +684,7 @@ func receiverDecode(w http.ResponseWriter, r *http.Request, input any) bool {
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, receiverBodyLimit)
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	err = decoder.Decode(input)

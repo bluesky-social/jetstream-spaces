@@ -19,10 +19,8 @@ jobs:
             experimental-features = nix-command flakes
       - name: Format
         run: test -z "$(nix develop --command gofmt -l .)"
-      - name: Vet
-        run: nix develop --command go vet ./...
       - name: Lint
-        run: nix develop --command staticcheck ./...
+        run: nix develop --command golangci-lint run --timeout 5m ./...
       - name: Lint workflows
         run: nix develop --command actionlint
       - name: Race tests

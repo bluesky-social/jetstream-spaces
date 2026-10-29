@@ -122,7 +122,7 @@ func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, af
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var seen []jetstream.Event
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

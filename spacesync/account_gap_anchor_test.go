@@ -44,7 +44,7 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			if connections.Add(1) == 1 {
 				_ = conn.Close(websocket.StatusGoingAway, "disconnect before the first account event")
 				return
@@ -82,7 +82,7 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	seenInactive := false
 	for batch, err := range client.Events(ctx) {
 		if err != nil {
@@ -144,7 +144,7 @@ func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			_, _, _ = conn.Read(ctx)
 		default:
 			t.Errorf("quiet recovery requested public archive: %s", r.URL)
@@ -248,7 +248,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			captured.Store(true)
 			// Neither connection supplies a first account event. The second
 			// starts after the visited author's downtime deletion.

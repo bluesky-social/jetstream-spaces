@@ -68,7 +68,7 @@ func renewalTime(now, expiry time.Time) time.Time {
 
 func credentialExpiry(token string) (time.Time, error) {
 	claims := &jwt.RegisteredClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil || claims.ExpiresAt == nil || !claims.ExpiresAt.Time.After(time.Now()) {
+	if _, _, err := jwt.NewParser().ParseUnverified(token, claims); err != nil || claims.ExpiresAt == nil || !claims.ExpiresAt.After(time.Now()) {
 		return time.Time{}, errors.New("issued credential JWT has no valid future exp")
 	}
 	return claims.ExpiresAt.Time, nil

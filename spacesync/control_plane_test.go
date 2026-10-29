@@ -49,7 +49,7 @@ func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address st
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(response.Body)
 		t.Fatalf("authenticated write: HTTP %d %s", response.StatusCode, body)
@@ -169,7 +169,7 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	withdrawals, recovered := 0, 0
 	for batch, err := range client.Events(ctx) {
 		if err != nil {
@@ -269,7 +269,7 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(response.Body)
 		t.Fatalf("restart forgot accepted uncrawled space: HTTP %d %s", response.StatusCode, body)
@@ -381,7 +381,7 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	recovered := 0
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

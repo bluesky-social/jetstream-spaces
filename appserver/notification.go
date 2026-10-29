@@ -107,7 +107,8 @@ func (s *Server) notification(w http.ResponseWriter, r *http.Request) {
 		protocolError(w, http.StatusServiceUnavailable, "Unavailable")
 		return
 	}
-	defer response.Body.Close()
+	// The status code determines delivery; closing the response cannot undo it.
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		protocolError(w, http.StatusServiceUnavailable, "Unavailable")
 		return
@@ -152,7 +153,8 @@ func (s *Server) NotifySpaceAvailable(ctx context.Context, ref syntax.SpaceRef) 
 	if err != nil {
 		return errors.New("appserver: space availability request failed")
 	}
-	defer response.Body.Close()
+	// The status code determines acceptance; closing the response cannot undo it.
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return errors.New("appserver: space availability request failed")
 	}

@@ -23,7 +23,11 @@ func webTestApp(t *testing.T) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := initWebStore(context.Background(), store); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +314,9 @@ func TestWebFormResponsesPreserveOriginWithoutReferrerQueries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response.Body.Close()
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("form page %s returned %d", path, response.StatusCode)
 		}
@@ -333,7 +339,9 @@ func TestWebNativeRPCDoesNotRetryUncertainMutation(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		connection.Close()
+		if err := connection.Close(); err != nil {
+			t.Error(err)
+		}
 	})
 	err := nativeRPC(context.Background(), api, "com.atproto.simplespace.removeMember", nil, removeMemberInput{Space: webSpaceRef, DID: webReaderDID}, nil)
 	if err == nil || calls.Load() != 1 {

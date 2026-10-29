@@ -48,7 +48,7 @@ func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCa
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		_, _, _ = conn.Read(r.Context())
 	}))
 	t.Cleanup(public.Close)

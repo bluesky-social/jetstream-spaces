@@ -21,7 +21,7 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/internal/identitycache"
+	"github.com/bluesky-social/space-sync/identitycache"
 	"github.com/coder/websocket"
 )
 
@@ -70,7 +70,7 @@ func replayAccountFixture(t *testing.T, ctx context.Context, runtime *archive.Ru
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var rows []jetstream.Event
 	for batch, err := range client.Events(ctx) {
 		if err != nil {
@@ -591,7 +591,7 @@ func TestRuntimeCloseStopsAccountSubscription(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		connectOnce.Do(func() { close(connected) })
 		_, _, _ = conn.Read(ctx)
 		disconnectOnce.Do(func() { close(disconnected) })

@@ -51,7 +51,7 @@ func (a *App) fetchImportStatus(ctx context.Context) (string, []importProof, err
 		}
 		var page spacesyncapi.SpacesyncGetStatus_Output
 		func() {
-			defer response.Body.Close()
+			defer func() { _ = response.Body.Close() }()
 			if response.StatusCode != http.StatusOK {
 				err = &atclient.APIError{StatusCode: response.StatusCode}
 				return
@@ -122,7 +122,7 @@ func (a *App) refreshImports(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var saved string
 	if err := tx.QueryRowContext(ctx, "SELECT archive_id FROM checkpoint WHERE id=1").Scan(&saved); err != nil {
 		return err

@@ -100,7 +100,7 @@ func (a *App) saveNote(ctx context.Context, viewer *Viewer, space ManagedSpace, 
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
 		return "", err
@@ -231,7 +231,7 @@ func (a *App) readNoteBlob(ctx context.Context, viewer *Viewer, space ManagedSpa
 	if err != nil {
 		return "", Grant{}, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(body, note.Size+1))
 	if err != nil {
 		return "", Grant{}, err

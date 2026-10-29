@@ -60,7 +60,7 @@ func (t safeSourceTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if req.URL.User != nil {
 		return nil, errors.New("source URL credentials are not allowed")
 	}
-	if req.URL.Scheme != "https" && !(t.allowLoopback && req.URL.Scheme == "http" && loopbackHost(req.URL.Hostname())) {
+	if req.URL.Scheme != "https" && (!t.allowLoopback || req.URL.Scheme != "http" || !loopbackHost(req.URL.Hostname())) {
 		return nil, errors.New("source endpoints require HTTPS (except explicitly enabled loopback fixtures)")
 	}
 	return t.transport.RoundTrip(req)

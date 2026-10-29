@@ -256,7 +256,7 @@ func (a *App) allWebSpaces(ctx context.Context) ([]ManagedSpace, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // Iteration errors are reported by rows.Err.
 	var spaces []ManagedSpace
 	for rows.Next() {
 		var space ManagedSpace
@@ -277,7 +277,7 @@ func (a *App) archivedPosts(ctx context.Context, space ManagedSpace) ([]postView
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // Iteration errors are reported by rows.Err.
 	var posts []postView
 	for rows.Next() {
 		post := postView{Handle: space.Handle}
@@ -477,7 +477,7 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = rows.Err()
 		}
-		rows.Close()
+		err = errors.Join(err, rows.Close())
 		if err != nil {
 			webError(w, "We could not load the reader list. Try again.", http.StatusServiceUnavailable)
 			return

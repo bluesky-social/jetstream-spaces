@@ -118,7 +118,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 				if err != nil {
 					t.Fatalf("authenticated deletion callback did not return before withdrawal release: %v", err)
 				}
-				defer response.Body.Close()
+				defer func() { _ = response.Body.Close() }()
 				if response.StatusCode != http.StatusNoContent {
 					body, _ := io.ReadAll(response.Body)
 					t.Fatalf("authenticated deletion callback: HTTP %d %s", response.StatusCode, body)
@@ -215,7 +215,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			markers, retained := 0, 0
 			for batch, err := range client.Events(ctx) {
 				if err != nil {
@@ -259,7 +259,7 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 	}
 	runtime, err := archive.New(cfg)
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -300,7 +300,7 @@ func assertWithdrawalServing(t *testing.T, ctx context.Context, runtime *archive
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response.StatusCode != want {
 		t.Fatalf("aggregate serving HTTP %d, want %d", response.StatusCode, want)
 	}
@@ -348,11 +348,11 @@ func assertWithdrawalPhysicalPurge(t *testing.T, dir string, deleted, retained s
 		for i := range reader.Blocks() {
 			rows, err := reader.DecodeBlock(i)
 			if err != nil {
-				reader.Close()
+				_ = reader.Close()
 				t.Fatal(err)
 			}
 			if err := inspect(rows); err != nil {
-				reader.Close()
+				_ = reader.Close()
 				t.Fatal(err)
 			}
 		}
@@ -432,7 +432,7 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("authenticated newer write: HTTP %d", response.StatusCode)
 	}
@@ -463,7 +463,7 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	newer := 0
 	for batch, err := range client.Events(ctx) {
 		if err != nil {

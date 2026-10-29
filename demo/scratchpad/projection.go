@@ -160,7 +160,7 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 			}
 			a.syncMu.Unlock()
 		}
-		client.Close()
+		_ = client.Close() // The stream result determines whether to reconnect.
 		a.syncMu.Lock()
 		a.syncState.Connected = false
 		a.syncState.CaughtUp = false
@@ -298,7 +298,7 @@ func (a *App) applyProjectionEvent(ctx context.Context, event jetstream.Event) e
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var cursor, covered uint64
 	if err := tx.QueryRowContext(ctx, "SELECT cursor,covered FROM checkpoint WHERE id=1").Scan(&cursor, &covered); err != nil {
 		return err
@@ -487,7 +487,7 @@ func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }() // Replay completion or failure determines the result.
 	for batch, eventErr := range client.Events(ctx) {
 		if eventErr != nil {
 			return eventErr
@@ -543,7 +543,7 @@ func (a *App) publishProjectionRebuild(ctx context.Context, trigger, through uin
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
 	var current, cursor, covered uint64
 	if err := tx.QueryRowContext(ctx, "SELECT rebuild_token,cursor,covered FROM checkpoint WHERE id=1").Scan(&current, &cursor, &covered); err != nil {
 		return false, err
