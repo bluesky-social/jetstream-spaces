@@ -12,11 +12,11 @@ The host interfaces are defined in the [space-sync lexicons](lexicons/network/bs
 
 Go apps can import `github.com/bluesky-social/space-sync/appserver` instead of implementing the host HTTP protocol themselves. The package provides catalogue pagination, broker authentication, authorization responses, signed notification checks, and notification forwarding. It also sends new-space hints to the private daemon. It does not open listeners or start background work.
 
-Keep your existing OAuth implementation and database. Supply an `appserver.Catalogue` and an `appserver.Authorizer` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/privatefeed/sync.go) show this boundary with SQLite and Indigo OAuth.
+Keep your existing OAuth implementation and database. Supply an `appserver.Backend` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/privatefeed/sync.go) show this boundary with SQLite and Indigo OAuth.
 
 The [scratchpad demo](demo/scratchpad/README.md) is a smaller owner-only app. It stores text in a protected blob and builds its record view only from Space Sync. Its [readiness code](demo/scratchpad/readiness.go) shows how to distinguish a confirmed empty note from an unfinished import.
 
-In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `catalogue` and `authorizeSync` are your app adapters. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
+In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `backend` is your app adapter. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
 
 ```go
 import "github.com/bluesky-social/space-sync/appserver"
@@ -25,8 +25,7 @@ syncServer, err := appserver.New(appserver.Config{
 	SyncURL:             syncURL,
 	NotificationService: notificationService,
 	BrokerSecret:        brokerSecret,
-	Catalogue:           catalogue,
-	Authorize:           authorizeSync,
+	Backend:             backend,
 })
 if err != nil {
 	return err
@@ -37,21 +36,17 @@ syncServer.RegisterPrivate(privateMux)
 
 The public router receives the two signed authority notification methods. The private router serves `listManagedSpaces` and `getAuthorization`. Catalogue requests have no built-in authentication. Keep the private router on a trusted listener or enforce equivalent access restrictions at your proxy.
 
-The catalogue adapter has two methods:
+The backend implements three methods:
 
 ```go
 ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
 IsKnownSpace(context.Context, syntax.SpaceRef) (bool, error)
+Authorize(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error
 ```
 
 `ListManagedSpaces` returns a consistent snapshot of current managed spaces. The package sorts a copy, checks the references, and creates a revision and page cursors. It does not change the returned slice. `IsKnownSpace` also accepts retained deletion markers so that repeated signed deletion notifications can reach the daemon.
 
-The authorizer has this signature:
-
-```go
-func(context.Context, appserver.AuthorizationRequest,
-	func(appserver.Authorization) error) error
-```
+One adapter can embed your store to supply the catalogue methods and forward `Authorize` to your app's OAuth logic. Both Go demos use this pattern. The store does not need to own OAuth or the policy guard.
 
 Select a saved grant for the requested managed space and honor `ExcludeGrantIDs`. Check the actual granted read scope and obtain a fresh delegation. Before you respond, check the current grant generation, scope, and catalogue membership again. Include a fresh `ClientAttestation` when your OAuth client is confidential.
 

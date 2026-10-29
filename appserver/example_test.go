@@ -12,15 +12,16 @@ import (
 	"github.com/bluesky-social/space-sync/appserver"
 )
 
-// exampleCatalogue is an immutable snapshot. A real app reads its own database
-// and also recognizes retained deletion markers in IsKnownSpace.
-type exampleCatalogue []syntax.SpaceRef
+// exampleBackend is an immutable snapshot with no saved user grants.
+// A real app reads its own database and also recognizes retained deletion
+// markers in IsKnownSpace.
+type exampleBackend []syntax.SpaceRef
 
-func (c exampleCatalogue) ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error) {
+func (c exampleBackend) ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error) {
 	return c, nil
 }
 
-func (c exampleCatalogue) IsKnownSpace(_ context.Context, ref syntax.SpaceRef) (bool, error) {
+func (c exampleBackend) IsKnownSpace(_ context.Context, ref syntax.SpaceRef) (bool, error) {
 	for _, space := range c {
 		if space == ref {
 			return true, nil
@@ -29,29 +30,30 @@ func (c exampleCatalogue) IsKnownSpace(_ context.Context, ref syntax.SpaceRef) (
 	return false, nil
 }
 
+func (c exampleBackend) Authorize(ctx context.Context, request appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+	managed, err := c.IsKnownSpace(ctx, request.Space)
+	if err != nil {
+		return err
+	}
+	if !managed {
+		return appserver.ErrSpaceNotManaged
+	}
+	// This example has no saved user grants. After login, an app uses
+	// its saved grant to obtain fresh proofs, checks its policy again,
+	// and calls respond under its policy guard. See Backend.Authorize.
+	return appserver.ErrNoEligibleGrant
+}
+
 func ExampleNew() {
 	const space = "at://did:web:alice.example/space/com.example.board/self"
 	const brokerSecret = "example-broker-secret"
-	catalogue := exampleCatalogue{syntax.SpaceRef(space)}
+	backend := exampleBackend{syntax.SpaceRef(space)}
 
 	server, err := appserver.New(appserver.Config{
 		SyncURL:             "http://127.0.0.1:3002",
 		NotificationService: "did:web:app.example#space-sync",
 		BrokerSecret:        brokerSecret,
-		Catalogue:           catalogue,
-		Authorize: func(ctx context.Context, request appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
-			managed, err := catalogue.IsKnownSpace(ctx, request.Space)
-			if err != nil {
-				return err
-			}
-			if !managed {
-				return appserver.ErrSpaceNotManaged
-			}
-			// This example has no saved user grants. After login, an app uses
-			// its saved grant to obtain fresh proofs, checks its policy again,
-			// and calls respond under its policy guard. See Authorizer.
-			return appserver.ErrNoEligibleGrant
-		},
+		Backend:             backend,
 	})
 	if err != nil {
 		panic(err)

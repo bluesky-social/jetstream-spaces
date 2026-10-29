@@ -35,7 +35,7 @@ func (s *Server) listManagedSpaces(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	managed, err := s.catalogue.ListManagedSpaces(r.Context())
+	managed, err := s.backend.ListManagedSpaces(r.Context())
 	if err != nil {
 		protocolError(w, http.StatusInternalServerError, "InternalServerError")
 		return

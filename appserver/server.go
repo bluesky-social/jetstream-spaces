@@ -20,9 +20,9 @@ import (
 
 const requestTimeout = 12 * time.Second
 
-// Catalogue reads the app's managed spaces and retained deletion markers.
+// Backend connects the app's managed spaces, deletion markers, and saved grants.
 // Its methods must support concurrent calls and honor context cancellation.
-type Catalogue interface {
+type Backend interface {
 	// ListManagedSpaces returns a consistent snapshot of current managed spaces.
 	// Each reference must be valid and unique. Order does not matter, and nil
 	// means an empty catalogue. Server sorts a copy and handles pagination.
@@ -34,6 +34,31 @@ type Catalogue interface {
 	// marker. Server calls it after verifying a notification's signature.
 	// Keep deletion markers so repeated deletion notifications can be relayed.
 	IsKnownSpace(context.Context, syntax.SpaceRef) (bool, error)
+
+	// Authorize selects an eligible saved grant and obtains a fresh delegation.
+	// Server applies a 12-second deadline, or the request's earlier deadline.
+	//
+	// Before contacting the PDS, check that the exact requested space is managed,
+	// the selected grant is not excluded, and its actual granted scope permits
+	// whole-space reads. Do not infer permission from requested OAuth scopes.
+	// Capture the grant's consent ID and version before starting remote work.
+	//
+	// After obtaining fresh proofs, check the grant ID, version, scope, and managed
+	// membership again. A policy guard prevents logout or a local access change
+	// from racing the response. Hold that guard, call respond immediately after
+	// the final checks, and release the guard only after respond returns.
+	// Server builds and writes the response inside respond.
+	//
+	// Call respond once, in the same call, and return its error as the final action.
+	// Do not retain respond or call it from another goroutine. A nil return from
+	// respond does not confirm delivery to the daemon. Once respond writes a
+	// response, a later error from Authorize cannot change that response.
+	//
+	// To reject the request without responding, return [ErrSpaceNotManaged],
+	// [ErrNoEligibleGrant], [ErrInsufficientScope], or [ErrUnavailable]. Wrapped
+	// errors are supported through [errors.Is]. Other errors, or returning nil
+	// without calling respond, produce a sanitized HTTP 500 response.
+	Authorize(context.Context, AuthorizationRequest, func(Authorization) error) error
 }
 
 // AuthorizationRequest asks the app to select one current grant for a space.
@@ -66,32 +91,6 @@ type Authorization struct {
 	ClientAttestation string
 }
 
-// Authorizer selects an eligible saved grant and obtains a fresh delegation.
-// It must support concurrent calls and honor the supplied context. Server
-// applies a 12-second deadline, or the request's earlier deadline.
-//
-// Before contacting the PDS, check that the exact requested space is managed,
-// the selected grant is not excluded, and its actual granted scope permits
-// whole-space reads. Do not infer permission from requested OAuth scopes.
-// Capture the grant's consent ID and version before starting remote work.
-//
-// After obtaining fresh proofs, check the grant ID, version, scope, and managed
-// membership again. A policy guard prevents logout or a local access change
-// from racing the response. Hold that guard, call respond immediately after
-// the final checks, and release the guard only after respond returns.
-// Server builds and writes the response inside respond.
-//
-// Call respond once, in the same call, and return its error as the final action.
-// Do not retain respond or call it from another goroutine. A nil return from
-// respond does not confirm delivery to the daemon. Once respond writes a
-// response, a later error from Authorizer cannot change that response.
-//
-// To reject the request without responding, return [ErrSpaceNotManaged],
-// [ErrNoEligibleGrant], [ErrInsufficientScope], or [ErrUnavailable]. Wrapped
-// errors are supported through [errors.Is]. Other errors, or returning nil
-// without calling respond, produce a sanitized HTTP 500 response.
-type Authorizer func(context.Context, AuthorizationRequest, func(Authorization) error) error
-
 var (
 	// ErrSpaceNotManaged means the requested space is not in the current
 	// managed catalogue. Server returns HTTP 400 with SpaceNotManaged.
@@ -112,8 +111,8 @@ var (
 )
 
 // Config connects the protocol handlers to app-owned policy and storage.
-// SyncURL, NotificationService, BrokerSecret, Catalogue, and Authorize are
-// required. New supplies defaults for Directory and HTTPClient.
+// SyncURL, NotificationService, BrokerSecret, and Backend are required.
+// New supplies defaults for Directory and HTTPClient.
 type Config struct {
 	// SyncURL is the private daemon's HTTP(S) root URL, without credentials,
 	// query, or fragment. The host must be localhost or a literal loopback,
@@ -131,12 +130,8 @@ type Config struct {
 	// Trim file whitespace before passing it here. Never expose it to browsers.
 	BrokerSecret string
 
-	// Catalogue reads managed spaces and retained deletion markers.
-	Catalogue Catalogue
-
-	// Authorize obtains fresh proofs from the app's saved OAuth grants.
-	// It must follow the policy-guard contract documented by [Authorizer].
-	Authorize Authorizer
+	// Backend supplies managed spaces, deletion markers, and fresh OAuth proofs.
+	Backend Backend
 
 	// Directory resolves authority keys for signed notification checks.
 	// If nil, New uses identity.DefaultDirectory(). The app remains responsible
@@ -156,16 +151,15 @@ type Config struct {
 // It does not open listeners, run a stream consumer, or start sync workers.
 // Construct it with [New]; the zero value is not usable.
 //
-// A Server can handle concurrent requests. Its [Catalogue], [Authorizer], and
-// supplied dependencies must also support concurrent use. Register its public
+// A Server can handle concurrent requests. Its [Backend] and other supplied
+// dependencies must also support concurrent use. Register its public
 // and private routes on listeners with the appropriate access restrictions.
 type Server struct {
 	syncURL             url.URL
 	notificationService string
 	brokerHash          [sha256.Size]byte
 	brokerSecret        string
-	catalogue           Catalogue
-	authorize           Authorizer
+	backend             Backend
 	directory           identity.Directory
 	client              *http.Client
 }
@@ -175,8 +169,8 @@ type Server struct {
 // Mount the returned server with [Server.RegisterPublic] and
 // [Server.RegisterPrivate]. The app owns its listeners and their shutdown.
 func New(cfg Config) (*Server, error) {
-	if cfg.Catalogue == nil || cfg.Authorize == nil {
-		return nil, errors.New("appserver: catalogue and authorizer are required")
+	if cfg.Backend == nil {
+		return nil, errors.New("appserver: backend is required")
 	}
 	if cfg.BrokerSecret == "" || strings.ContainsAny(cfg.BrokerSecret, " \t\r\n") {
 		return nil, errors.New("appserver: invalid broker secret")
@@ -207,7 +201,7 @@ func New(cfg Config) (*Server, error) {
 	return &Server{
 		syncURL: *root, notificationService: cfg.NotificationService,
 		brokerHash: sha256.Sum256([]byte(cfg.BrokerSecret)), brokerSecret: cfg.BrokerSecret,
-		catalogue: cfg.Catalogue, authorize: cfg.Authorize, directory: directory, client: client,
+		backend: cfg.Backend, directory: directory, client: client,
 	}, nil
 }
 
@@ -237,7 +231,7 @@ func (s *Server) RegisterPublic(mux *http.ServeMux) {
 //
 // The catalogue has no built-in authentication. Keep mux on a trusted listener
 // or apply equivalent network restrictions. The authorization route requires
-// BrokerSecret before reading the request body or calling [Authorizer].
+// BrokerSecret before reading the request body or calling [Backend.Authorize].
 // Neither route uses browser cookies. Register each route only once per mux.
 func (s *Server) RegisterPrivate(mux *http.ServeMux) {
 	mux.HandleFunc("GET /xrpc/network.bsky.spacesync.listManagedSpaces", s.listManagedSpaces)

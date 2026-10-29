@@ -25,7 +25,7 @@ func authorizationBody(excluded []string) []byte {
 func TestAuthorizationStrictRequestBounds(t *testing.T) {
 	cfg := config(&memoryCatalogue{})
 	var calls int
-	cfg.Authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
+	cfg.Backend.(*memoryBackend).authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
 		calls++
 		return appserver.ErrNoEligibleGrant
 	}
@@ -76,7 +76,7 @@ func (w guardedWriter) Write(body []byte) (int, error) {
 func TestAuthorizationRespondsInsidePolicyGuardAndAcquiresFreshProofs(t *testing.T) {
 	cfg := config(&memoryCatalogue{})
 	guarded, calls := false, 0
-	cfg.Authorize = func(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+	cfg.Backend.(*memoryBackend).authorize = func(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
 		calls++
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) > 12*time.Second || input.Space != refA || len(input.ExcludeGrantIDs) != 1 || input.ExcludeGrantIDs[0] != "previous" {
@@ -124,7 +124,7 @@ func TestAuthorizationSentinelErrorsAndSanitization(t *testing.T) {
 		{nil, 500, "InternalServerError"},
 	} {
 		cfg := config(&memoryCatalogue{})
-		cfg.Authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
+		cfg.Backend.(*memoryBackend).authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
 			if tc.err == nil {
 				return nil
 			}
@@ -154,7 +154,7 @@ func TestAuthorizationResponseBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config(&memoryCatalogue{})
-			cfg.Authorize = func(_ context.Context, _ appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+			cfg.Backend.(*memoryBackend).authorize = func(_ context.Context, _ appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
 				return respond(tc.proof)
 			}
 			w := request(private(server(t, cfg)), http.MethodPost, authorizationPath, authorizationBody([]string{"excluded"}), "Bearer "+broker)
@@ -168,7 +168,7 @@ func TestAuthorizationResponseBounds(t *testing.T) {
 func TestRetainedAuthorizationCallbackCannotWrite(t *testing.T) {
 	cfg := config(&memoryCatalogue{})
 	var retained func(appserver.Authorization) error
-	cfg.Authorize = func(_ context.Context, _ appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+	cfg.Backend.(*memoryBackend).authorize = func(_ context.Context, _ appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
 		retained = respond
 		return nil
 	}

@@ -44,13 +44,22 @@ func (c *memoryCatalogue) IsKnownSpace(_ context.Context, ref syntax.SpaceRef) (
 	return c.known[ref], c.knownError
 }
 
+type memoryBackend struct {
+	*memoryCatalogue
+	authorize func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error
+}
+
+func (b *memoryBackend) Authorize(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+	if b.authorize != nil {
+		return b.authorize(ctx, input, respond)
+	}
+	return appserver.ErrNoEligibleGrant
+}
+
 func config(c *memoryCatalogue) appserver.Config {
 	return appserver.Config{
 		SyncURL: "http://127.0.0.1:3002", NotificationService: service, BrokerSecret: broker,
-		Catalogue: c, Directory: identity.NewMockDirectory(),
-		Authorize: func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
-			return appserver.ErrNoEligibleGrant
-		},
+		Backend: &memoryBackend{memoryCatalogue: c}, Directory: identity.NewMockDirectory(),
 	}
 }
 
@@ -91,8 +100,7 @@ func TestConstructorValidation(t *testing.T) {
 		name string
 		edit func(*appserver.Config)
 	}{
-		{"catalogue", func(c *appserver.Config) { c.Catalogue = nil }},
-		{"authorizer", func(c *appserver.Config) { c.Authorize = nil }},
+		{"backend", func(c *appserver.Config) { c.Backend = nil }},
 		{"empty-secret", func(c *appserver.Config) { c.BrokerSecret = "" }},
 		{"header-secret", func(c *appserver.Config) { c.BrokerSecret = "one\r\ntwo" }},
 		{"empty-url", func(c *appserver.Config) { c.SyncURL = "" }},
@@ -148,7 +156,7 @@ func (b unreadableBody) Read([]byte) (int, error) {
 
 func TestAuthorizationAuthenticatesBeforeReadingBody(t *testing.T) {
 	cfg := config(&memoryCatalogue{})
-	cfg.Authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
+	cfg.Backend.(*memoryBackend).authorize = func(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error {
 		t.Fatal("unauthenticated request reached policy")
 		return nil
 	}

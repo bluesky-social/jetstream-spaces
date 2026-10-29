@@ -5,9 +5,9 @@
 //
 // # Setup
 //
-// Supply the app's space store through [Catalogue] and its saved-grant logic
-// through [Authorizer]. Construct a [Server] with [New], then mount its routes
-// with [Server.RegisterPublic] and [Server.RegisterPrivate]. New does not make
+// Supply the app's space store and saved-grant logic through [Backend].
+// Construct a [Server] with [New], then mount its routes with
+// [Server.RegisterPublic] and [Server.RegisterPrivate]. New does not make
 // network requests. The app owns its HTTP listeners, timeouts, and shutdown.
 //
 // The public routes receive signed callbacks from space authorities. The private
@@ -28,11 +28,11 @@
 //
 // # Authorization and privacy
 //
-// An [Authorizer] obtains a fresh delegation from a current saved grant for each
-// request. It must check actual granted scope, managed membership, exclusions,
+// [Backend.Authorize] obtains a fresh delegation from a current saved grant for
+// each request. It must check actual granted scope, managed membership, exclusions,
 // and the grant's current consent ID and version. Hold the app's policy guard
 // through the response callback so logout cannot race response publication.
-// See [Authorizer] for the full callback contract and error handling.
+// See [Backend.Authorize] for the full callback contract and error handling.
 //
 // Give the daemon only the fresh proofs in [Authorization]. Keep OAuth access
 // tokens, refresh tokens, sessions, and private client keys in the app. Backend

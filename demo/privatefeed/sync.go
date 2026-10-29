@@ -14,10 +14,19 @@ import (
 	"github.com/bluesky-social/space-sync/appserver"
 )
 
+type syncBackend struct {
+	*Store
+	app *App
+}
+
+func (b syncBackend) Authorize(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+	return b.app.authorizeSync(ctx, input, respond)
+}
+
 func (a *App) newSyncServer() (*appserver.Server, error) {
 	return appserver.New(appserver.Config{
 		SyncURL: a.cfg.SyncURL, NotificationService: a.cfg.NotificationService,
-		BrokerSecret: a.brokerSecret, Catalogue: a.store, Authorize: a.authorizeSync,
+		BrokerSecret: a.brokerSecret, Backend: syncBackend{Store: a.store, app: a},
 		Directory: a.dir, HTTPClient: a.client,
 	})
 }
@@ -151,4 +160,4 @@ func (a *App) authorizeSync(ctx context.Context, input appserver.AuthorizationRe
 	})
 }
 
-var _ appserver.Catalogue = (*Store)(nil)
+var _ appserver.Backend = syncBackend{}

@@ -84,7 +84,7 @@ func (s *Server) notification(w http.ResponseWriter, r *http.Request) {
 		protocolError(w, http.StatusUnauthorized, "AuthenticationRequired")
 		return
 	}
-	known, err := s.catalogue.IsKnownSpace(ctx, ref)
+	known, err := s.backend.IsKnownSpace(ctx, ref)
 	if err != nil {
 		protocolError(w, http.StatusInternalServerError, "InternalServerError")
 		return

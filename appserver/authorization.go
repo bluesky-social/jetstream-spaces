@@ -56,7 +56,7 @@ func (s *Server) getAuthorization(w http.ResponseWriter, r *http.Request) {
 	var mu sync.Mutex
 	active, called, responded := true, false, false
 	var callbackErr error
-	err = s.authorize(ctx, AuthorizationRequest{Space: ref, ExcludeGrantIDs: slices.Clone(input.ExcludeGrantIDs)}, func(value Authorization) error {
+	err = s.backend.Authorize(ctx, AuthorizationRequest{Space: ref, ExcludeGrantIDs: slices.Clone(input.ExcludeGrantIDs)}, func(value Authorization) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if !active || called {
