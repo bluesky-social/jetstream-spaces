@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
@@ -143,8 +144,9 @@ type Config struct {
 	// If nil, New uses a private-network client with a 12-second timeout.
 	// The default client ignores environment proxies and checks resolved IPs.
 	// A supplied client is copied, but its transport remains shared and under
-	// the app's control. Redirects are disabled for both default and supplied
-	// clients so credentials cannot be forwarded to another endpoint.
+	// the app's control. Its cookie jar is not used or modified. Redirects are
+	// disabled for both default and supplied clients so credentials cannot be
+	// forwarded to another endpoint.
 	HTTPClient *http.Client
 }
 
@@ -194,6 +196,7 @@ func New(cfg Config) (*Server, error) {
 	var client *http.Client
 	if cfg.HTTPClient != nil {
 		copy := *cfg.HTTPClient
+		copy.Jar = nil
 		client = &copy
 	} else {
 		client = localnet.HTTPClient(requestTimeout)
@@ -248,10 +251,16 @@ func (s *Server) RegisterPrivate(mux *http.ServeMux) error {
 }
 
 func registerRoute(mux *http.ServeMux, method, pattern string, handler http.HandlerFunc) (err error) {
+	if mux == nil {
+		return fmt.Errorf("appserver.%s: router is nil; pass a router from http.NewServeMux", method)
+	}
 	defer func() {
 		// Recover is the only way to catch double-registration on an http.ServeMux;
 		// it provides no API that returns registration errors.
 		if recovered := recover(); recovered != nil {
+			if _, ok := recovered.(runtime.Error); ok {
+				panic(recovered)
+			}
 			err = fmt.Errorf("appserver.%s: cannot register route %q because another route on this router conflicts with it. Check for a repeated %s call or a conflicting app route", method, pattern, method)
 		}
 	}()

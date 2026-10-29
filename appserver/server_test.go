@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -86,6 +88,69 @@ func public(s *appserver.Server) *http.ServeMux {
 		panic(err)
 	}
 	return mux
+}
+
+func TestRegistrationRejectsNilRouter(t *testing.T) {
+	s := server(t, config(&memoryCatalogue{}))
+	for _, tc := range []struct {
+		name     string
+		register func(*http.ServeMux) error
+	}{
+		{"RegisterPublic", s.RegisterPublic},
+		{"RegisterPrivate", s.RegisterPrivate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.register(nil)
+			if err == nil {
+				t.Fatal("nil router accepted")
+			}
+			for _, hint := range []string{tc.name, "nil", "http.NewServeMux"} {
+				if !strings.Contains(err.Error(), hint) {
+					t.Fatalf("nil-router error lacks actionable hint %q: %v", hint, err)
+				}
+			}
+			if strings.Contains(err.Error(), "conflict") {
+				t.Fatalf("nil router diagnosed as a route conflict: %v", err)
+			}
+		})
+	}
+}
+
+func TestSuppliedClientCookieJarIsIsolated(t *testing.T) {
+	cookies := make(chan string, 1)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookies <- r.Header.Get("Cookie")
+		http.SetCookie(w, &http.Cookie{Name: "daemon", Value: "injected", Path: "/"})
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer daemon.Close()
+	root, err := url.Parse(daemon.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(root, []*http.Cookie{{Name: "session", Value: "app-secret", Path: "/"}})
+	client := daemon.Client()
+	client.Jar = jar
+	transport := client.Transport
+	cfg := config(&memoryCatalogue{})
+	cfg.SyncURL, cfg.HTTPClient = daemon.URL, client
+	s := server(t, cfg)
+	if err := s.NotifySpaceAvailable(context.Background(), refA); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-cookies; got != "" {
+		t.Fatalf("daemon received app cookies: %q", got)
+	}
+	if client.Jar != jar || client.Transport != transport {
+		t.Fatal("constructor changed the app client's jar or transport")
+	}
+	if got := jar.Cookies(root); len(got) != 1 || got[0].Name != "session" || got[0].Value != "app-secret" {
+		t.Fatalf("daemon response changed the app's seeded cookies: %v", got)
+	}
 }
 
 func TestRegistrationConflictsReturnErrors(t *testing.T) {
