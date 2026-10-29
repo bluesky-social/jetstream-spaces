@@ -6,11 +6,11 @@ space-sync supplies the app's record view. The app never reads note records dire
 
 ## Requirements
 
-Run the commands below from the repository root. Use Go 1.27.2 or the repository's Nix shell. You need an existing Spaces-capable PDS, a public HTTPS app hostname, and a reverse proxy. Use the app and daemon from the same checkout because the scratchpad requires the stream progress and initial import APIs.
+Run the commands below from the repository root. Use Docker Compose, Go 1.27.2, or the repository's Nix shell. You need an existing Spaces-capable PDS, a public HTTPS app hostname, and a reverse proxy. Use the app and daemon from the same checkout because the scratchpad requires the stream progress and initial import APIs.
 
 The PDS and authority must support the pinned Indigo branch's credential format and STAR snapshots. They must support response MACs, which check data with a shared secret. Writers need a dedicated P-256 `#atproto_kem` key. Older CAR-based Spaces services are not supported.
 
-Run one app process per database. The app does not coordinate OAuth refresh or policy guards across replicas. Keep its data directory and matching daemon archive across restarts. The `demo/privatefeed/compose.yaml` file runs the separate [private feed demo](../privatefeed/README.md), not this app.
+Run one app process per database. The app does not coordinate OAuth refresh or policy guards across replicas. Keep its data directory and matching daemon archive across restarts. This demo has its own [`compose.yaml`](compose.yaml) and [`Dockerfile`](Dockerfile), separate from the [private feed demo](../privatefeed/README.md).
 
 ## Publish the schemas
 
@@ -30,15 +30,20 @@ The note schema uses the fixed record key `self`. Its `body` field is a blob ref
 
 ## Set up HTTPS and the broker secret
 
-Point your public HTTPS hostname at the app's loopback listener, `http://127.0.0.1:3003`. The PDS must reach OAuth metadata and the callback route. Authorities must reach the two signed notification routes without an interactive login challenge.
-
-Do not expose the daemon on port 3004. Keep the app's `network.bsky.spacesync.listManagedSpaces` and `getAuthorization` routes private too. The daemon calls them over loopback. Block those two routes at your public reverse proxy because the catalogue has no built-in authentication.
+Point the public HTTPS app hostname at `http://127.0.0.1:3003`. Send the DID document and both signed notification paths to the daemon public listener on port 3006. Keep the archive on port 3004 and app WebSocket listener on port 3005 private. Authorities must reach the document and callbacks without an interactive login challenge.
 
 For an Nginx proxy, place these rules before the general app route:
 
 ```nginx
-location = /xrpc/network.bsky.spacesync.listManagedSpaces { return 404; }
-location = /xrpc/network.bsky.spacesync.getAuthorization { return 404; }
+location = /.well-known/did.json {
+    proxy_pass http://127.0.0.1:3006;
+}
+location = /xrpc/com.atproto.space.notifyWrite {
+    proxy_pass http://127.0.0.1:3006;
+}
+location = /xrpc/com.atproto.space.notifySpaceDeleted {
+    proxy_pass http://127.0.0.1:3006;
+}
 location / {
     proxy_pass http://127.0.0.1:3003;
     proxy_set_header Host $host;
@@ -46,17 +51,35 @@ location / {
 }
 ```
 
+Set `--public-origin https://scratchpad.example.com` or `SPACE_SYNC_PUBLIC_ORIGIN` to share the app's public origin. The daemon derives `did:web:scratchpad.example.com#space-sync` and automatically serves its DID document at `/.well-known/did.json`. No static document setup is needed.
+
+For a separate daemon origin, use `--public-origin https://sync.scratchpad.example.com` and proxy that hostname's root to port 3006. Keep `SCRATCHPAD_PUBLIC_URL` set to the app's origin. Route all app UI paths to port 3003, not the daemon. The public origin must use HTTPS and a DNS hostname without credentials, paths, queries, or fragments. The current DID resolver does not support nondefault ports.
+
+The app does not publish a notification DID document or relay signed callbacks. It opens an authenticated WebSocket to the daemon for catalogue requests, authorization responses, and new-space hints. Private app and archive URLs can use plaintext HTTP roots on localhost or private IP addresses.
+
 Create a separate broker secret for this installation. The command preserves an existing file. Both app and daemon read the same file at startup.
 
 ```sh
-mkdir -p .secrets
-(umask 077; test -e .secrets/scratchpad-broker-token || openssl rand -hex 32 > .secrets/scratchpad-broker-token)
-export SCRATCHPAD_BROKER_TOKEN_FILE="$PWD/.secrets/scratchpad-broker-token"
+mkdir -p demo/scratchpad/.secrets
+(umask 077; test -e demo/scratchpad/.secrets/scratchpad-broker-token || openssl rand -hex 32 > demo/scratchpad/.secrets/scratchpad-broker-token)
+export SCRATCHPAD_BROKER_TOKEN_FILE="$PWD/demo/scratchpad/.secrets/scratchpad-broker-token"
 ```
 
 Do not commit the secret or expose it to browsers. If you change it, restart both processes. Saved OAuth sessions and app signing keys also require private storage.
 
-## Run the app and daemon
+## Run with Docker Compose
+
+Create the broker secret and publish the schemas as described above. Set `SCRATCHPAD_PUBLIC_URL` to the existing app domain and `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public origin. The public origin is required, even when both processes share a domain.
+
+```sh
+docker compose -f demo/scratchpad/compose.yaml up -d --build
+```
+
+The deployment uses host ports 3000 and 3004, matching privatefeed. Stop the previous demo before starting this one on the same domain and ports. Keep its volumes so that you can switch back. Scratchpad uses its own image, broker secret, and named data volumes. Ports 3002 and 3003 stay private inside the app container's network.
+
+Compose reads `demo/scratchpad/.secrets/scratchpad-broker-token` and mounts it read-only at `/run/secrets/scratchpad-broker-token` in both processes. It uses confidential OAuth by default and keeps `SPACE_SYNC_PUBLIC_ORIGIN` explicitly required.
+
+## Run without Docker
 
 Replace the two HTTPS URLs below with your PDS and public app URL. Keep the schema variables from the publication step in this shell. The PDS URL must match the PDS that actually hosts the signed-in account.
 
@@ -65,6 +88,7 @@ export SCRATCHPAD_PDS_URL='https://your-spaces-pds.example'
 export SCRATCHPAD_PUBLIC_URL='https://scratchpad.example.com'
 export SCRATCHPAD_DATA_DIR='./data/scratchpad'
 export SCRATCHPAD_SPACE_SYNC_URL='http://127.0.0.1:3004'
+export SCRATCHPAD_SPACE_SYNC_APP_URL='http://127.0.0.1:3005'
 
 go run ./demo/scratchpad
 ```
@@ -73,7 +97,9 @@ In another shell, start the matching daemon:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-url http://127.0.0.1:3003 \
+  --app-listen 127.0.0.1:3005 \
+  --notification-listen 127.0.0.1:3006 \
+  --public-origin https://scratchpad.example.com \
   --listen 127.0.0.1:3004 \
   --data-dir ./data/scratchpad-space-sync \
   --broker-token-file "$PWD/.secrets/scratchpad-broker-token" \
@@ -110,7 +136,9 @@ The app enforces owner-only access on every serving and mutation path. Backend s
 
 ## Code and checks
 
-[`sync.go`](sync.go) supplies the [`appserver`](../../appserver) adapters. [`projection.go`](projection.go) builds the SQLite view, and [`readiness.go`](readiness.go) joins source import proofs with committed consumer progress. [`blob.go`](blob.go) performs viewer credential exchange and blob I/O. [`web.go`](web.go) serves the HTML forms.
+[`sync.go`](sync.go) supplies the [`appclient`](../../appclient) adapters. [`projection.go`](projection.go) builds the SQLite view, and [`readiness.go`](readiness.go) joins source import proofs with committed consumer progress. [`blob.go`](blob.go) performs viewer credential exchange and blob I/O. [`web.go`](web.go) serves the HTML forms.
+
+[`protocol`](../../protocol) supplies the shared Go wire types, errors, and constants. The [public WebSocket contract](../../docs/APP_WEBSOCKET_PROTOCOL.md) is independent of the Go client package.
 
 Run `go run ./demo/scratchpad --help` for flags and environment variables. Run the app tests from the repository root:
 
@@ -118,4 +146,4 @@ Run `go run ./demo/scratchpad --help` for flags and environment variables. Run t
 go test -race ./demo/scratchpad
 ```
 
-The tests use controlled OAuth state, protected PDS requests, and the real archive and stream client. They cover initial empty state, hidden-record recovery after restart, stale responses, account isolation, and writes that cannot change the view without stream delivery. See the [app development guide](../../SPACE_SYNC_APP_GUIDE.md) for the full integration contract.
+The tests use controlled OAuth state, protected PDS requests, and the real archive and stream client. They cover initial empty state, hidden-record recovery after restart, stale responses, account isolation, and writes that cannot change the view without stream delivery. See the [app development guide](../../docs/SPACE_SYNC_APP_GUIDE.md) for the full integration contract.

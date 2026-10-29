@@ -29,6 +29,9 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
+	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/coder/websocket"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )
@@ -470,9 +473,9 @@ func authenticatedTestApp(t *testing.T, initialText string) (*App, *notePDS, str
 	app.client = &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	app.oauth.Client.Transport = transport
 	app.spaceClient = spaces.NewClient(spaces.ClientOptions{Directory: directory, HTTPClient: app.client})
-	app.cfg.NotificationService = "did:web:app.example#space-sync"
+	app.cfg.SyncAppURL = "http://127.0.0.1:3005"
 	app.brokerSecret = "fixture-broker"
-	app.syncServer, err = app.newSyncServer()
+	app.appClient, err = app.newAppClient()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,5 +637,114 @@ func TestAccountsRemainSiloedAndFormsRequireCurrentState(t *testing.T) {
 	response = serveForm(app, cookie, "/", nil)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), template.HTMLEscapeString("Alice's private text")) {
 		t.Fatalf("owner could not read its private blob: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAppConnectionCatalogueHintsAndShutdown(t *testing.T) {
+	app := projectionTestApp(t, "http://127.0.0.1:3004")
+	if err := app.store.registerSpace(t.Context(), ManagedSpace{Space: testSpace, Owner: testOwner}); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan *appwire.Peer, 1)
+	hints := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != protocol.Path || r.Header.Get("Authorization") != "Bearer test-broker" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol.Subprotocol}})
+		if err != nil {
+			return
+		}
+		peer := appwire.NewPeer(t.Context(), conn, func(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
+			if method != protocol.MethodNotifySpaceAvailable {
+				return &protocol.Error{Code: protocol.CodeMethodNotFound}
+			}
+			var input protocol.NotifySpaceAvailableParams
+			if err := appwire.Decode(raw, &input); err != nil {
+				return err
+			}
+			hints <- input.Space
+			return respond(struct{}{})
+		})
+		peer.Start()
+		defer peer.Close()
+		ready <- peer
+		<-peer.Done()
+	}))
+	defer server.Close()
+	app.cfg.SyncAppURL = server.URL
+	app.brokerSecret = "test-broker"
+	var err error
+	app.appClient, err = app.newAppClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.appClient.NotifySpaceAvailable(t.Context(), syntax.SpaceRef(testSpace)); err == nil {
+		t.Fatal("disconnected app accepted a hint")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- app.appClient.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("connection shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("app connection did not stop")
+		}
+	}()
+	var peer *appwire.Peer
+	select {
+	case peer = <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("app connection did not open")
+	}
+	var catalogue protocol.ListManagedSpacesResult
+	if err := peer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1000}, &catalogue); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalogue.Spaces) != 1 || catalogue.Spaces[0] != testSpace {
+		t.Fatalf("catalogue included an unexpected identity: %+v", catalogue.Spaces)
+	}
+	if err := app.appClient.NotifySpaceAvailable(ctx, syntax.SpaceRef(testSpace)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-hints:
+		if got != testSpace {
+			t.Fatalf("hint space = %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not receive hint")
+	}
+}
+
+func TestConfigRequiresSeparatePrivateAppConnection(t *testing.T) {
+	for _, tc := range []struct {
+		url   string
+		valid bool
+	}{
+		{url: "http://127.0.0.1:3005", valid: true},
+		{url: "http://10.20.30.40:3005", valid: true},
+		{url: "", valid: false},
+		{url: "http://8.8.8.8:3005", valid: false},
+		{url: "http://127.0.0.1:3005/app", valid: false},
+		{url: "http://user:secret@127.0.0.1:3005", valid: false},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			cfg := Config{PDSURL: "https://pds.example", PublicURL: "https://app.example", OAuthClientMode: "public", SpaceType: "app.example.scratchpad", Collection: testCollection, SyncURL: "http://127.0.0.1:3004"}
+			cfg.Listen = "127.0.0.1:3000"
+			cfg.DataDir = t.TempDir()
+			cfg.BrokerTokenFile = "test-token"
+			cfg.SyncAppURL = tc.url
+			if err := cfg.validate(); (err == nil) != tc.valid {
+				t.Fatalf("app URL %q validation: %v", tc.url, err)
+			}
+		})
 	}
 }

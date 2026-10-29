@@ -581,7 +581,7 @@ func authorizationFailureState(err error) string {
 	if errors.As(err, &failure) {
 		switch failure.State {
 		case "appNotAuthorized", "attestationInvalid", "authorityRefused", "authorityUnavailable",
-			"brokerUnauthorized", "credentialInvalid", "credentialRejected", "delegationInvalid",
+			"credentialInvalid", "credentialRejected", "delegationInvalid",
 			"noEligibleGrant", "notAuthorized", "providerInvalidResponse", "providerUnavailable",
 			"spaceDeleted", "spaceNotManaged", "spaceNotFound", "insufficientScope", "userNotAuthorized":
 			return failure.State

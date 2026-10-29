@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,6 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
@@ -87,7 +87,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewHTTPAuthorizationSource(root, loadBrokerSecret)
+	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,21 +98,19 @@ func TestLoad(t *testing.T) {
 		audit.start()
 		return provider(ctx, req)
 	}
-	m, err := New(Options{
-		Directory: f.directory, Authorization: source,
-		AppURL: f.app.URL, Service: loadService, PublicJetstreamURL: f.public.URL,
+	m, err := New(Options{PublicOrigin: "https://load-app.example", Directory: f.directory, Authorization: source,
+		App: testAppCaller{root: f.app.URL}, PublicJetstreamURL: f.public.URL,
 		DataDir: t.TempDir(), AllowLoopback: true, Diagnostics: io.Discard,
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
-		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour,
-	})
+		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
 	upstream := &loadUpstream{Manager: m}
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: upstream,
-		Routes: m.Routes(), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
+		Routes: append(m.Routes(), m.PublicRoutes()...), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
 		// Default byte rotation, as Jetstream runs. Blocks follow Jetstream's
 		// 4096-event policy, so the block-count limit is checked, not forced.
 		CompactionInterval: 365 * 24 * time.Hour,
@@ -244,7 +242,7 @@ func TestLoadRelayOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewHTTPAuthorizationSource(root, loadBrokerSecret)
+	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,20 +251,18 @@ func TestLoadRelayOnly(t *testing.T) {
 		audit.start()
 		return provider(ctx, req)
 	}
-	m, err := New(Options{
-		Directory: f.directory, Authorization: source,
-		AppURL: f.app.URL, Service: loadService, PublicJetstreamURL: f.public.URL,
+	m, err := New(Options{PublicOrigin: "https://load-app.example", Directory: f.directory, Authorization: source,
+		App: testAppCaller{root: f.app.URL}, PublicJetstreamURL: f.public.URL,
 		DataDir: t.TempDir(), AllowLoopback: true, Diagnostics: io.Discard, RelayOnly: true,
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
-		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour,
-	})
+		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: m,
-		Routes: m.Routes(), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
+		Routes: append(m.Routes(), m.PublicRoutes()...), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
 		CompactionInterval: 365 * 24 * time.Hour,
 	})
 	if err != nil {
@@ -727,7 +723,7 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 			limit = min(limit, n)
 		}
 		end := min(start+limit, loadSpaces)
-		page := spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new(loadService), Revision: "load-v1", Spaces: make([]string, 0, end-start)}
+		page := protocol.ListManagedSpacesResult{Revision: "load-v1", Spaces: make([]string, 0, end-start)}
 		// The catalogue orders full refs, so group by authority before the
 		// zero-padded numeric key. Numeric space IDs alone are not ref order.
 		for i := start; i < end; i++ {
@@ -743,7 +739,7 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		var input spacesyncapi.SpacesyncGetAuthorization_Input
+		var input protocol.GetAuthorizationParams
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			f.fail(w, err)
 			return
@@ -757,7 +753,7 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, err)
 			return
 		}
-		if len(input.ExcludeGrantIds) != 0 {
+		if len(input.ExcludeGrantIDs) != 0 {
 			f.fail(w, errors.New("unexpected excluded grant in successful synthetic provider"))
 			return
 		}
@@ -768,7 +764,7 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncGetAuthorization_Output{Space: ref.String(), DelegationToken: token, GrantId: "load-grant"})
+		_ = json.NewEncoder(w).Encode(protocol.GetAuthorizationResult{Space: ref.String(), DelegationToken: token, GrantID: "load-grant"})
 	default:
 		f.fail(w, fmt.Errorf("unexpected app method %s", r.URL.Path))
 	}

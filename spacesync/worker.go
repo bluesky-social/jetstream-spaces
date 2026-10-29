@@ -103,17 +103,6 @@ func authorizationStop(err error) bool {
 
 func (m *Manager) providerResult(state string, start time.Time) {
 	m.metrics.observeProvider(state, start)
-	m.mu.Lock()
-	refused := state == "brokerUnauthorized"
-	log := refused && !m.brokerRefused
-	// An unavailable provider is not evidence that the broker works again.
-	if refused || state == "" || state == "noEligibleGrant" || state == "insufficientScope" || state == "spaceNotManaged" {
-		m.brokerRefused = refused
-	}
-	m.mu.Unlock()
-	if log {
-		m.diagnostic(errors.New("provider refused the broker secret; check host-app configuration"))
-	}
 }
 
 func (w *worker) stop(state string) error {
@@ -196,15 +185,8 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 	invalid, notAuthorized, invalidDelegation, deleted, exchanges := 0, 0, 0, 0, 0
 	for {
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-		release, err := w.manager.permit(ctx, w.manager.opts.AppURL)
-		var proof *Authorization
 		providerStart := time.Now()
-		providerAttempted := false
-		if err == nil {
-			providerAttempted = true
-			proof, err = w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: append([]string(nil), excluded...)})
-			release()
-		}
+		proof, err := w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: append([]string(nil), excluded...)})
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -224,7 +206,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			var failure *AuthorizationError
 			if errors.As(err, &failure) {
 				switch failure.State {
-				case "noEligibleGrant", "insufficientScope", "spaceNotManaged", "brokerUnauthorized", "providerUnavailable", "providerInvalidResponse":
+				case "noEligibleGrant", "insufficientScope", "spaceNotManaged", "providerUnavailable", "providerInvalidResponse":
 					state = failure.State
 				default:
 					state = "providerInvalidResponse"
@@ -233,8 +215,6 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			var apiFailure *atclient.APIError
 			if !errors.As(err, &failure) && errors.As(err, &apiFailure) {
 				switch {
-				case apiFailure.StatusCode == http.StatusUnauthorized:
-					state = "brokerUnauthorized"
 				case apiFailure.StatusCode == http.StatusNotFound || apiFailure.StatusCode == http.StatusTooManyRequests || apiFailure.StatusCode >= 500:
 					state = "providerUnavailable"
 				default:
@@ -250,14 +230,10 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 					}
 				}
 			}
-			if providerAttempted {
-				w.manager.providerResult(state, providerStart)
-			}
+			w.manager.providerResult(state, providerStart)
 			return w.stop(state)
 		}
-		if providerAttempted {
-			w.manager.providerResult("", providerStart)
-		}
+		w.manager.providerResult("", providerStart)
 		if !validAuthorization(proof, w.ref, excluded) || !w.manager.consumeProof(proof) {
 			invalid++
 			if invalid < 3 {
@@ -274,7 +250,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			attestation = &proof.ClientAttestation
 		}
 		ctx, cancel = context.WithTimeout(parent, 30*time.Second)
-		release, err = w.manager.authorityPermit(ctx, w.ref)
+		release, err := w.manager.authorityPermit(ctx, w.ref)
 		if err != nil {
 			cancel()
 			if parent.Err() != nil {
@@ -410,7 +386,7 @@ func (w *worker) maintainContext(parent context.Context) error {
 		defer cancel()
 		start := time.Now()
 		expiry, err := readCredential(w, ctx, "", func(space *spaces.Space, ctx context.Context) (syntax.Datetime, error) {
-			return space.RegisterNotify(ctx, w.manager.opts.Service)
+			return space.RegisterNotify(ctx, w.manager.notification.service)
 		})
 		w.manager.metrics.observeNotificationRegistration(start, err)
 		if err != nil {

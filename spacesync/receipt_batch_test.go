@@ -17,13 +17,12 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	defer cancel()
 	live := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "live")
 	deleted := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "deleted")
-	service := "did:web:app.example#space-sync"
-	m, err := New(Options{Directory: identity.NewMockDirectory(), Authorization: fixtureAuthorization(), AppURL: "http://127.0.0.1:1", Service: service, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: identity.NewMockDirectory(), Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalogue = catalogue{service: service, spaces: map[syntax.SpaceRef]struct{}{live: {}, deleted: {}}}
-	launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{live: {}, deleted: {}}}
+	launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})

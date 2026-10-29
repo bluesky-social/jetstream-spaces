@@ -112,7 +112,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	directory := identity.NewMockDirectory()
 	directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: pds.URL}}})
 	m := &Manager{
-		opts: Options{Directory: directory, PublicJetstreamURL: "http://" + public.Addr(), AllowLoopback: true, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 1},
+		opts: Options{PublicOrigin: "https://app.example", Directory: directory, PublicJetstreamURL: "http://" + public.Addr(), AllowLoopback: true, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 1},
 		wake: make(chan struct{}, 1), deletedAccounts: make(map[syntax.DID]bool), errors: make(map[string]string),
 	}
 	spaces := []syntax.SpaceRef{syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a"), syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")}

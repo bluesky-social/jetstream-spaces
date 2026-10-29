@@ -24,7 +24,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/protocol"
 )
 
 const receiverBodyLimit = 32 * 1024
@@ -36,12 +37,33 @@ type sourceReceipt struct {
 	Notification *atproto.SpaceNotifyWrite_Input `json:"notification,omitempty"`
 }
 
+// AppRoutes returns the app WebSocket route for the separate local listener.
+// With an injected app connection, the manager has no WebSocket server to mount.
+func (m *Manager) AppRoutes() []archive.Route {
+	if m.broker == nil {
+		return nil
+	}
+	return []archive.Route{{Pattern: protocol.Path, Handler: m.broker}}
+}
+
+// Routes returns the private status API beside the archive stream and replay.
 func (m *Manager) Routes() []archive.Route {
 	routes := []archive.Route{
+		{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)},
+	}
+	for i := range routes {
+		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
+	}
+	return routes
+}
+
+// PublicRoutes serves the daemon's DID document and signed authority callbacks.
+// Each callback verifies the authority's signature and journals its receipt.
+func (m *Manager) PublicRoutes() []archive.Route {
+	routes := []archive.Route{
+		{Pattern: "GET /.well-known/did.json", Handler: http.HandlerFunc(m.notification.serveDIDDocument)},
 		{Pattern: "/xrpc/com.atproto.space.notifyWrite", Handler: http.HandlerFunc(m.notifyWrite)},
 		{Pattern: "/xrpc/com.atproto.space.notifySpaceDeleted", Handler: http.HandlerFunc(m.notifySpaceDeleted)},
-		{Pattern: "/xrpc/network.bsky.spacesync.notifySpaceAvailable", Handler: http.HandlerFunc(m.notifySpaceAvailable)},
-		{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)},
 	}
 	for i := range routes {
 		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
@@ -81,10 +103,7 @@ func (m *Manager) notificationAuth(w http.ResponseWriter, r *http.Request, ref s
 			return false
 		}
 	}
-	m.mu.Lock()
-	service := m.opts.Service
-	m.mu.Unlock()
-	validator := auth.ServiceAuthValidator{Audience: service, Dir: m.opts.Directory}
+	validator := auth.ServiceAuthValidator{Audience: m.notification.service, Dir: m.opts.Directory}
 	if spaces.VerifyNotificationAuth(r.Context(), &validator, token, endpoint, ref.SpaceAuthority()) != nil {
 		receiverError(w, http.StatusUnauthorized, "AuthenticationRequired", "Invalid notification authorization")
 		return false
@@ -161,18 +180,23 @@ func (m *Manager) notifySpaceDeleted(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-func (m *Manager) notifySpaceAvailable(w http.ResponseWriter, r *http.Request) {
-	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
-		return
+
+// handleAppRequest accepts authenticated app requests on the local WebSocket.
+// A successful hint response means the hint is durable, not that sync finished.
+func (m *Manager) handleAppRequest(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
+	if method != "notifySpaceAvailable" {
+		return &protocol.Error{Code: "MethodNotFound"}
 	}
-	var input spacesyncapi.SpacesyncNotifySpaceAvailable_Input
-	if !receiverDecode(w, r, &input) {
-		return
+	var input protocol.NotifySpaceAvailableParams
+	if len(raw) > receiverBodyLimit || appwire.Decode(raw, &input) != nil {
+		return &protocol.Error{Code: "InvalidRequest"}
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid space reference")
-		return
+		return &protocol.Error{Code: "InvalidRequest"}
+	}
+	if err := ctx.Err(); err != nil {
+		return &protocol.Error{Code: "Unavailable"}
 	}
 	m.mu.Lock()
 	state := m.state
@@ -183,13 +207,8 @@ func (m *Manager) notifySpaceAvailable(w http.ResponseWriter, r *http.Request) {
 		m.pendingHints[ref] = true
 	}
 	m.mu.Unlock()
-	if state == nil {
-		receiverError(w, 503, "Unavailable", "Source has not started")
-		return
-	}
-	if full {
-		receiverError(w, 503, "Unavailable", "Enrollment hint queue is full")
-		return
+	if state == nil || full {
+		return &protocol.Error{Code: "Unavailable"}
 	}
 	if !deleted {
 		if err := state.Journal([]archive.Mutation{{Key: []byte("source/hint/" + encoded(ref.String())), Value: []byte(ref.String())}}); err != nil {
@@ -198,8 +217,7 @@ func (m *Manager) notifySpaceAvailable(w http.ResponseWriter, r *http.Request) {
 				delete(m.pendingHints, ref)
 			}
 			m.mu.Unlock()
-			receiverError(w, 503, "Unavailable", err.Error())
-			return
+			return &protocol.Error{Code: "Unavailable"}
 		}
 		if m.metrics != nil {
 			m.metrics.HintsEnqueuedTotal.Inc()
@@ -208,7 +226,7 @@ func (m *Manager) notifySpaceAvailable(w http.ResponseWriter, r *http.Request) {
 	}
 	m.signal()
 	m.signalHints()
-	w.WriteHeader(http.StatusNoContent)
+	return respond(struct{}{})
 }
 func (m *Manager) getStatus(w http.ResponseWriter, r *http.Request) {
 	if !receiverMethod(w, r, http.MethodGet) {

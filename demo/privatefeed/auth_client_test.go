@@ -20,7 +20,7 @@ func clientModeTestConfig(mode string) Config {
 	return Config{
 		PDSURL: "https://pds.example", PublicURL: "https://app.example",
 		OAuthClientMode: mode, SpaceType: "com.example.privatefeed", PostCollection: "com.example.privatepost",
-		SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync",
+		SyncURL: "http://127.0.0.1:3002", SyncAppURL: "http://127.0.0.1:3003",
 	}
 }
 
@@ -33,7 +33,7 @@ func clientModeTestApp(t *testing.T, s *Store, mode string) *App {
 		t.Fatal(err)
 	}
 	app := &App{cfg: cfg, store: s, oauth: oauthApp, dir: dir, brokerSecret: "test-broker"}
-	configureSyncTestServer(t, app)
+	configureAppClient(t, app)
 	return app
 }
 
@@ -434,5 +434,30 @@ func TestClientModeRejectsUnsupportedMode(t *testing.T) {
 	}
 	if saved != 0 {
 		t.Fatal("rejected mode changed saved settings")
+	}
+}
+
+func TestConfigRequiresSeparatePrivateAppConnection(t *testing.T) {
+	for _, tc := range []struct {
+		url   string
+		valid bool
+	}{
+		{url: "http://127.0.0.1:3005", valid: true},
+		{url: "http://10.20.30.40:3005", valid: true},
+		{url: "", valid: false},
+		{url: "http://8.8.8.8:3005", valid: false},
+		{url: "http://127.0.0.1:3005/app", valid: false},
+		{url: "http://user:secret@127.0.0.1:3005", valid: false},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			cfg := clientModeTestConfig("public")
+			cfg.Listen = "127.0.0.1:3000"
+			cfg.DataDir = t.TempDir()
+			cfg.BrokerTokenFile = "test-token"
+			cfg.SyncAppURL = tc.url
+			if err := cfg.validate(); (err == nil) != tc.valid {
+				t.Fatalf("app URL %q validation: %v", tc.url, err)
+			}
+		})
 	}
 }

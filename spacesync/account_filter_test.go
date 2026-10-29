@@ -88,7 +88,6 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			did := syntax.DID("did:web:first-writer.example")
 			other := syntax.DID("did:web:retained-writer.example")
 			const unrelated = "did:web:no-interest.example"
-			const service = "did:web:app.example#space-sync"
 			signer, err := atcrypto.GeneratePrivateKeyP256()
 			if err != nil {
 				t.Fatal(err)
@@ -170,17 +169,17 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			}
 			directory := writer.manager.opts.Directory.(*identity.MockDirectory)
 			directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
-			m, err := New(Options{Directory: directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), AppURL: public.URL, Service: service, PublicJetstreamURL: public.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+			m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: public.URL}, PublicJetstreamURL: public.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = m.Close() })
 			writer.manager = m
 			m.workers[ref] = writer
-			m.catalogue = catalogue{service: service, revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+			m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
 			retained := accountFixtureRecord(t, other.String())
 			retained.Space = ref.String()
-			runtime, sink, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+			runtime, sink, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 				start: func(state *archive.State) error { m.state = state; return m.loadAccountCursors() },
 				bootstrap: func(ctx context.Context, sink *archive.Sink) error {
 					_, err := sink.Apply(ctx, events(retained), nil)

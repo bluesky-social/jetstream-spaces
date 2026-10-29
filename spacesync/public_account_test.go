@@ -49,7 +49,7 @@ func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
 		}
 	}))
 	defer public.Close()
-	m := &Manager{opts: Options{PublicJetstreamURL: public.URL, AllowLoopback: true}, wake: make(chan struct{}, 1)}
+	m := &Manager{opts: Options{PublicOrigin: "https://app.example", PublicJetstreamURL: public.URL, AllowLoopback: true}, wake: make(chan struct{}, 1)}
 	runtime, err := archive.New(archive.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", LogOutput: io.Discard, Upstream: testSource{
 		start: func(state *archive.State) error {
 			m.state = state

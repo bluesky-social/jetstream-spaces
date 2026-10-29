@@ -2,13 +2,15 @@
 
 space-sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
 
-Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](SPACE_SYNC_APP_GUIDE.md) for the integration details.
+Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the integration details.
 
-Go apps can import [`appserver`](appserver) to serve the app-side protocol through their existing OAuth sessions and database. The [Go integration section](SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) explains the adapters and public and private routes.
+Go apps can import [`appclient`](appclient) to connect through their existing OAuth sessions and database. Read the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the exact contract, including TypeScript client requirements. The [Go integration section](docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) shows the reconnecting app client.
 
-The [private feed demo](demo/privatefeed/README.md) provides text posts with author-approved readers. The existing Compose setup runs this app.
+[`protocol`](protocol) is the public shared Go protocol contract for both ends: payloads, envelopes, errors, method codes, and connection constants. `appclient` adds app-side connection and backend conveniences; the WebSocket contract does not require Go.
 
-The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. Its SQLite record view comes only from space-sync. Both demos require an existing Spaces-capable PDS.
+The [private feed demo](demo/privatefeed/README.md) provides text posts with author-approved readers. Its [Compose file](demo/privatefeed/compose.yaml) runs this app.
+
+The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. It has its own [Compose file](demo/scratchpad/compose.yaml). Its SQLite record view comes only from space-sync. Both demos require an existing Spaces-capable PDS.
 
 ## Requirements
 
@@ -17,7 +19,8 @@ To run space-sync, you need:
 - Go 1.27.2, or Nix for the included development shell.
 - An app configured as described in the app development guide.
 - Spaces services that support the draft APIs.
-- A private file containing the shared secret that your app accepts.
+- A private file containing the secret shared by the app and daemon.
+- A fixed notification DID service that points to the daemon's public HTTPS callback root.
 - Access to a public Jetstream service for account updates.
 
 ## Run
@@ -28,13 +31,15 @@ Run the commands below from the repository root. If you use Nix, open the develo
 nix develop --extra-experimental-features 'nix-command flakes'
 ```
 
-Start your configured app. Save its shared secret in a private file. Replace `/path/to/broker-secret` below with that file path.
+Save the shared secret in a private file. Configure your app's `SyncURL` as `http://127.0.0.1:3003` and use the same secret. The app opens an authenticated WebSocket to the daemon. It does not host catalogue or authorization HTTP endpoints.
 
-This example uses an app at `http://127.0.0.1:3000`:
+Replace the secret file and public HTTPS origin below with your deployment values:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-url http://127.0.0.1:3000 \
+  --app-listen 127.0.0.1:3003 \
+  --notification-listen :3004 \
+  --public-origin https://sync.boards.example \
   --broker-token-file /path/to/broker-secret \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
   --listen 127.0.0.1:3002 \
@@ -42,6 +47,12 @@ go run ./cmd/space-sync \
 ```
 
 Do not expose port 3002 to the public internet. It serves records from all configured spaces. Keep `./data/space-sync` across restarts to preserve saved records and progress.
+
+Keep port 3003 private too. Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS DNS origin, not its bind address. The current DID resolver does not support nondefault ports. The daemon derives `did:web:sync.boards.example#space-sync` from the example origin and serves its DID document automatically.
+
+Route `GET /.well-known/did.json`, `POST /xrpc/com.atproto.space.notifyWrite`, and `POST /xrpc/com.atproto.space.notifySpaceDeleted` to port 3004 through an HTTPS reverse proxy. Do not add a proxy login challenge. For a separate daemon origin, proxy its root to port 3004. To share the app origin, route only those three paths to port 3004 and other paths to the app UI. Do not expose the archive or app WebSocket listener.
+
+The app does not relay notifications. Start the app's reconnecting client alongside its projection consumer. Keep the public origin fixed across restarts.
 
 For the full list of flags, run `go run ./cmd/space-sync --help`.
 

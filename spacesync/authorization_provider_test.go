@@ -28,7 +28,7 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 		{"no-grant", 400, `{"error":"NoEligibleGrant"}`, "noEligibleGrant", false},
 		{"scope", 400, `{"error":"InsufficientScope"}`, "insufficientScope", false},
 		{"unmanaged", 400, `{"error":"SpaceNotManaged"}`, "spaceNotManaged", false},
-		{"broker", 401, `{"error":"AuthenticationRequired","message":"do not expose secret"}`, "brokerUnauthorized", false},
+		{"broker", 401, `{"error":"AuthenticationRequired","message":"do not expose secret"}`, "providerInvalidResponse", false},
 		{"missing", 404, `not installed`, "providerUnavailable", false},
 		{"rate", 429, `{"error":"NoEligibleGrant"}`, "providerUnavailable", false},
 		{"server", 500, `{"error":"InsufficientScope"}`, "providerUnavailable", false},
@@ -38,7 +38,7 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 		{"array", 200, `[]`, "", true},
 		{"null", 200, `null`, "", true},
 		{"trailing-json", 200, `{} {}`, "", true},
-		{"oversized", 200, `{"space":"` + strings.Repeat("x", authorizationResponseLimit) + `"}`, "", true},
+		{"oversized", 200, `{"space":"` + strings.Repeat("x", (4<<20)) + `"}`, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +51,7 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 			}))
 			defer server.Close()
 			root, _ := url.Parse(server.URL)
-			source, err := NewHTTPAuthorizationSource(root, "fixture-broker")
+			source, err := testHTTPAuthorizationSource(root, "fixture-broker")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestHTTPAuthorizationProviderRejectsRedirectAndBroker(t *testing.T) {
 	}))
 	defer redirect.Close()
 	root, _ := url.Parse(redirect.URL)
-	source, err := NewHTTPAuthorizationSource(root, "secret")
+	source, err := testHTTPAuthorizationSource(root, "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestHTTPAuthorizationProviderRejectsRedirectAndBroker(t *testing.T) {
 		t.Fatalf("provider redirect was followed: hits=%d err=%v", redirected.Load(), err)
 	}
 	for _, secret := range []string{"", "one\r\ntwo"} {
-		if _, err := NewHTTPAuthorizationSource(root, secret); err == nil {
+		if _, err := testHTTPAuthorizationSource(root, secret); err == nil {
 			t.Fatal("unsafe broker secret accepted")
 		}
 	}
@@ -122,7 +122,7 @@ func TestHTTPAuthorizationProviderIgnoresEnvironmentProxy(t *testing.T) {
 	// A literal private HTTPS destination would use CONNECT if environment proxies
 	// were enabled. It need not be reachable to prove that no proxy sees the secret.
 	root, _ := url.Parse("https://10.255.255.1:54321")
-	source, err := NewHTTPAuthorizationSource(root, "private-secret")
+	source, err := testHTTPAuthorizationSource(root, "private-secret")
 	if err != nil {
 		t.Fatal(err)
 	}

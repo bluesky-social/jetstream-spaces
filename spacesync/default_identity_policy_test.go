@@ -21,13 +21,11 @@ const defaultPolicyDID = syntax.DID("did:plc:abcdefghijklmnopqrstuvwx")
 
 func newDefaultPolicyManager(t *testing.T, allowLoopback bool) (*Manager, *identity.BaseDirectory) {
 	t.Helper()
-	manager, err := New(Options{
-		Authorization:      fixtureAuthorization(),
-		AppURL:             "http://127.0.0.1:8080",
+	manager, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(),
+		App:                testAppCaller{root: "http://127.0.0.1:8080"},
 		PublicJetstreamURL: "https://jetstream.example.com",
 		DataDir:            t.TempDir(),
-		AllowLoopback:      allowLoopback,
-	})
+		AllowLoopback:      allowLoopback})
 	if err != nil {
 		t.Fatal(err)
 	}

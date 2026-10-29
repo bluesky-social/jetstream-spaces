@@ -11,7 +11,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appserver"
+	"github.com/bluesky-social/space-sync/appclient"
 )
 
 type syncBackend struct {
@@ -19,15 +19,14 @@ type syncBackend struct {
 	app *App
 }
 
-func (b syncBackend) Authorize(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+func (b syncBackend) Authorize(ctx context.Context, input appclient.AuthorizationRequest, respond func(appclient.Authorization) error) error {
 	return b.app.authorizeSync(ctx, input, respond)
 }
 
-func (a *App) newSyncServer() (*appserver.Server, error) {
-	return appserver.New(appserver.Config{
-		SyncURL: a.cfg.SyncURL, NotificationService: a.cfg.NotificationService,
+func (a *App) newAppClient() (*appclient.Client, error) {
+	return appclient.New(appclient.Config{
+		SyncURL:      a.cfg.SyncAppURL,
 		BrokerSecret: a.brokerSecret, Backend: syncBackend{Store: a.store, app: a},
-		Directory: a.dir, HTTPClient: a.client,
 	})
 }
 
@@ -48,30 +47,24 @@ func (s *Store) ListManagedSpaces(ctx context.Context) ([]syntax.SpaceRef, error
 	return spaces, rows.Err()
 }
 
-func (s *Store) IsKnownSpace(ctx context.Context, space syntax.SpaceRef) (bool, error) {
-	var known bool
-	err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM spaces WHERE space=? UNION ALL SELECT 1 FROM sync_deleted_spaces WHERE space=?)", space.String(), space.String()).Scan(&known)
-	return known, err
-}
-
 func syncGrantError(err error) error {
 	if errors.Is(err, ErrNoGrant) || errors.Is(err, ErrNotSignedIn) || errors.Is(err, oauth.ErrGrantRevoked) {
-		return appserver.ErrNoEligibleGrant
+		return appclient.ErrNoEligibleGrant
 	}
 	var networkError net.Error
 	var endpointError *oauth.TokenEndpointError
 	var apiError *atclient.APIError
 	if errors.As(err, &networkError) || errors.As(err, &endpointError) || errors.As(err, &apiError) || errors.Is(err, context.DeadlineExceeded) {
-		return appserver.ErrUnavailable
+		return appclient.ErrUnavailable
 	}
 	return err
 }
 
-func (a *App) authorizeSync(ctx context.Context, input appserver.AuthorizationRequest, respond func(appserver.Authorization) error) error {
+func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRequest, respond func(appclient.Authorization) error) error {
 	var owner string
 	err := a.store.DB.QueryRowContext(ctx, "SELECT owner FROM spaces WHERE space=?", input.Space.String()).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return appserver.ErrSpaceNotManaged
+		return appclient.ErrSpaceNotManaged
 	}
 	if err != nil {
 		return err
@@ -85,49 +78,49 @@ func (a *App) authorizeSync(ctx context.Context, input appserver.AuthorizationRe
 	}
 	for _, excluded := range input.ExcludeGrantIDs {
 		if excluded == grant.GrantID {
-			return appserver.ErrNoEligibleGrant
+			return appclient.ErrNoEligibleGrant
 		}
 	}
 	if len(grant.GrantID) == 0 || len(grant.GrantID) > 256 {
 		return errors.New("invalid saved grant ID")
 	}
 	if !auth.ScopeAllowsSpaceRead(grant.Scopes, syntax.DID(owner), input.Space) {
-		return appserver.ErrInsufficientScope
+		return appclient.ErrInsufficientScope
 	}
 	delegation, err := atproto.SpaceGetDelegationToken(ctx, session.APIClient(), input.Space.String())
 	if err != nil {
 		var apiError *atclient.APIError
 		if errors.Is(err, oauth.ErrGrantRevoked) || errors.Is(err, ErrNoGrant) {
-			return appserver.ErrNoEligibleGrant
+			return appclient.ErrNoEligibleGrant
 		}
 		if errors.As(err, &apiError) && apiError.Name == "InsufficientScope" {
-			return appserver.ErrInsufficientScope
+			return appclient.ErrInsufficientScope
 		}
-		return appserver.ErrUnavailable
+		return appclient.ErrUnavailable
 	}
 	if delegation == nil || delegation.Token == "" || len(delegation.Token) > 8192 {
-		return appserver.ErrUnavailable
+		return appclient.ErrUnavailable
 	}
 	// Keep the policy guard through the response, not just proof acquisition.
 	a.policyMu.RLock()
 	defer a.policyMu.RUnlock()
 	current, err := a.store.CurrentGrant(ctx, owner)
 	if errors.Is(err, ErrNoGrant) {
-		return appserver.ErrNoEligibleGrant
+		return appclient.ErrNoEligibleGrant
 	}
 	if err != nil {
 		return err
 	}
 	if current.GrantID != grant.GrantID || current.Version != grant.Version || current.SessionID != grant.SessionID {
-		return appserver.ErrNoEligibleGrant
+		return appclient.ErrNoEligibleGrant
 	}
 	if !auth.ScopeAllowsSpaceRead(current.Scopes, syntax.DID(owner), input.Space) {
-		return appserver.ErrInsufficientScope
+		return appclient.ErrInsufficientScope
 	}
 	var currentOwner string
 	err = a.store.DB.QueryRowContext(ctx, "SELECT owner FROM spaces WHERE space=?", input.Space.String()).Scan(&currentOwner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return appserver.ErrSpaceNotManaged
+		return appclient.ErrSpaceNotManaged
 	}
 	if err != nil {
 		return err
@@ -152,12 +145,12 @@ func (a *App) authorizeSync(ctx context.Context, input appserver.AuthorizationRe
 		return err
 	}
 	if !stillCurrent {
-		return appserver.ErrNoEligibleGrant
+		return appclient.ErrNoEligibleGrant
 	}
-	return respond(appserver.Authorization{
+	return respond(appclient.Authorization{
 		DelegationToken: delegation.Token, GrantID: grant.GrantID,
 		ClientAttestation: clientAttestation,
 	})
 }
 
-var _ appserver.Backend = syncBackend{}
+var _ appclient.Backend = syncBackend{}

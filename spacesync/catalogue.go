@@ -2,29 +2,23 @@ package spacesync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
-	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
-	"github.com/bluesky-social/space-sync/localnet"
+	"github.com/bluesky-social/space-sync/protocol"
 )
 
-const catalogueBodyLimit = 4 << 20
-
-var catalogueHTTPClient = localnet.HTTPClient(30 * time.Second)
-
-type catalogue struct {
-	service, revision string
-	spaces            map[syntax.SpaceRef]struct{}
+type appCaller interface {
+	Call(context.Context, string, any, any) error
 }
 
-func fetchCatalogue(ctx context.Context, appURL string) (catalogue, error) {
+type catalogue struct {
+	revision string
+	spaces   map[syntax.SpaceRef]struct{}
+}
+
+func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
 	for range 4 {
 		result := catalogue{spaces: make(map[syntax.SpaceRef]struct{})}
 		cursor := ""
@@ -32,66 +26,22 @@ func fetchCatalogue(ctx context.Context, appURL string) (catalogue, error) {
 		previous := ""
 		restart := false
 		for {
-			u, err := localnet.LocalRootURL(appURL)
-			if err != nil {
-				return catalogue{}, err
-			}
-			u.Path = "/xrpc/network.bsky.spacesync.listManagedSpaces"
-			q := u.Query()
-			q.Set("limit", "1000")
-			if cursor != "" {
-				q.Set("cursor", cursor)
-			}
-			u.RawQuery = q.Encode()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-			if err != nil {
-				return catalogue{}, err
-			}
-			resp, err := catalogueHTTPClient.Do(req)
-			if err != nil {
-				return catalogue{}, fmt.Errorf("loading app catalogue: %w", err)
-			}
-			if resp.StatusCode == http.StatusBadRequest && cursor != "" {
-				_ = resp.Body.Close()
+			var page protocol.ListManagedSpacesResult
+			err := app.Call(ctx, "listManagedSpaces", protocol.ListManagedSpacesParams{Limit: 1000, Cursor: cursor}, &page)
+			var failure *protocol.Error
+			if cursor != "" && errors.As(err, &failure) && failure.Code == "InvalidRequest" {
 				restart = true
 				break
 			}
-			if resp.StatusCode != http.StatusOK {
-				_ = resp.Body.Close()
-				return catalogue{}, fmt.Errorf("loading app catalogue: HTTP %d", resp.StatusCode)
-			}
-			// Keep the explicit transport so pagination retains strict body and JSON limits.
-			var page spacesyncapi.SpacesyncListManagedSpaces_Output
-			limited := &io.LimitedReader{R: resp.Body, N: catalogueBodyLimit + 1}
-			decoder := json.NewDecoder(limited)
-			err = decoder.Decode(&page)
-			if err == nil {
-				var extra any
-				if decoder.Decode(&extra) != io.EOF {
-					err = errors.New("catalogue must contain one JSON object")
-				}
-			}
-			closeErr := resp.Body.Close()
 			if err != nil {
-				return catalogue{}, fmt.Errorf("decoding app catalogue: %w", err)
+				return catalogue{}, fmt.Errorf("loading app catalogue: %w", err)
 			}
-			if closeErr != nil {
-				return catalogue{}, closeErr
-			}
-			if limited.N == 0 || page.Spaces == nil || page.Revision == "" {
-				return catalogue{}, errors.New("invalid or oversized app catalogue")
-			}
-			service := ""
-			if page.Service != nil {
-				service = *page.Service
-				if err := validateService(service); err != nil {
-					return catalogue{}, err
-				}
+			if page.Spaces == nil || page.Revision == "" {
+				return catalogue{}, errors.New("invalid app catalogue")
 			}
 			if cursor == "" {
-				result.service = service
 				result.revision = page.Revision
-			} else if result.revision != page.Revision || result.service != service {
+			} else if result.revision != page.Revision {
 				restart = true
 				break
 			}
@@ -120,15 +70,4 @@ func fetchCatalogue(ctx context.Context, appURL string) (catalogue, error) {
 		}
 	}
 	return catalogue{}, errors.New("app catalogue changed repeatedly during pagination")
-}
-
-func validateService(service string) error {
-	parts := strings.SplitN(service, "#", 3)
-	if _, err := syntax.ParseDID(parts[0]); err != nil {
-		return fmt.Errorf("invalid notification service DID: %w", err)
-	}
-	if len(parts) > 2 || (len(parts) == 2 && parts[1] == "") || strings.ContainsAny(service, " \t\r\n") {
-		return errors.New("invalid notification service fragment")
-	}
-	return nil
 }

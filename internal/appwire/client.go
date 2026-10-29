@@ -1,0 +1,75 @@
+package appwire
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/bluesky-social/space-sync/localnet"
+	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/coder/websocket"
+)
+
+// Run connects to the private broker and reconnects after a disconnect. The
+// root URL uses HTTP or HTTPS. The client adds Path and uses WebSocket traffic.
+// onConnect must return promptly. Its Caller belongs only to that connection.
+func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect func(Caller)) error {
+	root, err := localnet.LocalRootURL(rootURL)
+	if err != nil {
+		return errors.New("appwire: invalid private broker root URL")
+	}
+	if !ValidSecret(secret) {
+		return errors.New("appwire: broker secret must be a nonempty ASCII token")
+	}
+	root.Path = protocol.Path
+	if root.Scheme == "https" {
+		root.Scheme = "wss"
+	} else {
+		root.Scheme = "ws"
+	}
+	client := localnet.HTTPClient(protocol.RequestTimeout)
+	defer client.CloseIdleConnections()
+	delay := 250 * time.Millisecond
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, protocol.RequestTimeout)
+		conn, _, dialErr := websocket.Dial(dialCtx, root.String(), &websocket.DialOptions{
+			HTTPClient:   client,
+			HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + secret}},
+			Subprotocols: []string{protocol.Subprotocol},
+		})
+		cancel()
+		if dialErr == nil {
+			if conn.Subprotocol() != protocol.Subprotocol {
+				_ = conn.CloseNow()
+			} else {
+				started := time.Now()
+				connection := NewPeer(ctx, conn, handler)
+				connection.Start()
+				if onConnect != nil {
+					onConnect(connection)
+				}
+				<-connection.done
+				if time.Since(started) >= protocol.PingInterval {
+					delay = 250 * time.Millisecond
+				}
+			}
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if delay < 5*time.Second {
+			delay *= 2
+			if delay > 5*time.Second {
+				delay = 5 * time.Second
+			}
+		}
+	}
+}

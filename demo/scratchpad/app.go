@@ -15,7 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appserver"
+	"github.com/bluesky-social/space-sync/appclient"
 	"github.com/bluesky-social/space-sync/localnet"
 )
 
@@ -24,9 +24,9 @@ const maxNoteBytes = 64 << 10
 
 // Config contains the scratchpad's deployment and published schema identities.
 type Config struct {
-	Listen, PDSURL, PublicURL, OAuthClientMode string
-	SyncURL, BrokerTokenFile, DataDir          string
-	SpaceType, Collection, NotificationService string
+	Listen, PDSURL, PublicURL, OAuthClientMode    string
+	SyncURL, SyncAppURL, BrokerTokenFile, DataDir string
+	SpaceType, Collection                         string
 }
 
 type ManagedSpace struct {
@@ -71,7 +71,7 @@ type App struct {
 	syncClient   *http.Client
 	spaceClient  *spaces.Client
 	brokerSecret string
-	syncServer   *appserver.Server
+	appClient    *appclient.Client
 	policyMu     sync.RWMutex
 	syncMu       sync.RWMutex
 	syncState    SyncState
@@ -108,11 +108,11 @@ func (cfg *Config) validate() error {
 	if cfg.Listen == "" || cfg.DataDir == "" || cfg.BrokerTokenFile == "" {
 		return errors.New("listen address, data directory, and broker token file are required")
 	}
-	public, _ := url.Parse(cfg.PublicURL)
-	cfg.NotificationService = "did:web:" + url.QueryEscape(public.Host) + "#space-sync"
-	if _, err := syntax.ParseDID(strings.SplitN(cfg.NotificationService, "#", 2)[0]); err != nil {
-		return fmt.Errorf("invalid public notification identity: %w", err)
+	appURL, err := localnet.LocalRootURL(cfg.SyncAppURL)
+	if err != nil {
+		return fmt.Errorf("invalid private space-sync app URL: %w", err)
 	}
+	cfg.SyncAppURL = strings.TrimSuffix(appURL.String(), "/")
 	return nil
 }
 
@@ -144,7 +144,7 @@ func newScratchpadApp(ctx context.Context, cfg Config) (*App, error) {
 	app := &App{cfg: cfg, store: store, oauth: oauthApp, dir: directory, client: client, brokerSecret: strings.TrimSpace(string(secret))}
 	app.syncClient = localnet.HTTPClient(12 * time.Second)
 	app.spaceClient = spaces.NewClient(spaces.ClientOptions{Directory: directory, HTTPClient: client})
-	app.syncServer, err = app.newSyncServer()
+	app.appClient, err = app.newAppClient()
 	if err != nil {
 		return fail(err)
 	}
@@ -155,22 +155,9 @@ func (a *App) Handler() (http.Handler, error) {
 	mux := http.NewServeMux()
 	a.registerAuth(mux)
 	a.registerWeb(mux)
-	if err := a.syncServer.RegisterPublic(mux); err != nil {
-		return nil, err
-	}
-	if err := a.syncServer.RegisterPrivate(mux); err != nil {
-		return nil, err
-	}
-	mux.HandleFunc("GET /.well-known/did.json", a.serveDID)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webHeaders(w)
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		mux.ServeHTTP(w, r)
 	}), nil
-}
-
-func (a *App) serveDID(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/did+json")
-	did := strings.SplitN(a.cfg.NotificationService, "#", 2)[0]
-	_, _ = fmt.Fprintf(w, `{"@context":["https://www.w3.org/ns/did/v1"],"id":%q,"service":[{"id":%q,"type":"AtprotoSpaceService","serviceEndpoint":%q}]}`, did, a.cfg.NotificationService, a.cfg.PublicURL)
 }

@@ -29,9 +29,10 @@ func demoCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3000", Sources: cli.EnvVars("DEMO_LISTEN"), Usage: "HTTP listener behind the public HTTPS proxy"},
 			&cli.StringFlag{Name: "pds-url", Required: true, Sources: cli.EnvVars("DEMO_PDS_URL"), Usage: "HTTPS root URL of the existing Spaces PDS"},
-			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("DEMO_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and signed notifications"},
+			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("DEMO_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and pages"},
 			&cli.StringFlag{Name: "oauth-client-mode", Value: "confidential", Sources: cli.EnvVars("DEMO_OAUTH_CLIENT_MODE"), Usage: "OAuth client mode: public or confidential"},
 			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3002", Sources: cli.EnvVars("DEMO_SPACE_SYNC_URL"), Usage: "private root URL of the space-sync daemon"},
+			&cli.StringFlag{Name: "space-sync-app-url", Value: "http://127.0.0.1:3003", Sources: cli.EnvVars("DEMO_SPACE_SYNC_APP_URL"), Usage: "private root URL of the daemon app WebSocket listener"},
 			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("DEMO_BROKER_TOKEN_FILE"), Usage: "file with the same shared secret used by space-sync"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/demo", Sources: cli.EnvVars("DEMO_DATA_DIR"), Usage: "private directory for saved sessions and posts"},
 			&cli.StringFlag{Name: "space-type", Value: "com.example.privatefeed", Sources: cli.EnvVars("DEMO_SPACE_TYPE"), Usage: "NSID of this app's space type declaration"},
@@ -47,7 +48,7 @@ func demoCommand() *cli.Command {
 			return runDemo(ctx, Config{
 				Listen: cmd.String("listen"), PDSURL: cmd.String("pds-url"), PublicURL: cmd.String("public-url"),
 				OAuthClientMode: cmd.String("oauth-client-mode"),
-				SyncURL:         cmd.String("space-sync-url"), BrokerTokenFile: cmd.String("broker-token-file"),
+				SyncURL:         cmd.String("space-sync-url"), SyncAppURL: cmd.String("space-sync-app-url"), BrokerTokenFile: cmd.String("broker-token-file"),
 				DataDir: cmd.String("data-dir"), SpaceType: cmd.String("space-type"), PostCollection: cmd.String("post-collection"),
 			})
 		},
@@ -75,7 +76,12 @@ func runDemo(ctx context.Context, cfg Config) error {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
 	}
-	errorsC := make(chan error, 2)
+	errorsC := make(chan error, 3)
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		errorsC <- app.appClient.Run(ctx)
+	}()
 	projectionDone := make(chan struct{})
 	go func() {
 		defer close(projectionDone)
@@ -96,6 +102,11 @@ func runDemo(ctx context.Context, cfg Config) error {
 	case <-projectionDone:
 	case <-shutdownCtx.Done():
 		shutdownErr = errors.Join(shutdownErr, errors.New("stream consumer did not stop before the shutdown deadline"))
+	}
+	select {
+	case <-syncDone:
+	case <-shutdownCtx.Done():
+		shutdownErr = errors.Join(shutdownErr, errors.New("app connection did not stop before shutdown"))
 	}
 	if errors.Is(runErr, http.ErrServerClosed) || errors.Is(runErr, context.Canceled) {
 		runErr = nil

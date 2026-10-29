@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -25,7 +26,6 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/ipfs/go-cid"
 )
 
@@ -54,10 +54,10 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(carData) }))
 			unrelated := fixtureWorker(t, other, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(otherCAR) }))
 			app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "withdrawn"})
+				_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "withdrawn"})
 			}))
 			t.Cleanup(app.Close)
-			m, err := New(Options{Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+			m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,9 +72,9 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			m.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 			writer.manager, unrelated.manager = m, m
 			m.workers[ref], m.workers[other] = writer, unrelated
-			m.catalogue = catalogue{service: service, revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+			m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
 			m.knownSpaces[ref] = true
-			runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+			runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 				start: func(state *archive.State) error { m.state = state; return nil },
 				bootstrap: func(ctx context.Context, sink *archive.Sink) error {
 					if err := writer.refresh(ctx, sink, did, nil); err != nil {
@@ -178,12 +178,12 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			if err := public.WaitReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			restarted, err := New(Options{Directory: m.opts.Directory, Authorization: m.opts.Authorization, AppURL: app.URL, Service: service, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
+			restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: m.opts.Directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = restarted.Close() })
-			runtime, sink, stop = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, restarted.Routes(), testSource{
+			runtime, sink, stop = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(restarted.Routes(), restarted.PublicRoutes()...), testSource{
 				start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 				bootstrap: func(context.Context, *archive.Sink) error { return nil },
 				close:     restarted.Close,
@@ -387,10 +387,10 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	finalCAR, finalRev := snapshotFixtureAt(t, ref, did, signer, []fixtureRecord{{"com.example.record", "same", final}}, syntax.NewTIDFromInteger(2345))
 	writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(initialCAR) }))
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "withdrawn"})
+		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "withdrawn"})
 	}))
 	t.Cleanup(app.Close)
-	m, err := New(Options{Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,9 +401,9 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	m.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	writer.manager = m
 	m.workers[ref] = writer
-	m.catalogue = catalogue{service: service, revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
 	m.knownSpaces[ref] = true
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error { return writer.refresh(ctx, sink, did, nil) },
 	})

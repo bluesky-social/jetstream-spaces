@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +19,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -31,6 +32,19 @@ func brokerFile(t *testing.T, secret string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func localAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return address
 }
 
 // Drive identity resolution through the catalogue and credential exchange, not
@@ -52,24 +66,28 @@ func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCa
 		_, _, _ = conn.Read(r.Context())
 	}))
 	t.Cleanup(public.Close)
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/xrpc/network.bsky.spacesync.listManagedSpaces":
-			_ = json.NewEncoder(w).Encode(map[string]any{"service": "did:web:app.example#space-sync", "spaces": []string{space}, "revision": "1"})
-		case "/xrpc/network.bsky.spacesync.getAuthorization":
-			providerCalls.Add(1)
-			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))}).SignedString([]byte("fixture-user-key"))
-			if err != nil {
-				t.Error(err)
-				return
+	appAddress := localAddress(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	appDone := make(chan error, 1)
+	go func() {
+		appDone <- appwire.Run(ctx, "http://"+appAddress, "fixture-broker-secret", func(ctx context.Context, method string, params json.RawMessage, respond func(any) error) error {
+			switch method {
+			case "listManagedSpaces":
+				return respond(protocol.ListManagedSpacesResult{Spaces: []string{space}, Revision: "1"})
+			case "getAuthorization":
+				providerCalls.Add(1)
+				token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))}).SignedString([]byte("fixture-user-key"))
+				if err != nil {
+					return err
+				}
+				return respond(protocol.GetAuthorizationResult{Space: space, DelegationToken: token, GrantID: "fixture-grant"})
+			default:
+				return &protocol.Error{Code: "MethodNotFound"}
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"space": space, "delegationToken": token, "grantId": "fixture-grant"})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(app.Close)
-	args := []string{"space-sync", "--app-url", app.URL, "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
+		}, nil)
+	}()
+	t.Cleanup(func() { cancel(); <-appDone })
+	args := []string{"space-sync", "--app-listen", appAddress, "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
 	if allowLoopback {
 		args = append(args, "--allow-loopback-upstreams")
 	}
@@ -166,9 +184,13 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		args := identityCLIArgs(t, plc.URL, false, &providerCalls)
+		notificationAddress := localAddress(t)
 		for i, arg := range args {
 			if arg == "--listen" {
 				args[i+1] = address
+			}
+			if arg == "--notification-listen" {
+				args[i+1] = notificationAddress
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -211,7 +233,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := json.Marshal(map[string]string{"space": "at://" + did + "/space/com.example.board/test"})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/"+method.String(), bytes.NewReader(body))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+notificationAddress+"/xrpc/"+method.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		response, err := http.DefaultClient.Do(req)
@@ -233,7 +255,7 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 	const message = "--broker-token-file (SPACE_SYNC_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
 	t.Setenv("SPACE_SYNC_BROKER_TOKEN_FILE", "")
 	for _, path := range []string{"", filepath.Join(t.TempDir(), "missing"), brokerFile(t, " \t\n")} {
-		args := []string{"space-sync", "--public-jetstream-url", "https://jetstream.example"}
+		args := []string{"space-sync", "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example"}
 		if path != "" {
 			args = append(args, "--broker-token-file", path)
 		}
@@ -244,14 +266,11 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 	}
 }
 
-func TestCLIRejectsPlainHTTPPrivateApp(t *testing.T) {
-	for _, root := range []string{"http://10.0.0.1", "http://192.168.1.2", "http://[fe80::1]"} {
-		if _, err := url.Parse(root); err != nil {
-			t.Fatal(err)
-		}
-		err := newApp().Run(context.Background(), []string{"space-sync", "--app-url", root, "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		if err == nil || !strings.Contains(err.Error(), "plain HTTP app URLs require") {
-			t.Fatalf("private HTTP app accepted: %s: %v", root, err)
+func TestCLIRejectsPublicAppListener(t *testing.T) {
+	for _, address := range []string{"0.0.0.0:3003", ":3003", "8.8.8.8:3003"} {
+		err := newApp().Run(context.Background(), []string{"space-sync", "--app-listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
+		if err == nil || !strings.Contains(err.Error(), "invalid --app-listen") {
+			t.Fatalf("public app listener accepted: %s: %v", address, err)
 		}
 	}
 }
@@ -285,5 +304,20 @@ func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	}
 	if providerCalls.Load() == 0 || proxyHits.Load() != 0 {
 		t.Fatalf("identity used environment proxy or did not reach resolution: provider=%d proxy=%d", providerCalls.Load(), proxyHits.Load())
+	}
+}
+
+func TestCLIRequiresValidPublicOrigin(t *testing.T) {
+	t.Setenv("SPACE_SYNC_PUBLIC_ORIGIN", "")
+	for _, origin := range []string{"", "http://sync.example.com", "https://sync.example.com:8443", "https://sync.example.com/path"} {
+		t.Run(origin, func(t *testing.T) {
+			args := []string{"space-sync", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret"), "--data-dir", t.TempDir()}
+			if origin != "" {
+				args = append(args, "--public-origin", origin)
+			}
+			if err := newApp().Run(context.Background(), args); err == nil {
+				t.Fatal("missing or invalid public origin accepted")
+			}
+		})
 	}
 }

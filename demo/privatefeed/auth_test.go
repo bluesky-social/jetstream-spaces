@@ -119,14 +119,14 @@ func authTestConsent(t *testing.T, s *Store, sd oauth.ClientSessionData) (Grant,
 
 func authTestApp(t *testing.T, s *Store) *App {
 	t.Helper()
-	cfg := Config{PDSURL: "https://pds.example", PublicURL: "https://app.example", OAuthClientMode: "public", SpaceType: "com.example.privatefeed", PostCollection: "com.example.privatepost", SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync"}
+	cfg := Config{PDSURL: "https://pds.example", PublicURL: "https://app.example", OAuthClientMode: "public", SpaceType: "com.example.privatefeed", PostCollection: "com.example.privatepost", SyncURL: "http://127.0.0.1:3002", SyncAppURL: "http://127.0.0.1:3003"}
 	dir := identity.NewMockDirectory()
 	oauthApp, err := newOAuth(context.Background(), cfg, s, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	app := &App{cfg: cfg, store: s, oauth: oauthApp, dir: dir, brokerSecret: "test-broker"}
-	configureSyncTestServer(t, app)
+	configureAppClient(t, app)
 	return app
 }
 
@@ -933,14 +933,12 @@ func TestAuthLoginCreatesMissingSpace(t *testing.T) {
 			return authTestResponse(`{"members":[{"did":"` + sd.AccountDID.String() + `","read":true,"write":true}]}`), nil
 		case "/xrpc/com.atproto.simplespace.putMember":
 			return authTestResponse(`{}`), nil
-		case "/xrpc/network.bsky.spacesync.notifySpaceAvailable":
-			return authTestResponse(`{}`), nil
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			return authTestResponse(`{}`), nil
 		}
 	})}
-	configureSyncTestServer(t, app)
+	configureAppClient(t, app)
 	created, err := app.ensureOwnSpace(ctx, sd.AccountDID.String(), "alice.example")
 	if err != nil || !created {
 		t.Fatalf("missing space was not created: created=%v err=%v", created, err)

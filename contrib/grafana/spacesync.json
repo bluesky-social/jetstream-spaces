@@ -2715,7 +2715,7 @@
       "id": 38,
       "type": "timeseries",
       "title": "Notifications",
-      "description": "Signed notifyWrite, notifySpaceDeleted and notifySpaceAvailable results.",
+      "description": "Signed notifyWrite and notifySpaceDeleted callback results.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

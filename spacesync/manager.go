@@ -34,13 +34,20 @@ type Options struct {
 	// Directory resolves identities. If nil, New uses a bounded source-owned cache.
 	// An injected caching directory must fence pre-purge work: later lookups must
 	// neither join that work nor observe cache entries it publishes after Purge.
-	Directory     identity.Directory
+	Directory identity.Directory
+	// BrokerSecret authenticates the app on the separate local WebSocket listener.
+	// It is required unless App supplies an existing connection.
+	BrokerSecret string
+	// App overrides the built-in app connection for embedded use.
+	App           appCaller
 	Authorization AuthorizationSource
 	// Client, when injected, must use the same Directory for identity resolution.
-	Client                                       *spaces.Client
-	AppURL, Service, PublicJetstreamURL, DataDir string
-	ReconcileInterval                            time.Duration
-	Diagnostics                                  io.Writer
+	Client *spaces.Client
+	// PublicOrigin is the public HTTPS DNS origin used for DID discovery and callbacks.
+	PublicOrigin                string
+	PublicJetstreamURL, DataDir string
+	ReconcileInterval           time.Duration
+	Diagnostics                 io.Writer
 	// Logger, when non-nil, receives structured source logs. If nil, a JSON
 	// logger at Info level writes to Diagnostics.
 	Logger                   *slog.Logger
@@ -63,6 +70,8 @@ type Options struct {
 }
 
 type Manager struct {
+	broker                          *appBroker
+	notification                    notificationIdentity
 	opts                            Options
 	mu                              sync.Mutex
 	log                             sourceLogger
@@ -81,7 +90,7 @@ type Manager struct {
 	scheduler                       *maintenanceScheduler
 	acquisitionMu                   sync.Mutex
 	nextAcquisition                 time.Time
-	brokerRefused                   bool
+	appWake                         chan struct{}
 	headWrites                      atomic.Uint64
 	metrics                         *Metrics
 	proofs                          usedProofs
@@ -123,22 +132,27 @@ type Manager struct {
 
 // New is network-free. Listeners are installed by the archive before Start.
 func New(opts Options) (*Manager, error) {
-	if opts.Authorization == nil {
-		return nil, errors.New("host-app authorization source is required")
+	notification, err := newNotificationIdentity(opts.PublicOrigin)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := localnet.LocalRootURL(opts.AppURL); err != nil {
-		return nil, fmt.Errorf("invalid app URL: %w", err)
+	opts.PublicOrigin = notification.origin
+	var broker *appBroker
+	if opts.App == nil {
+		broker, err = newAppBroker(opts.BrokerSecret, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		opts.App = broker
+	}
+	if opts.Authorization == nil {
+		opts.Authorization = NewAuthorizationSource(opts.App)
 	}
 	if opts.PublicJetstreamURL == "" {
 		return nil, errors.New("canonical public Jetstream account endpoint is required")
 	}
 	if _, err := localnet.RootURL(opts.PublicJetstreamURL); err != nil {
 		return nil, fmt.Errorf("invalid public Jetstream URL: %w", err)
-	}
-	if opts.Service != "" {
-		if err := validateService(opts.Service); err != nil {
-			return nil, err
-		}
 	}
 	if opts.Directory == nil {
 		directory := identitycache.NewDefaultDirectory(250_000)
@@ -173,6 +187,13 @@ func New(opts Options) (*Manager, error) {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
 	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]bool), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m.broker = broker
+	m.notification = notification
+	if broker != nil {
+		broker.handler = m.handleAppRequest
+		broker.onConnect = m.appConnected
+	}
+	m.appWake = make(chan struct{}, 1)
 	m.initLogging()
 	if opts.MetricsRegisterer != nil {
 		m.metrics = newMetrics(opts.MetricsRegisterer, m)
@@ -194,8 +215,14 @@ func (m *Manager) signal() {
 	default:
 	}
 }
-func (m *Manager) diagnostic(err error) {
-	m.log.Warn("source diagnostic", "detail", err.Error())
+
+// appConnected schedules a complete catalogue refresh after each app connection.
+// It does not block the WebSocket reader or change managed membership.
+func (m *Manager) appConnected() {
+	select {
+	case m.appWake <- struct{}{}:
+	default:
+	}
 }
 func (m *Manager) sourceError(ref syntax.SpaceRef, err error) {
 	m.mu.Lock()
@@ -253,10 +280,9 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	m.archiveID = string(archiveID)
 	m.mu.Unlock()
 	m.log.Info("source starting",
-		"app_url", m.opts.AppURL,
 		"data_dir", m.opts.DataDir,
 		"relay_only", m.opts.RelayOnly,
-		"service", m.opts.Service,
+		"service", m.notification.service,
 		"reconcile_interval", m.opts.ReconcileInterval,
 	)
 	if err := m.migrateRepoHeads(m.ctx); err != nil {
@@ -384,9 +410,8 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if err != nil {
 		return err
 	}
-	m.log.Info("catalogue loaded", "revision", cat.revision, "spaces", len(cat.spaces), "service", cat.service)
+	m.log.Info("catalogue loaded", "revision", cat.revision, "spaces", len(cat.spaces), "service", m.notification.service)
 	m.mu.Lock()
-	m.opts.Service = cat.service
 	m.catalogue = cat
 	m.statusSpaces = nil
 	m.statusCountsValid = false
@@ -483,6 +508,7 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			case <-m.appWake:
 			}
 			if err := m.reconcile(ctx, sink); err != nil && !retryableSourceFailure(err) {
 				select {
@@ -731,13 +757,7 @@ func (m *Manager) retryDelay(ctx context.Context) error {
 func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 	for {
 		start := time.Now()
-		cat, err := fetchCatalogue(ctx, m.opts.AppURL)
-		if err == nil && cat.service == "" {
-			err = errors.New("app catalogue has no notification service")
-		}
-		if err == nil && m.opts.Service != "" && m.opts.Service != cat.service {
-			err = errors.New("configured notification service does not match app catalogue")
-		}
+		cat, err := fetchCatalogue(ctx, m.opts.App)
 		if m.metrics != nil {
 			result := "ok"
 			if err != nil {
@@ -922,11 +942,14 @@ func (m *Manager) Close() error {
 		}
 		client := m.accountClient
 		m.mu.Unlock()
+		if m.broker != nil {
+			m.closeErr = m.broker.Close()
+		}
 		if started {
 			m.log.Info("source stopping")
 		}
 		if client != nil {
-			m.closeErr = client.Close()
+			m.closeErr = errors.Join(m.closeErr, client.Close())
 		}
 		m.wg.Wait()
 		if started {

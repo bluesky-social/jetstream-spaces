@@ -26,9 +26,6 @@ func LocalRootURL(raw string) (*url.URL, error) {
 	if !IsLocalHost(u.Hostname()) {
 		return nil, fmt.Errorf("host must be localhost or a literal loopback, private, or link-local IP address")
 	}
-	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
-		return nil, fmt.Errorf("plain HTTP app URLs require localhost or a literal loopback IP address")
-	}
 	if port := u.Port(); port != "" {
 		if err := validatePort(port, false); err != nil {
 			return nil, err
@@ -72,14 +69,6 @@ func IsLocalHost(host string) bool {
 	}
 	ip = ip.Unmap()
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
 }
 
 func validatePort(raw string, allowZero bool) error {

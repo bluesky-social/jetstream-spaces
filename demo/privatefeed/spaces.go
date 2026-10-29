@@ -312,7 +312,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	if err != nil {
 		return err
 	}
-	_ = a.syncServer.NotifySpaceAvailable(ctx, syntax.SpaceRef(expected))
+	_ = a.appClient.NotifySpaceAvailable(ctx, syntax.SpaceRef(expected))
 	return nil
 }
 

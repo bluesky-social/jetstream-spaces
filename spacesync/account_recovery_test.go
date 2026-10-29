@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,6 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/identitycache"
 	"github.com/coder/websocket"
 )
@@ -47,12 +47,11 @@ func queueAccountReceipt(t *testing.T, m *Manager, receipt accountReceipt) []byt
 
 func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL, dir string, diagnostics ...io.Writer) *Manager {
 	t.Helper()
-	service := "did:web:app.example#space-sync"
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "accounts"})
+		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "accounts"})
 	}))
 	t.Cleanup(app.Close)
-	opts := Options{Directory: directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: publicURL, DataDir: dir, AllowLoopback: true}
+	opts := Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: publicURL, DataDir: dir, AllowLoopback: true}
 	if len(diagnostics) > 0 {
 		opts.Diagnostics = diagnostics[0]
 	}

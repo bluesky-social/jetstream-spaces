@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +17,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
+	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jcalabro/atmos/cbor"
@@ -47,18 +49,18 @@ func syncTestApp(t *testing.T) *App {
 			t.Fatal(err)
 		}
 	}
-	app := &App{store: store, cfg: Config{PostCollection: syncTestCollection, SyncURL: "http://127.0.0.1:3002", NotificationService: "did:web:app.example#space-sync"}, brokerSecret: "test-broker"}
-	configureSyncTestServer(t, app)
+	app := &App{store: store, cfg: Config{PostCollection: syncTestCollection, SyncURL: "http://127.0.0.1:3002", SyncAppURL: "http://127.0.0.1:3003"}, brokerSecret: "test-broker"}
+	configureAppClient(t, app)
 	return app
 }
 
-func configureSyncTestServer(t *testing.T, app *App) {
+func configureAppClient(t *testing.T, app *App) {
 	t.Helper()
-	server, err := app.newSyncServer()
+	client, err := app.newAppClient()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.syncServer = server
+	app.appClient = client
 }
 
 func syncTestPut(t *testing.T, seq uint64, space, did, key, text string) jetstream.Event {
@@ -560,20 +562,7 @@ func TestSyncProviderFreshDelegationsAndLocalExclusions(t *testing.T) {
 		return authTestResponse(`{"token":"next-fresh-delegation"}`), nil
 	})
 	request := func(excluded []string) *httptest.ResponseRecorder {
-		body, err := json.Marshal(map[string]any{"space": syncTestSpace, "excludeGrantIds": excluded})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest(http.MethodPost, "/xrpc/network.bsky.spacesync.getAuthorization", bytes.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		mux := http.NewServeMux()
-		if err := app.syncServer.RegisterPrivate(mux); err != nil {
-			t.Fatal(err)
-		}
-		mux.ServeHTTP(w, r)
-		return w
+		return syncAuthorizationRequest(t, app, excluded)
 	}
 	first := request(nil)
 	if first.Code != 200 || !strings.Contains(first.Body.String(), "first-fresh-delegation") {
@@ -616,19 +605,7 @@ func TestSyncProviderChecksActualWholeSpaceScope(t *testing.T) {
 		t.Fatal("insufficient granted scope reached PDS")
 		return nil, io.EOF
 	})
-	body, err := json.Marshal(map[string]string{"space": syncTestSpace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(http.MethodPost, "/xrpc/network.bsky.spacesync.getAuthorization", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	mux := http.NewServeMux()
-	if err := app.syncServer.RegisterPrivate(mux); err != nil {
-		t.Fatal(err)
-	}
-	mux.ServeHTTP(w, r)
+	w := syncAuthorizationRequest(t, app, nil)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "InsufficientScope") {
 		t.Fatalf("read_self counted as whole-space permission: %d", w.Code)
 	}
@@ -692,20 +669,7 @@ func syncAttestationApp(t *testing.T, confidential bool) *App {
 
 func syncAttestationRequest(t *testing.T, app *App) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]string{"space": syncTestSpace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(http.MethodPost, "/xrpc/network.bsky.spacesync.getAuthorization", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+app.brokerSecret)
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	mux := http.NewServeMux()
-	if err := app.syncServer.RegisterPrivate(mux); err != nil {
-		t.Fatal(err)
-	}
-	mux.ServeHTTP(w, r)
-	return w
+	return syncAuthorizationRequest(t, app, nil)
 }
 
 func TestSyncAttestationConfidentialSignatureAudienceFreshness(t *testing.T) {
@@ -793,4 +757,68 @@ func TestSyncAttestationSigningFailureReleasesNoDelegation(t *testing.T) {
 	if strings.Contains(w.Body.String(), "provider-delegation-token") || strings.Contains(w.Body.String(), "P-256") {
 		t.Fatalf("signing failure leaked internals or the delegation: %s", w.Body.String())
 	}
+}
+
+func syncAuthorizationRequest(t *testing.T, app *App, excluded []string) *httptest.ResponseRecorder {
+	t.Helper()
+	ready := make(chan *appwire.Peer, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != protocol.Path || r.Header.Get("Authorization") != "Bearer "+app.brokerSecret {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol.Subprotocol}})
+		if err != nil {
+			return
+		}
+		peer := appwire.NewPeer(t.Context(), conn, func(context.Context, string, json.RawMessage, func(any) error) error {
+			return &protocol.Error{Code: protocol.CodeMethodNotFound}
+		})
+		peer.Start()
+		defer peer.Close()
+		ready <- peer
+		<-peer.Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app.cfg.SyncAppURL = server.URL
+	configureAppClient(t, app)
+	done := make(chan error, 1)
+	go func() { done <- app.appClient.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("connection shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("app connection did not stop")
+		}
+	}()
+	var peer *appwire.Peer
+	select {
+	case peer = <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("app connection did not open")
+	}
+	var result map[string]any
+	err := peer.Call(ctx, protocol.MethodGetAuthorization, protocol.GetAuthorizationParams{Space: syncTestSpace, ExcludeGrantIDs: excluded}, &result)
+	w := httptest.NewRecorder()
+	if err != nil {
+		var remote *protocol.Error
+		if !errors.As(err, &remote) {
+			t.Fatal(err)
+		}
+		status := http.StatusBadRequest
+		if remote.Code == protocol.CodeInternalServerError {
+			status = http.StatusInternalServerError
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": remote.Code})
+	} else {
+		_ = json.NewEncoder(w).Encode(result)
+	}
+	return w
 }

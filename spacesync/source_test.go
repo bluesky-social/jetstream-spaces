@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -26,7 +27,6 @@ import (
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/jetstream/segment"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -90,7 +90,11 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	client := spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: DefaultHTTPClient(true)})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	manager := &Manager{opts: Options{Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
+	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
+	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := &worker{manager: manager, ref: ref, ctx: ctx, cancel: cancel, registered: registeredCredential{client.Space(ref, credential), time.Now().Add(time.Hour), time.Now().Add(time.Hour / 2), time.Now().Add(time.Hour)}}
 	manager.workers[ref] = w
 	return w
@@ -223,7 +227,7 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 		}
 		switch n {
 		case 1:
-			if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"}); err != nil {
+			if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"}); err != nil {
 				t.Error(err)
 			}
 		case 2:
@@ -235,7 +239,7 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 			if r.URL.Query().Get("cursor") != "" {
 				t.Error("stale inventory was not discarded")
 			}
-			if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:app.example#space-sync"), Spaces: []string{refB}, Revision: "2"}); err != nil {
+			if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refB}, Revision: "2"}); err != nil {
 				t.Error(err)
 			}
 		default:
@@ -243,7 +247,7 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 		}
 	}))
 	defer server.Close()
-	cat, err := fetchCatalogue(context.Background(), server.URL)
+	cat, err := fetchCatalogue(context.Background(), testAppCaller{root: server.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +294,7 @@ func TestAccountDeletionRequiresFreshCurrentPDSEvidence(t *testing.T) {
 	defer server.Close()
 	dir := identity.NewMockDirectory()
 	dir.Insert(identity.Identity{DID: did, Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: server.URL}}})
-	manager := &Manager{opts: Options{Directory: dir, AllowLoopback: true}}
+	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, AllowLoopback: true}}
 	confirmed, err := manager.confirmAccountDeletion(context.Background(), did)
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +318,7 @@ func (d failedDIDDirectory) LookupDID(context.Context, syntax.DID) (*identity.Id
 func TestDeletedSignalDistinguishesAbsentDIDFromResolutionFailure(t *testing.T) {
 	did := syntax.DID("did:web:deleted.example")
 	directory := identity.NewMockDirectory()
-	manager := &Manager{opts: Options{Directory: directory}}
+	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: directory}}
 	confirmed, err := manager.confirmAccountDeletion(context.Background(), did)
 	if err != nil || !confirmed {
 		t.Fatal("authoritatively absent current DID did not confirm genuine deleted signal")
@@ -330,7 +334,7 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(500) }))
 	defer server.Close()
-	manager, err := New(Options{Authorization: fixtureAuthorization(), AppURL: server.URL, PublicJetstreamURL: server.URL, DataDir: t.TempDir(), AllowLoopback: true})
+	manager, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(), App: testAppCaller{root: server.URL}, PublicJetstreamURL: server.URL, DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +352,7 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 	}{
 		{"http://localhost", true}, {"http://127.0.0.1", true}, {"http://[::1]", true},
 		{"https://10.1.2.3", true}, {"https://192.168.1.2", true}, {"https://169.254.1.2", true},
-		{"http://10.1.2.3", false}, {"http://192.168.1.2", false}, {"http://169.254.1.2", false},
+		{"http://10.1.2.3", true}, {"http://192.168.1.2", true}, {"http://169.254.1.2", true},
 		{"http://public.example", false}, {"https://public.example", false},
 	} {
 		_, err := localnet.LocalRootURL(scenario.root)

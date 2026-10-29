@@ -145,7 +145,7 @@ func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
 				t.Fatal("old document lookup never started")
 			}
 			setHost(current.URL)
-			manager := &Manager{opts: Options{Directory: cache, AllowLoopback: true}}
+			manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: cache, AllowLoopback: true}}
 			confirmed, err := manager.confirmAccountDeletion(ctx, did)
 			if err != nil || confirmed || oldCalls.Load() != 0 || currentCalls.Load() != 1 {
 				t.Fatalf("pre-purge lookup supplied migrated deletion authority: confirmed=%v old=%d current=%d err=%v", confirmed, oldCalls.Load(), currentCalls.Load(), err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/bluesky-social/space-sync/protocol"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,6 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
 func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing.T) {
@@ -36,14 +36,13 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 			t.Error(err)
 		}
 	}))
-	service := "did:web:app.example#space-sync"
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new(service), Spaces: []string{}, Revision: "2"}); err != nil {
+		if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "2"}); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer app.Close()
-	restarted, err := New(Options{Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+	restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}

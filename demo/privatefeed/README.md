@@ -4,7 +4,9 @@ This Go app provides text posts with author-approved readers. It uses real OAuth
 
 The app stores a local view of posts. The separate space-sync daemon reads protected records and sends updates to the app. The daemon does not need an account password or its own account.
 
-The demo uses the importable [`appserver` package](../../appserver) for catalogue pagination, authorization responses, signed notifications, and new-space hints. The [adapters](sync.go) keep owner selection and grant checks in the demo. OAuth, the post database, feed recovery, and viewer access remain app code. See the [Go integration guide](../../SPACE_SYNC_APP_GUIDE.md#go-integration-with-appserver) to use the package in another app.
+The demo uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints over an authenticated WebSocket. The [adapters](sync.go) keep owner selection and grant checks in the demo. OAuth, the post database, feed recovery, and viewer access remain app code. See the [Go integration guide](../../docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) to use the package in another app.
+
+The shared Go wire types, errors, and constants live in [`protocol`](../../protocol). The [public WebSocket contract](../../docs/APP_WEBSOCKET_PROTOCOL.md) also supports clients written in other languages.
 
 ## Requirements
 
@@ -14,7 +16,7 @@ Run one app process against each app database. The demo does not coordinate OAut
 
 The reverse proxy examples use `feed.example.com`. Replace it with your public app hostname. The Compose defaults below use `syndrome.rehab`.
 
-The public account stream does not carry private posts. The daemon reads private posts through permissions supplied by the app. See the [app development guide](../../SPACE_SYNC_APP_GUIDE.md) for protocol details.
+The public account stream does not carry private posts. The daemon reads private posts through permissions supplied by the app. See the [app development guide](../../docs/SPACE_SYNC_APP_GUIDE.md) for protocol details.
 
 ## Public HTTPS and private services
 
@@ -24,34 +26,38 @@ Expose the app through HTTPS, but block its private integration routes. For Cadd
 
 ```caddyfile
 feed.example.com {
-    @private path /xrpc/network.bsky.spacesync.*
-    respond @private 404
-    reverse_proxy 127.0.0.1:3000
+    @daemon path /.well-known/did.json /xrpc/com.atproto.space.notifyWrite /xrpc/com.atproto.space.notifySpaceDeleted
+    handle @daemon {
+        reverse_proxy 127.0.0.1:3004
+    }
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+
 }
 ```
 
 Do not publish port 3002 or proxy it to the internet. Its archive includes posts from all managed spaces. Separate containers do not share loopback by default. The Compose setup below explicitly shares loopback between its containers. The local Go instructions run both processes on the same host.
 
-The app must expose these routes without an extra proxy login challenge:
+The public proxy must expose these routes without an extra proxy login challenge:
 
 - `GET /oauth-client-metadata/public.json` publishes the active public client's metadata.
 - `GET /oauth-client-metadata/confidential/<public-key>.json` publishes the active confidential client's metadata.
 - `GET /oauth/callback` receives the OAuth login response.
-- `GET /.well-known/did.json` publishes its service identity.
 - `GET /lexicons/<nsid>.json` serves the configured schema JSON. It does not register the schema.
+- `GET /.well-known/did.json` serves the daemon's notification identity.
 - `POST /xrpc/com.atproto.space.notifyWrite` receives signed write notifications.
 - `POST /xrpc/com.atproto.space.notifySpaceDeleted` receives signed deletion notifications.
 
 For `https://feed.example.com`, public mode uses the client ID `https://feed.example.com/oauth-client-metadata/public.json`. Confidential mode uses `https://feed.example.com/oauth-client-metadata/confidential/<public-key>.json`. The last path segment contains the public signing key, never the private key. Both modes use the callback URL `https://feed.example.com/oauth/callback`. These addresses come from `--public-url`, not the private app address.
 
-A DID is a stable account or service identifier. For `https://feed.example.com`, the app publishes `did:web:feed.example.com#space-sync` as its notification service. The DID document points that service at the public app root. The app derives this identity from `--public-url`. There is no separate notification-service flag.
+Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the public HTTPS origin where the daemon runs. With `https://feed.example.com`, the daemon derives `did:web:feed.example.com#space-sync`. It automatically serves the DID document at `/.well-known/did.json` and advertises the same origin as its service endpoint. No static DID document setup is needed.
 
-The app authenticates authority notifications and forwards their original body and authorization header to the private daemon. The daemon also authenticates them. The broker secret does not replace the authority's signature.
+The proxy above shares the app origin. For a separate daemon origin, set `SPACE_SYNC_PUBLIC_ORIGIN=https://notifications.example.com`. Proxy that hostname's root to port 3004 and keep `DEMO_PUBLIC_URL` set to the app's origin. App UI paths still go to port 3000. The daemon authenticates authority signatures, and the app does not relay notifications.
 
-Keep these app routes private:
+Use an HTTPS DNS origin without credentials, a path, a query, or a fragment. The current DID resolver does not support nondefault ports. Keep app and archive listeners private in either deployment.
 
-- `GET /xrpc/network.bsky.spacesync.listManagedSpaces` lists the spaces that the daemon follows.
-- `POST /xrpc/network.bsky.spacesync.getAuthorization` supplies fresh delegated authorization to the daemon.
+The app opens an authenticated WebSocket to the daemon app listener on port 3003. Catalogue requests, authorization responses, and new-space hints use that connection. Keep both port 3003 and the archive on port 3002 private. Localhost and private IP addresses can use plaintext HTTP roots. Public callback traffic still needs HTTPS.
 
 Do not cache protected app responses at the proxy. Do not log OAuth callback query strings, tokens, broker secrets, or private post bodies.
 
@@ -164,20 +170,22 @@ Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/
 
 | Order | Hostname | Path | Service |
 | --- | --- | --- | --- |
-| 1 | `syndrome.rehab` | `^/xrpc/network\.bsky\.spacesync\..*` | `http_status:404` |
-| 2 | `syndrome.rehab` | All paths | `http://app:3000` |
+| 1 | `syndrome.rehab` | `^/\.well-known/did\.json$` | `http://app:3004` |
+| 2 | `syndrome.rehab` | `^/xrpc/com\.atproto\.space\.(notifyWrite|notifySpaceDeleted)$` | `http://app:3004` |
+| 3 | `syndrome.rehab` | All paths | `http://app:3000` |
 
-The first rule blocks the app's private integration routes. Do not omit it. Cloudflare supports the [HTTP status service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/) for this rule. If you override `DEMO_PUBLIC_URL`, use its hostname in both rules. Do not add a login challenge to the public routes listed above.
+The first two rules send the DID document and signed callbacks directly to the daemon. Keep them before the app rule. If you override `DEMO_PUBLIC_URL`, use its hostname in all three rules. For a separate `SPACE_SYNC_PUBLIC_ORIGIN`, route all paths for that hostname to `http://app:3004` instead. Keep the app hostname's general route at `http://app:3000`. Do not add a login challenge to the document or callback routes.
 
-Export the tunnel token before startup:
+Export the daemon's public origin and tunnel token before startup:
 
 ```sh
+export SPACE_SYNC_PUBLIC_ORIGIN='https://syndrome.rehab'
 export CLOUDFLARE_TUNNEL_TOKEN='<your tunnel token>'
 ```
 
-Compose rejects an unset or empty `CLOUDFLARE_TUNNEL_TOKEN` before it starts any service. This token is not the broker secret or a Cloudflare API key. Keep it out of source control. Compose starts the tunnel connector, but it does not create the tunnel or change its DNS or published routes.
+Compose rejects an unset or empty `SPACE_SYNC_PUBLIC_ORIGIN` or `CLOUDFLARE_TUNNEL_TOKEN` before it starts any service. The tunnel token is not the broker secret or a Cloudflare API key. Keep it out of source control. Compose starts the tunnel connector, but it does not create the tunnel or change its DNS or published routes.
 
-Export any overrides before startup, or put them in a repository-root `.env` file. Exported shell values take priority over `.env` values. Compose accepts these deployment overrides:
+Export these values before startup, or put them in a repository-root `.env` file. Exported shell values take priority over `.env` values. Compose accepts these deployment settings:
 
 | Environment variable | Compose default |
 | --- | --- |
@@ -188,8 +196,12 @@ Export any overrides before startup, or put them in a repository-root `.env` fil
 | `DEMO_POST_COLLECTION` | `rehab.syndrome.privatepost` |
 | `SPACE_SYNC_PUBLIC_JETSTREAM_URL` | `https://jetstream.us-east.bsky.network/` |
 | `DEMO_HTTP_PORT` | `3000` |
+| `DEMO_NOTIFICATION_PORT` | `3004` |
+| `SPACE_SYNC_PUBLIC_ORIGIN` | Required |
 
 The PDS and public app URLs must be HTTPS roots without a port, credentials, a path, a query, or a fragment. Keep `DEMO_PUBLIC_URL` set to the public HTTPS hostname, not the private proxy target. Namespace changes require matching publication and separate data as described above.
+
+Set `SPACE_SYNC_PUBLIC_ORIGIN` explicitly, even when the daemon shares `DEMO_PUBLIC_URL`. There is no fallback to the app URL. The daemon serves the DID document itself, so reserve that path for the daemon when sharing an origin.
 
 If saved app data uses the previous hostname, keep that project and its volumes unchanged. Start this hostname with a separate Compose project and a free host port. The app rejects a public URL that differs from its saved configuration.
 
@@ -199,7 +211,7 @@ If an existing `go run` process uses host port 3000, stop that process yourself 
 export DEMO_HTTP_PORT=3001
 ```
 
-`DEMO_HTTP_PORT` changes only the host port. Keep the Cloudflare service URL at `http://app:3000`, even if you change that port. Do not use `127.0.0.1` as the tunnel target because `cloudflared` runs in its own container. Keep the private route block in Cloudflare.
+`DEMO_HTTP_PORT` changes only the host port. Keep the Cloudflare service URL at `http://app:3000`, even if you change that port. Do not use `127.0.0.1` as the tunnel target because `cloudflared` runs in its own container. Keep the DID document and callback routes before the app route in Cloudflare.
 
 Start all three containers from the repository root:
 
@@ -210,7 +222,7 @@ docker compose -f demo/privatefeed/compose.yaml logs -f app space-sync cloudflar
 
 Keep the tunnel token and the same overrides set for later Compose commands. Open the public HTTPS app URL only after you finish Lexicon publication. New Compose data requires a new login.
 
-The app listens on `0.0.0.0:3000` inside its container. Compose publishes only `127.0.0.1:${DEMO_HTTP_PORT:-3000}:3000` on the host. The daemon uses `network_mode: service:app`, so both processes share the app container's loopback network. The app reaches the daemon at `http://127.0.0.1:3002`. The daemon listens only on `127.0.0.1:3002` and reaches the app at `http://127.0.0.1:3000`. Do not publish port 3002 or expose the aggregate archive through your proxy.
+The app and daemon share the app container's network. The app reads the private archive at `http://127.0.0.1:3002` and opens its WebSocket at `http://127.0.0.1:3003`. Both listeners bind only to loopback. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`. Do not publish or proxy ports 3002 or 3003.
 
 The app and daemon mount `demo/privatefeed/.secrets/demo-broker-token` read-only at `/run/secrets/demo-broker-token`. Their image runs as root to read the unchanged host-owned `0600` file and initialize the named volumes. Compose does not change host secret permissions or ownership. Keep the broker secret in the file, not in an environment variable. Only `cloudflared` receives the tunnel token. It does not mount the broker secret or either data volume.
 
@@ -240,6 +252,7 @@ export DEMO_PUBLIC_URL='https://syndrome.rehab'
 export DEMO_BROKER_TOKEN_FILE="$PWD/demo/privatefeed/.secrets/demo-broker-token"
 export DEMO_SPACE_TYPE='rehab.syndrome.privatefeed'
 export DEMO_POST_COLLECTION='rehab.syndrome.privatepost'
+export SPACE_SYNC_PUBLIC_ORIGIN="$DEMO_PUBLIC_URL"
 ```
 
 For another deployment, replace the PDS URL, public URL, and both published schema names. Set `DEMO_DATA_DIR` if you select another app data directory. Change the daemon's `--data-dir` below to its matching archive directory. The PDS and public app URLs must be HTTPS roots. The private daemon URL can use loopback HTTP.
@@ -252,7 +265,8 @@ All app flags have environment equivalents. An explicit flag takes priority over
 | `--pds-url` | `DEMO_PDS_URL` | Required |
 | `--public-url` | `DEMO_PUBLIC_URL` | Required |
 | `--oauth-client-mode` | `DEMO_OAUTH_CLIENT_MODE` | `confidential` |
-| `--space-sync-url` | `DEMO_SPACE_SYNC_URL` | `http://127.0.0.1:3002` |
+| `--space-sync-url` | `DEMO_SPACE_SYNC_URL` | `http://127.0.0.1:3002` (archive) |
+| `--space-sync-app-url` | `DEMO_SPACE_SYNC_APP_URL` | `http://127.0.0.1:3003` |
 | `--broker-token-file` | `DEMO_BROKER_TOKEN_FILE` | Required |
 | `--data-dir` | `DEMO_DATA_DIR` | `./data/demo` |
 | `--space-type` | `DEMO_SPACE_TYPE` | `com.example.privatefeed` |
@@ -266,12 +280,15 @@ go run ./demo/privatefeed
 
 Keep the reverse proxy running. OAuth servers and space authorities must reach the public app hostname. Open that HTTPS address rather than the loopback app URL.
 
-In another terminal at the repository root, start the daemon:
+In another terminal at the repository root, start the daemon. Set its public origin to the app origin, or your separate daemon origin:
 
 ```sh
+export SPACE_SYNC_PUBLIC_ORIGIN='https://syndrome.rehab'
 export SPACE_SYNC_PUBLIC_JETSTREAM_URL='https://jetstream.us-east.bsky.network/'
 go run ./cmd/space-sync \
-  --app-url http://127.0.0.1:3000 \
+  --app-listen 127.0.0.1:3003 \
+  --notification-listen 127.0.0.1:3004 \
+  --public-origin "$SPACE_SYNC_PUBLIC_ORIGIN" \
   --listen 127.0.0.1:3002 \
   --broker-token-file "$PWD/demo/privatefeed/.secrets/demo-broker-token" \
   --public-jetstream-url "$SPACE_SYNC_PUBLIC_JETSTREAM_URL" \

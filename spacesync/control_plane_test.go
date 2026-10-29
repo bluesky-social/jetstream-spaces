@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,14 +22,13 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream"
 	"github.com/bluesky-social/jetstream/archive"
-	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/ipfs/go-cid"
 )
 
 func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address string, ref syntax.SpaceRef, did syntax.DID, signer atcrypto.PrivateKey, rev string, record []byte) {
 	t.Helper()
 	method := syntax.NSID("com.atproto.space.notifyWrite")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), m.opts.Service, time.Minute, &method, signer)
+	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), m.notification.service, time.Minute, &method, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,6 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "inventory-race")
 	did := syntax.DID("did:web:writer.example")
-	service := "did:web:app.example#space-sync"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
 	if err != nil {
 		t.Fatal(err)
@@ -111,14 +110,14 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
-	m, err := New(Options{Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), AppURL: authority.URL, Service: service, PublicJetstreamURL: authority.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: authority.URL}, PublicJetstreamURL: authority.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	writer.manager = m
 	m.workers[ref] = writer
-	m.catalogue = catalogue{service: service, revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error { return writer.refresh(ctx, sink, did, nil) },
 	})
@@ -212,16 +211,16 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 	directory := identity.NewMockDirectory()
 	directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "withdrawn"})
+		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "withdrawn"})
 	}))
 	t.Cleanup(app.Close)
-	m, err := New(Options{Directory: directory, Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalogue = catalogue{service: service, revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
 	m.knownSpaces[ref] = true
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
@@ -240,12 +239,12 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 		start:     func(*archive.State) error { return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	m, err = New(Options{Directory: directory, Authorization: m.opts.Authorization, AppURL: app.URL, Service: service, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
+	m, err = New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	runtime, sink, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	runtime, sink, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { return m.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 		close:     m.Close,
@@ -290,7 +289,6 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "coalescing")
 	did := syntax.DID("did:web:writer.example")
-	service := "did:web:app.example#space-sync"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
 	if err != nil {
 		t.Fatal(err)
@@ -331,14 +329,14 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
-	m, err := New(Options{Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), AppURL: "http://127.0.0.1:1", Service: service, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	writer.manager = m
 	m.workers[ref] = writer
-	m.catalogue = catalogue{service: service, spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
-	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
@@ -409,14 +407,13 @@ func TestStartupRejectsCorruptReceiptHistoryBeforeDiscovery(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "receipt-history")
 			other := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "other")
 			did := syntax.DID("did:web:writer.example")
-			service := "did:web:app.example#space-sync"
 			var discoveryCalls atomic.Int32
 			app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				discoveryCalls.Add(1)
-				_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: &service, Spaces: []string{}, Revision: "1"})
+				_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
 			}))
 			defer app.Close()
-			m, err := New(Options{Authorization: fixtureAuthorization(), AppURL: app.URL, Service: service, PublicJetstreamURL: app.URL, DataDir: t.TempDir(), AllowLoopback: true})
+			m, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: t.TempDir(), AllowLoopback: true})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,67 +6,55 @@ This checkout uses STAR-lite repo snapshots and response authentication with a s
 
 The example app hosts boards with the space type `com.example.board`. Its users write `com.example.note` records. The app keeps a database for its UI and uses space-sync to maintain that database from verified records.
 
-The host interfaces are defined in the [space-sync lexicons](lexicons/network/bsky/spacesync). The [README](README.md#run) explains daemon startup. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
+The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the app connection. The [README](../README.md#run) explains daemon startup. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
 
-## Go integration with appserver
+## Go integration with appclient
 
-Go apps can import `github.com/bluesky-social/space-sync/appserver` instead of implementing the host HTTP protocol themselves. The package provides catalogue pagination, broker authentication, authorization responses, signed notification checks, and notification forwarding. It also sends new-space hints to the private daemon. It does not open listeners or start background work.
+Read the [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) for the exact wire format and connection rules. There are no app-side HTTP catalogue or authorization routes.
 
-Keep your existing OAuth implementation and database. Supply an `appserver.Backend` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/privatefeed/sync.go) show this boundary with SQLite and Indigo OAuth.
+Go apps can import `github.com/bluesky-social/space-sync/appclient`. The package supplies catalogue pagination, authorization responses, and a reconnecting WebSocket client. Keep OAuth sessions, grant selection, and access policy in your app.
 
-The [scratchpad demo](demo/scratchpad/README.md) is a smaller owner-only app. It stores text in a protected blob and builds its record view only from space-sync. Its [readiness code](demo/scratchpad/readiness.go) shows how to distinguish a confirmed empty note from an unfinished import.
+The public [`protocol`](../protocol) package holds the shared Go protocol structs, envelopes, `Error`, method and error codes, and connection limits and constants used by both the daemon and app client. Use [`appclient`](../appclient) for app-side convenience; it does not replace the language-independent wire contract. Backend policy errors such as `appclient.ErrNoEligibleGrant` remain backend signals. Errors returned by `NotifySpaceAvailable` use `*protocol.Error`; inspect its `Code`, for example `protocol.CodeUnavailable`.
 
-In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `backend` is your app adapter. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
+In your startup function, create the adapter and run it with your application context:
 
 ```go
-import "github.com/bluesky-social/space-sync/appserver"
-
-syncServer, err := appserver.New(appserver.Config{
-	SyncURL:             syncURL,
-	NotificationService: notificationService,
-	BrokerSecret:        brokerSecret,
-	Backend:             backend,
+// Import github.com/bluesky-social/space-sync/appclient.
+appClient, err := appclient.New(appclient.Config{
+	SyncURL:      "http://127.0.0.1:3003",
+	BrokerSecret: brokerSecret,
+	Backend:      backend,
 })
 if err != nil {
 	return err
 }
-if err := syncServer.RegisterPublic(publicMux); err != nil {
-	return err
-}
-if err := syncServer.RegisterPrivate(privateMux); err != nil {
-	return err
-}
+// Run blocks until cancellation. Start it alongside your projection consumer.
+return appClient.Run(ctx)
 ```
 
-The public router receives the two signed authority notification methods. The private router serves `listManagedSpaces` and `getAuthorization`. Catalogue requests have no built-in authentication. Keep the private router on a trusted listener or enforce equivalent access restrictions at your proxy.
+Use your application's task group to run `Run` alongside the projection consumer and HTTP server. Cancel the shared context during shutdown. Do not register public or private appclient HTTP routes.
 
-Both registration methods return an error if a route conflicts with an existing registration. If either method fails, discard the affected router and stop startup. Earlier routes can remain registered because `http.ServeMux` cannot undo registration. The methods only add routes. They do not open listeners or enforce network access restrictions.
-
-The error names the registration method and route and explains the conflict. Check for repeated registration calls or conflicting app routes.
-
-The backend implements three methods:
+The backend implements two methods:
 
 ```go
 ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
-IsKnownSpace(context.Context, syntax.SpaceRef) (bool, error)
-Authorize(context.Context, appserver.AuthorizationRequest, func(appserver.Authorization) error) error
+Authorize(context.Context, appclient.AuthorizationRequest, func(appclient.Authorization) error) error
 ```
 
-`ListManagedSpaces` returns a consistent snapshot of current managed spaces. The package sorts a copy, checks the references, and creates a revision and page cursors. It does not change the returned slice. `IsKnownSpace` also accepts retained deletion markers so that repeated signed deletion notifications can reach the daemon.
+`ListManagedSpaces` returns a consistent snapshot. The package sorts a copy, validates references, and creates a revision and page cursors. The backend does not supply a notification identity.
 
-One adapter can embed your store to supply the catalogue methods and forward `Authorize` to your app's OAuth logic. Both Go demos use this pattern. The store does not need to own OAuth or the policy guard.
+Select a saved grant for the requested managed space and honor `ExcludeGrantIDs`. Obtain a fresh delegation after checking actual whole-space read scope. Include a fresh `ClientAttestation` for a confidential OAuth client.
 
-Select a saved grant for the requested managed space and honor `ExcludeGrantIDs`. Check the actual granted read scope and obtain a fresh delegation. Before you respond, check the current grant generation, scope, and catalogue membership again. Include a fresh `ClientAttestation` when your OAuth client is confidential.
+Before responding, recheck grant generation, scope, and catalogue membership under your policy guard. This guard prevents logout or a local access change from racing the response. Call the response function exactly once while holding the guard, then return its error. The response function serializes and writes before returning. Do not retain it or start asynchronous work after the final policy decision.
 
-Call the response function exactly once, in the same call, while holding your policy guard. A policy guard prevents logout or a local access change from racing the response. The package builds and writes the response before that function returns. Do not retain the function or start asynchronous work between the final checks and the response. Return its error as the final action, as the demo's `authorizeSync` does.
+Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `ErrUnavailable` for those protocol failures. The package hides other failures behind `InternalServerError`. Keep OAuth tokens, private client keys, and sessions in the app.
 
-Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `ErrUnavailable` from `appserver` for the corresponding protocol failure. The package hides other errors behind HTTP 500. Keep OAuth tokens, private client keys, and sessions in the app. An `appserver.Authorization` contains only the delegation, grant ID, and optional client attestation.
+After committing a new space, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a request over the current connection. A disconnected app receives `Unavailable`. Failure does not undo the catalogue commit. Periodic reconciliation recovers missed hints.
 
-After you commit a new space to your catalogue, call `syncServer.NotifySpaceAvailable(ctx, space)`. A failed hint does not undo that commit. The method returns the failure without retrying, and the daemon's periodic checks recover missed hints. The app's normal stream consumer still receives record and lifecycle updates from the daemon.
+`SyncURL` is the daemon's private app connection root, not its archive root. Use localhost or a supported literal private address. The client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
-`SyncURL` must name a private root URL. Plain HTTP requires loopback. The default HTTP client ignores environment proxies, checks resolved addresses, and rejects redirects. You can supply your existing identity directory and HTTP client through `Directory` and `HTTPClient`. A supplied client is copied and still cannot follow redirects, but its transport remains your responsibility.
+The [private feed adapter](../demo/privatefeed/sync.go) and [scratchpad demo](../demo/scratchpad/README.md) show how to connect OAuth and SQLite. The sections below describe the app-owned rules that remain necessary.
 
-The sections below describe the full protocol and the app-owned rules that still apply when you use this package.
 
 ## 1. Divide the work between the app and daemon
 
@@ -82,7 +70,7 @@ The app owns:
 
 - User login, OAuth consent, saved sessions, refresh, and logout.
 - Its catalogue of managed spaces and normal user access policy.
-- A delegation provider and public notification relay.
+- A delegation provider over the authenticated WebSocket.
 - Its projection, UI updates, viewer authorization, and protected images.
 
 The daemon owns:
@@ -91,6 +79,7 @@ The daemon owns:
 - Authority discovery, writer inventories, backfill, and notification registration.
 - Signed reads, record verification, retained archive data, and account lifecycle handling.
 - A private Jetstream endpoint for archive replay and live updates.
+- Direct signed authority callbacks on a separate public notification listener.
 
 ```text
 User <---- OAuth ----> App <---- OAuth ----> User's PDS
@@ -103,7 +92,7 @@ User <---- OAuth ----> App <---- OAuth ----> User's PDS
                        v
                 App projection ----> Viewer-authorized UI
 
-Space authority -- signed notification --> App relay --> space-sync
+Space authority -- signed notification ----------------> space-sync
 Public account Jetstream ------------------------------> space-sync
 ```
 
@@ -136,30 +125,15 @@ Keep these app identities separate:
 | --- | --- | --- |
 | OAuth client ID | `https://boards.example/oauth-client-metadata.json` | Identifies the app that receives user consent |
 | Managing-app service | `did:web:boards.example#board-policy` | Receives access-policy requests when the space uses a managing-app policy |
-| Notification service | `did:web:boards.example#space-sync` | Receives authority notifications for the daemon |
+| Notification service | `did:web:sync-notify.boards.example#space-sync` | Derived from the daemon's public origin for callbacks |
 
-The service fragments are app choices. They are not user accounts or broker credentials. Publish the notification identity in the app's DID document:
+Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS origin. Use a DNS hostname, not an IP address. Do not include credentials, a path, a query, or a fragment. Port 443 and a trailing root slash are accepted. Nondefault ports are not supported by the current DID resolver.
 
-```json
-{
-  "@context": ["https://www.w3.org/ns/did/v1"],
-  "id": "did:web:boards.example",
-  "service": [
-    {
-      "id": "did:web:boards.example#board-policy",
-      "type": "AtprotoSpaceService",
-      "serviceEndpoint": "https://boards.example"
-    },
-    {
-      "id": "did:web:boards.example#space-sync",
-      "type": "AtprotoSpaceService",
-      "serviceEndpoint": "https://boards.example"
-    }
-  ]
-}
-```
+The daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. No static DID document or separate notification service configuration is needed.
 
-The authority resolves the notification service to a public app endpoint. Do not advertise the daemon's private listener as that endpoint. Your public endpoint must accept protocol callbacks without an interactive login challenge.
+For a separate daemon origin, route its root to `--notification-listen` through an HTTPS reverse proxy. Keep the app's public URL unchanged. To share the app origin, set the daemon's public origin to that URL. Route `/.well-known/did.json` and both notification paths to the daemon, and route UI paths to the app. The daemon serves its own DID document, so do not use a hostname whose DID document needs other app services.
+
+Do not expose the archive listener or local app WebSocket listener. The DID document and signed callbacks must not require interactive login.
 
 For a public OAuth client, use a compatible space with `appAccess` set to `com.atproto.simplespace.defs#open`. This permits the client profile, not public access to the data. The space's user read and write policies still apply.
 
@@ -203,71 +177,49 @@ Start with one OAuth runtime for a shared session store. Before adding app repli
 
 ## 4. Implement the managed-space catalogue
 
-Implement `GET /xrpc/network.bsky.spacesync.listManagedSpaces` on the app root that the daemon will use. This catalogue is the daemon's source of space membership. The daemon does not discover every user's space on its own.
-
-A response contains:
+Handle the daemon's `listManagedSpaces` request over the authenticated WebSocket. The catalogue is the source of membership. The daemon does not discover every user's space itself.
 
 ```json
-{
-  "service": "did:web:boards.example#space-sync",
-  "spaces": [
-    "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"
-  ],
-  "revision": "catalogue-42"
-}
+{"id":"1","method":"listManagedSpaces","params":{"limit":1000}}
 ```
 
-A catalogue cursor continues the same catalogue revision. Support `limit` from 1 through 1000, with a default of 100. Return an opaque `cursor` only when another page exists, and keep the revision and service identity identical across pages.
-
-Order space references strictly across the whole result, not just within each page. Change the revision when catalogue membership changes. If a cursor is stale or invalid, return HTTP 400 so the daemon restarts pagination.
-
-Return one JSON object within the daemon's 4 MiB page limit. Send `Cache-Control: no-store`. The schema permits `service: null`, but configure a notification service for authority callbacks.
-
-The catalogue protocol has no built-in credential. If the route is public, its metadata is public too. Restrict exposure through your listener or network design when necessary.
-
-After successful upstream space creation, commit the space to the local catalogue. Then send a best-effort hint to the daemon:
-
-```http
-POST /xrpc/network.bsky.spacesync.notifySpaceAvailable
-Content-Type: application/json
-
-{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}
+```json
+{"id":"1","result":{"spaces":["at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"],"revision":"catalogue-42"}}
 ```
 
-Send the hint to the private daemon, not the public app. Hint failure does not undo the catalogue commit. Periodic reconciliation recovers missed hints, and the hint cannot enroll an uncatalogued space.
+The result has no `service` field. The daemon owns the fixed notification identity.
+
+Support limits from 1 through 1000, with a default of 100. Return an opaque `cursor` only when another page exists. Keep one revision across all pages. Sort references strictly across the entire result without duplicates. Change the revision when membership changes. Reject stale or invalid cursors with `InvalidRequest` so the daemon restarts pagination.
+
+After successful upstream creation, commit the space to your catalogue. Then send `notifySpaceAvailable` over the same WebSocket:
+
+```json
+{"id":"1","method":"notifySpaceAvailable","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}}
+```
+
+```json
+{"id":"1","result":{}}
+```
+
+The two directions have independent request IDs. The hint cannot enroll an uncatalogued space. Failure does not undo the commit, and periodic reconciliation recovers missed hints.
+
 
 Do not remove catalogue entries because a grant expires or a provider request fails. Those failures do not prove space deletion. Treat an uncatalogued space as unknown until your app explicitly registers it.
 
 ## 5. Implement the authorization provider
 
-Implement `POST /xrpc/network.bsky.spacesync.getAuthorization` on the same private app root as the catalogue. The broker secret authenticates the daemon to this provider. It is separate from user OAuth tokens and authority signatures.
-
-The request is:
-
-```http
-POST /xrpc/network.bsky.spacesync.getAuthorization
-Authorization: Bearer <broker-secret>
-Content-Type: application/json
-
-{
-  "space": "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self",
-  "excludeGrantIds": ["previously-tried-grant"]
-}
-```
-
-The response is:
+Handle `getAuthorization` over the same authenticated WebSocket. The handshake uses the broker secret. It is separate from user OAuth tokens and authority signatures.
 
 ```json
-{
-  "space": "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self",
-  "delegationToken": "<fresh delegation JWT>",
-  "grantId": "<opaque consent identifier>"
-}
+{"id":"2","method":"getAuthorization","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","excludeGrantIds":["previously-tried-grant"]}}
 ```
 
-Authenticate before parsing the body or querying candidates. Compare the secret in constant time. Browser cookies and forwarded IP headers do not authenticate the daemon.
+```json
+{"id":"2","result":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"<opaque consent identifier>"}}
+```
 
-Limit the body to 16 KiB and one JSON object. Require a DID authority in `space` and exact membership in this instance's catalogue. Accept at most eight excluded grant IDs, with at most 256 characters per ID.
+Require a DID authority in `space` and exact catalogue membership. Accept at most eight excluded grant IDs, with at most 256 characters per ID. Authenticate the WebSocket upgrade before handling any application request. Browser cookies and forwarded IP headers do not authenticate the connection.
+
 
 Do not let the daemon choose a user DID, PDS URL, or arbitrary signing input. Select the user and upstream targets from the app's saved grants. The broker does not turn the provider into a general signing or fetch service.
 
@@ -291,52 +243,41 @@ For the selected candidate, the provider must:
 6. Make sure that scope, grant generation, and exact catalogue membership remain valid.
 7. Construct the response without another asynchronous gap after the final decision.
 
-Generate a fresh delegation on every attempt, including retries after an uncertain failure. Keep delegation tokens within 8192 characters and grant IDs within 256 characters. Send `Cache-Control: no-store` on success and failure.
+Generate a fresh delegation on every attempt, including retries after an uncertain failure. Delegation tokens must be nonempty UTF-8 with at most 8192 bytes. Grant IDs must be nonempty UTF-8 with at most 256 Unicode code points. Optional client attestations must be UTF-8 with at most 8192 bytes. Never cache or replay delegation responses.
 
 Do not exchange the delegation inside this provider. The daemon generates its own bound key and calls `com.atproto.space.getSpaceCredential`. It also handles credential replacement and signed protected reads.
 
-Keep total provider work below the daemon's 15-second request deadline. Propagate cancellation to upstream work. The daemon accepts provider responses up to 64 KiB.
+Keep total provider work below the 12-second transport deadline. Propagate cancellation to upstream work. Authorization parameters cannot exceed 16 KiB, and results cannot exceed 64 KiB. The whole WebSocket message cannot exceed 4 MiB.
 
-Return standard XRPC JSON errors, such as `{"error":"NoEligibleGrant"}`:
+Return a string error in the response envelope:
 
-| Condition | Response |
-| --- | --- |
-| Missing or incorrect broker secret | HTTP 401 `AuthenticationRequired` |
-| Invalid request | HTTP 400 `InvalidRequest` |
-| Valid space outside the catalogue | HTTP 400 `SpaceNotManaged` |
-| No usable, unexcluded grant | HTTP 400 `NoEligibleGrant` |
-| Candidate grants lack whole-space read scope | HTTP 400 `InsufficientScope` |
-| Temporary PDS, authorization server, or transport failure | HTTP 503, without deleting consent |
-| Local storage or internal failure | Sanitized HTTP 500 |
+```json
+{"id":"2","error":"NoEligibleGrant"}
+```
+
+Use `InvalidRequest` for invalid parameters, `SpaceNotManaged` for a valid unmanaged space, and `NoEligibleGrant` when no unexcluded grant is usable. Use `InsufficientScope` for grants without whole-space read scope. Return `Unavailable` for temporary upstream failures without deleting consent. Hide internal failures behind `InternalServerError`. Never include backend messages or secrets.
+
 
 An exclusion applies only to this acquisition attempt. Do not permanently disable that grant or deny it for other spaces. The authority still makes the final membership decision when it exchanges the delegation.
 
-Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](demo/privatefeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
+Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](../demo/privatefeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
 
 Do not switch profiles just to run space-sync. The authorization server controls session lifetimes, and user revocation still ends access. Do not promise indefinite synchronization from a saved grant.
 
-## 6. Relay authority notifications
+## 6. Receive authority notifications directly
 
-Expose `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` at the public notification service root. Authorities discover that root through the DID document. The app forwards admitted requests to the private daemon.
+The daemon exposes `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` on its separate public listener. Authorities discover its public HTTPS root through the origin-derived notification DID service. The app does not receive, authenticate, or forward these callbacks.
 
-For every notification, the app must:
+Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes. Keep archive, status, and `/app` on private listeners.
 
-1. Bound the request body and parse the expected Lexicon shape.
-2. Authenticate the service JWT signature using the issuer's DID key.
-3. Make sure that the issuer matches the space authority.
-4. Make sure that `aud` matches the notification service identity.
-5. Make sure that `lxm` matches the called method and that the token is valid in time.
-6. Forward the original body and authorization header without redirects.
+The daemon bounds and parses each notification, verifies the service JWT signature, and checks its issuer against the space authority. It checks `aud` against `did:web:<hostname>#space-sync`, derived from `--public-origin`. It also checks `lxm` against the called method and checks token validity times. It retains the existing space membership and deletion safeguards.
 
-A decoded JWT claim is not authentication. Use the service-auth library rather than trusting an unverified `aud` or `iss`. The daemon independently authenticates the forwarded notification.
+Do not replace authority signatures with the broker secret. Keep Lexicon byte encoding intact. For example, `notifyWrite` encodes `data` as `{"$bytes":"..."}`, not a plain base64 string. An app enrollment hint is not an authority notification or proof of membership.
 
-Keep Lexicon byte encoding intact. For example, the JSON `data` field in `notifyWrite` uses a `{"$bytes":"..."}` value. It is not a plain base64 string.
-
-Do not replace an authority signature with the broker secret or a new app signature. Do not return success when forwarding fails. Keep enrolment hints separate from authority write and deletion notifications.
 
 ## 7. Consume the private archive into a projection
 
-Use a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](third_party/jetstream/doc.go) in this checkout supports them. Bulletin also vendors a compatible `@bsky/jetstream` client.
+Use a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. Bulletin also vendors a compatible `@bsky/jetstream` client.
 
 Do not assume that every release with the same package name has Spaces support. Use a compatible revision and make protocol incompatibility explicit. A legacy public Jetstream client is not enough for this archive.
 
@@ -449,7 +390,7 @@ Suspension and deactivation are not confirmed deletion. Keep the canonical state
 
 ## 10. Start the app and daemon
 
-Use Go 1.26.6 or newer for this checkout. Use a compatible OAuth SDK and Spaces services for the app. For the TypeScript example, use Node.js 22.15 or newer with the compatible Jetstream package.
+Use Go 1.27.2 for this checkout. Use a compatible OAuth SDK and Spaces services for the app. For the archive TypeScript example, use Node.js 22.15 or newer with the compatible Jetstream package.
 
 Choose new data paths for a new installation. After deployment, retain the app projection and matching archive across restarts. Do not attach an old cursor to a new archive sequence history or delete existing data to perform an installation.
 
@@ -461,13 +402,15 @@ export SPACE_SYNC_BROKER_TOKEN_FILE="$PWD/.spacesync-broker-token"
 export SPACE_SYNC_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.network/
 ```
 
-Configure the provider to accept the same secret bytes. Bulletin uses `SPACE_SYNC_BROKER_TOKEN_FILE` for its provider too. The daemon trims and reads its file once at startup, and rejects a missing, unreadable, or empty file.
+Configure the app to use the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3003"`. The secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
 
-Start the app first. From this Indigo checkout, start the daemon:
+Start the daemon with its public origin. Configure the HTTPS proxy for its DID document and callbacks before registering notifications:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-url http://127.0.0.1:3000 \
+  --app-listen 127.0.0.1:3003 \
+  --notification-listen :3004 \
+  --public-origin https://sync-notify.boards.example \
   --listen 127.0.0.1:3002 \
   --broker-token-file "$SPACE_SYNC_BROKER_TOKEN_FILE" \
   --data-dir ./data/space-sync-example
@@ -477,15 +420,14 @@ The public account stream supplies account lifecycle events, not private space r
 
 Keep default backfill enabled when the UI needs existing records. `--relay-only` registers for notifications but omits historical backfill. Its first notified write starts that writer's retained history, not every writer's current state.
 
-Use root integration URLs without credentials, paths, queries, or fragments. Plain HTTP for `--app-url` requires localhost or a literal loopback address. Other supported private or link-local IP addresses require HTTPS with a valid certificate for that IP.
+Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use a root URL without credentials, paths, queries, or fragments for the app connection. Plain HTTP supports localhost and literal private or link-local addresses under the shared private-network policy. Do not use a public hostname or public address for this connection.
 
-Separate containers do not share loopback. Co-locate the processes or configure supported private addresses. Keep the app's public notification URL separate from these private integration URLs.
+Separate containers do not share loopback. Use a supported literal private address between containers. Keep the public notification root separate from the private app connection and archive roots.
 
-The daemon does not follow provider redirects or use environment proxies for broker requests. Do not add a public daemon tunnel to solve app callback discovery. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag.
+The WebSocket client does not follow redirects or use environment proxies. Publish only the notification listener through an HTTPS reverse proxy. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag.
 
-Protect the broker file and saved OAuth sessions from other users. Do not log broker secrets, delegations, attestations, tokens, callback query parameters, or private keys. Coordinate secret rotation with the provider and restart the daemon after changing its file.
+Protect the broker file and saved OAuth sessions. Do not log secrets, delegations, attestations, tokens, callback query parameters, or private keys. Coordinate rotation and restart both processes after changing their secrets. A file change does not replace an in-memory secret. Never commit the broker file.
 
-If the provider loads its secret at startup, restart the app too. Changing a file alone does not replace an in-memory secret. Never commit the broker file to source control.
 
 ## 11. Report progress and test failure paths
 
@@ -521,13 +463,13 @@ Keep the editor locked during failed imports, unfinished replay recovery, or ina
 
 Before deployment, exercise these cases:
 
-1. Refuse missing or incorrect broker credentials before parsing the body.
+1. Refuse missing or incorrect broker credentials during the WebSocket upgrade.
 2. Reject unmanaged spaces and malformed provider inputs.
 3. Obtain fresh delegations without browser cookies and honor acquisition-local exclusions.
 4. Exercise refresh, replacement consent, scope narrowing, logout, and stale save/delete races.
 5. End the owner's grant and continue through an eligible known reader.
 6. End all eligible grants and retain data while authorization becomes unavailable.
-7. Backfill an existing record and project an authority-signed live write through the real relay.
+7. Backfill an existing record and project a signed live callback sent directly to the daemon.
 8. Restart the app and daemon without losing grants, data, or cursor progress.
 9. Replay duplicate writes/deletes and interrupted reset replacements without cross-space damage.
 10. Deactivate an author and make sure that all contribution and blob effects disappear.
@@ -535,24 +477,10 @@ Before deployment, exercise these cases:
 12. Exercise deactivation during paused recovery without losing canonical state or cached bytes.
 13. Apply confirmed account deletion and signed space deletion without confusing them with authorization failure.
 
-Use controlled OAuth, PDS, and authority fixtures with the real archive for repeatable integration checks. Use real HTTP serving paths, not only copied-message mocks. Keep performance tests separate from these correctness scenarios.
+Use controlled OAuth, PDS, and authority fixtures with the real archive for repeatable integration tests. Exercise the actual WebSocket and callback listeners, not only copied-message mocks. Keep performance tests separate from correctness scenarios.
 
-## Reference implementation
+## Reference implementations
 
-The sibling `../bulletin` checkout is a complete app integration, not a dependency of Indigo. Its provider selects the board owner and observed readers. Its projection uses the targeted recovery design described above.
+Use the [private feed demo](../demo/privatefeed/README.md) and [scratchpad demo](../demo/scratchpad/README.md) for the current Go integration. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages. The [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
 
-Use these entry points to study the implementation:
-
-| Concern | Bulletin path |
-| --- | --- |
-| Generation-bound grants | `lib/auth/grants.ts`, `lib/auth/client.ts` |
-| Scope coverage and provider | `lib/auth/space-read-scope.ts`, `lib/auth/space-sync-provider.ts` |
-| Indexed reader hints | `lib/db/space-read-candidates.ts` |
-| Spaces-compatible TypeScript client | `vendor/jetstream` |
-| Catalogue route | `app/xrpc/network.bsky.spacesync.listManagedSpaces/route.ts` |
-| Signed relay | `lib/sync/service-auth.ts`, `lib/sync/forward.ts` |
-| Sequential fold and history recovery | `lib/sync/materializer.ts`, `lib/sync/projection-rebuild.ts`, `lib/db/queries.ts` |
-| Viewer credentials and images | `lib/atproto/space-credential.ts`, `app/api/images/route.ts` |
-| Operator setup | `README.md`, `DEPLOY.md` |
-
-Adapt the app's space policy and collection schemas rather than copying Bulletin's follower rules. Keep the trust boundaries, grant lifecycle, scoped keys, and recovery invariants intact. The [Go runtime](spacesync) and [Jetstream protocol documentation](third_party/jetstream/docs/README.md) provide the corresponding daemon details.
+Keep grant generations, scoped projection keys, viewer access checks, and recovery fences in any implementation. A transport change does not replace these application policies.

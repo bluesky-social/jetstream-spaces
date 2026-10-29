@@ -259,7 +259,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	defer authority.Close()
 	directory := identity.NewMockDirectory()
 	directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
-	m, err := New(Options{Directory: directory, Authorization: provider, Client: spaces.NewClient(spaces.ClientOptions{Directory: directory, HTTPClient: DefaultHTTPClient(true)}), AppURL: authority.URL, Service: service, PublicJetstreamURL: authority.URL, DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: provider, Client: spaces.NewClient(spaces.ClientOptions{Directory: directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: authority.URL}, PublicJetstreamURL: authority.URL, DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestManagerCloseCancelsCredentialMaintenanceAndWaitingWork(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	m, err := New(Options{Authorization: provider, AppURL: "http://127.0.0.1:1", Service: "did:web:app.example", PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Authorization: provider, App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}

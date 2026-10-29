@@ -29,9 +29,10 @@ func scratchpadCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3003", Sources: cli.EnvVars("SCRATCHPAD_LISTEN"), Usage: "HTTP listener behind the public HTTPS proxy"},
 			&cli.StringFlag{Name: "pds-url", Required: true, Sources: cli.EnvVars("SCRATCHPAD_PDS_URL"), Usage: "HTTPS root URL of a Spaces-capable PDS"},
-			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("SCRATCHPAD_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and notifications"},
+			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("SCRATCHPAD_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and pages"},
 			&cli.StringFlag{Name: "oauth-client-mode", Value: "confidential", Sources: cli.EnvVars("SCRATCHPAD_OAUTH_CLIENT_MODE"), Usage: "OAuth client mode: public or confidential"},
 			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3004", Sources: cli.EnvVars("SCRATCHPAD_SPACE_SYNC_URL"), Usage: "private root URL of the matching space-sync daemon"},
+			&cli.StringFlag{Name: "space-sync-app-url", Value: "http://127.0.0.1:3005", Sources: cli.EnvVars("SCRATCHPAD_SPACE_SYNC_APP_URL"), Usage: "private root URL of the daemon app WebSocket listener"},
 			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("SCRATCHPAD_BROKER_TOKEN_FILE"), Usage: "file containing the secret shared with space-sync"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/scratchpad", Sources: cli.EnvVars("SCRATCHPAD_DATA_DIR"), Usage: "private durable directory for OAuth and synchronized record metadata"},
 			&cli.StringFlag{Name: "space-type", Value: "com.example.scratchpadspace", Sources: cli.EnvVars("SCRATCHPAD_SPACE_TYPE"), Usage: "published space schema identifier"},
@@ -47,7 +48,7 @@ func scratchpadCommand() *cli.Command {
 			return runScratchpad(ctx, Config{
 				Listen: cmd.String("listen"), PDSURL: cmd.String("pds-url"), PublicURL: cmd.String("public-url"),
 				OAuthClientMode: cmd.String("oauth-client-mode"), SyncURL: cmd.String("space-sync-url"),
-				BrokerTokenFile: cmd.String("broker-token-file"), DataDir: cmd.String("data-dir"),
+				SyncAppURL: cmd.String("space-sync-app-url"), BrokerTokenFile: cmd.String("broker-token-file"), DataDir: cmd.String("data-dir"),
 				SpaceType: cmd.String("space-type"), Collection: cmd.String("collection"),
 			})
 		},
@@ -75,7 +76,12 @@ func runScratchpad(ctx context.Context, cfg Config) error {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute,
 	}
-	results := make(chan error, 2)
+	results := make(chan error, 3)
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		results <- app.appClient.Run(ctx)
+	}()
 	projectionDone := make(chan struct{})
 	go func() {
 		defer close(projectionDone)
@@ -96,6 +102,11 @@ func runScratchpad(ctx context.Context, cfg Config) error {
 	case <-projectionDone:
 	case <-shutdown.Done():
 		shutdownErr = errors.Join(shutdownErr, errors.New("stream consumer did not stop before shutdown"))
+	}
+	select {
+	case <-syncDone:
+	case <-shutdown.Done():
+		shutdownErr = errors.Join(shutdownErr, errors.New("app connection did not stop before shutdown"))
 	}
 	if errors.Is(runErr, http.ErrServerClosed) || errors.Is(runErr, context.Canceled) {
 		runErr = nil

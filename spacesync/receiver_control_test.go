@@ -37,12 +37,12 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	for _, issuer := range []syntax.DID{ref.SpaceAuthority(), "did:web:unrelated.example"} {
 		directory.Insert(identity.Identity{DID: issuer, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: public.Multibase()}}})
 	}
-	m, err := New(Options{Directory: directory, Authorization: fixtureAuthorization(), AppURL: "http://127.0.0.1:1", Service: service, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalogue = catalogue{service: service, spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
-	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
@@ -96,6 +96,9 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 		{name: "duplicate-authorization", duplicate: true, status: 401, errorName: "AuthenticationRequired"},
 		{name: "wrong-issuer", authorization: sign("did:web:unrelated.example", service, method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
 		{name: "wrong-audience", authorization: sign(ref.SpaceAuthority(), "did:web:other-app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
+		{name: "base-did-audience", authorization: sign(ref.SpaceAuthority(), "did:web:app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
+		{name: "origin-audience", authorization: sign(ref.SpaceAuthority(), "https://app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
+		{name: "wrong-fragment-audience", authorization: sign(ref.SpaceAuthority(), "did:web:app.example#other-service", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
 		{name: "wrong-endpoint", authorization: sign(ref.SpaceAuthority(), service, "com.atproto.space.notifySpaceDeleted", time.Minute), status: 401, errorName: "AuthenticationRequired"},
 		{name: "expired-authorization", authorization: sign(ref.SpaceAuthority(), service, method, -time.Minute), status: 401, errorName: "AuthenticationRequired"},
 		{name: "unknown-space", body: encode(unknown), status: 400, errorName: "SpaceNotFound"},
@@ -231,16 +234,16 @@ func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T
 	}
 }
 
-func TestAnonymousEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
+func TestAppEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "hinted")
-	m, err := New(Options{Authorization: fixtureAuthorization(), AppURL: "http://127.0.0.1:1", Service: "did:web:app.example", PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{}}
-	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, m.Routes(), testSource{
+	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
@@ -249,18 +252,10 @@ func TestAnonymousEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/network.bsky.spacesync.notifySpaceAvailable", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		response, err := DefaultHTTPClient(true).Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusNoContent {
-			t.Fatalf("anonymous enrollment hint: HTTP %d", response.StatusCode)
+		responded := false
+		err := m.handleAppRequest(ctx, "notifySpaceAvailable", body, func(any) error { responded = true; return nil })
+		if err != nil || !responded {
+			t.Fatalf("app enrollment hint: responded=%v err=%v", responded, err)
 		}
 	}
 	hints, err := m.state.Scan([]byte("source/hint/"))

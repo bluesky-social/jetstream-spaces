@@ -1,0 +1,76 @@
+services:
+  app:
+    image: space-sync-scratchpad:local
+    build:
+      context: ../..
+      dockerfile: demo/scratchpad/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SCRATCHPAD_HTTP_PORT:-3000}:3000"
+      - "127.0.0.1:${SCRATCHPAD_NOTIFICATION_PORT:-3004}:3004"
+    environment:
+      SCRATCHPAD_LISTEN: "0.0.0.0:3000"
+      SCRATCHPAD_PDS_URL: "${SCRATCHPAD_PDS_URL:-https://spaces-alpha.host.bsky.network/}"
+      SCRATCHPAD_PUBLIC_URL: "${SCRATCHPAD_PUBLIC_URL:-https://syndrome.rehab}"
+      SCRATCHPAD_OAUTH_CLIENT_MODE: "${SCRATCHPAD_OAUTH_CLIENT_MODE:-confidential}"
+      SCRATCHPAD_SPACE_SYNC_URL: "http://127.0.0.1:3002"
+      SCRATCHPAD_SPACE_SYNC_APP_URL: "http://127.0.0.1:3003"
+      SCRATCHPAD_BROKER_TOKEN_FILE: /run/secrets/scratchpad-broker-token
+      SCRATCHPAD_DATA_DIR: /data/scratchpad
+      SCRATCHPAD_SPACE_TYPE: "${SCRATCHPAD_SPACE_TYPE:-com.example.scratchpadspace}"
+      SCRATCHPAD_COLLECTION: "${SCRATCHPAD_COLLECTION:-com.example.scratchpadnote}"
+    volumes:
+      - scratchpad-data:/data/scratchpad
+    secrets:
+      - scratchpad-broker-token
+
+  space-sync:
+    image: space-sync-scratchpad:local
+    pull_policy: never
+    restart: unless-stopped
+    # Keep the archive and app connection on the app container's loopback.
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+    entrypoint: ["/usr/local/bin/space-sync"]
+    command:
+      - --app-listen
+      - 127.0.0.1:3003
+      - --notification-listen
+      - 0.0.0.0:3004
+      - --public-origin
+      - "${SPACE_SYNC_PUBLIC_ORIGIN:?Set SPACE_SYNC_PUBLIC_ORIGIN to the daemon public HTTPS origin}"
+      - --listen
+      - 127.0.0.1:3002
+      - --data-dir
+      - /data/archive
+      - --broker-token-file
+      - /run/secrets/scratchpad-broker-token
+      - --public-jetstream-url
+      - "${SPACE_SYNC_PUBLIC_JETSTREAM_URL:-https://jetstream.us-east.bsky.network/}"
+    volumes:
+      - space-sync-data:/data/archive
+    secrets:
+      - scratchpad-broker-token
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.0
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN to the Cloudflare Tunnel token}"
+    depends_on:
+      app:
+        condition: service_started
+      space-sync:
+        condition: service_started
+
+volumes:
+  scratchpad-data:
+  space-sync-data:
+
+secrets:
+  scratchpad-broker-token:
+    file: ./.secrets/scratchpad-broker-token

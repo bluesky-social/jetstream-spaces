@@ -16,15 +16,13 @@ import (
 func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 	t.Parallel()
 	reg := prometheus.NewRegistry()
-	manager, err := New(Options{
-		Directory:          identity.NewMockDirectory(),
+	manager, err := New(Options{PublicOrigin: "https://app.example", Directory: identity.NewMockDirectory(),
 		Authorization:      fixtureAuthorization(),
-		AppURL:             "http://127.0.0.1:1",
+		App:                testAppCaller{root: "http://127.0.0.1:1"},
 		PublicJetstreamURL: "http://127.0.0.1:1",
 		DataDir:            t.TempDir(),
 		AllowLoopback:      true,
-		MetricsRegisterer:  reg,
-	})
+		MetricsRegisterer:  reg})
 	if err != nil {
 		t.Fatal(err)
 	}

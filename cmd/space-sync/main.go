@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,15 +38,16 @@ func newApp() *cli.Command {
 	return &cli.Command{
 		Name:  "space-sync",
 		Usage: "backfill every known app space into one Jetstream-compatible archive and live stream",
-		Description: "The app owns discovery and public signed-notification ingress. " +
-			"This private service retains a durable local archive and serves the standard space-aware Jetstream client. " +
-			"The host app provides user-delegated authorization through a shared broker secret; " +
+		Description: "The app connects over a local authenticated WebSocket to supply its catalogue and delegated authorization. " +
+			"space-sync receives signed authority notifications on a separate public listener and retains a private archive. " +
 			"space-sync holds no OAuth sessions or app client keys.",
 		Writer:    os.Stderr,
 		ErrWriter: os.Stderr,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "app-url", Value: "http://127.0.0.1:3000", Usage: "private root app URL serving the catalogue and authorization provider"},
-			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for archive, live stream, status and signed notifications"},
+			&cli.StringFlag{Name: "app-listen", Value: "127.0.0.1:3003", Sources: cli.EnvVars("SPACE_SYNC_APP_LISTEN"), Usage: "local listener for the app WebSocket"},
+			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("SPACE_SYNC_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for DID discovery and signed authority callbacks"},
+			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS DNS origin used to derive the notification identity and publish its DID document"},
+			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for archive, live stream and status"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/space-sync", Sources: cli.EnvVars("SPACE_SYNC_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
 			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("SPACE_SYNC_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
 			&cli.StringFlag{Name: "log-level", Value: "info", Sources: cli.EnvVars("SPACE_SYNC_LOG_LEVEL"), Usage: "log level: debug, info, warn, error"},
@@ -67,12 +71,10 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
-	appURL, err := localnet.LocalRootURL(cmd.String("app-url"))
-	if err != nil {
-		return fmt.Errorf("invalid --app-url: %w", err)
-	}
-	if err := localnet.ValidateLocalListen(cmd.String("listen")); err != nil {
-		return fmt.Errorf("invalid --listen: %w", err)
+	for _, name := range []string{"listen", "app-listen"} {
+		if err := localnet.ValidateLocalListen(cmd.String(name)); err != nil {
+			return fmt.Errorf("invalid --%s: %w", name, err)
+		}
 	}
 	if address := cmd.String("debug-listen"); address != "" {
 		if err := localnet.ValidateLocalListen(address); err != nil {
@@ -103,10 +105,6 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 		return errors.New(brokerFileError)
 	}
-	authorization, err := spacesync.NewHTTPAuthorizationSource(appURL, strings.TrimSpace(string(secret)))
-	if err != nil {
-		return err
-	}
 	client := spacesync.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
 	var logLevel slog.Level
 	if err := logLevel.UnmarshalText([]byte(cmd.String("log-level"))); err != nil {
@@ -130,9 +128,9 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	source, err := spacesync.New(spacesync.Options{
 		Directory:                dir,
-		Authorization:            authorization,
+		BrokerSecret:             strings.TrimSpace(string(secret)),
+		PublicOrigin:             cmd.String("public-origin"),
 		Client:                   spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: client}),
-		AppURL:                   appURL.String(),
 		DataDir:                  cmd.String("data-dir"),
 		ReconcileInterval:        interval,
 		PublicJetstreamURL:       publicURL.String(),
@@ -149,6 +147,17 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = source.Close() }()
+	appListener, err := net.Listen("tcp", cmd.String("app-listen"))
+	if err != nil {
+		return fmt.Errorf("opening app listener: %w", err)
+	}
+	defer func() { _ = appListener.Close() }()
+	notificationListener, err := net.Listen("tcp", cmd.String("notification-listen"))
+	if err != nil {
+		return fmt.Errorf("opening notification listener: %w", err)
+	}
+	defer func() { _ = notificationListener.Close() }()
 	runtime, err := archive.New(archive.Config{
 		DataDir:         cmd.String("data-dir"),
 		Addr:            cmd.String("listen"),
@@ -162,10 +171,54 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	appMux := http.NewServeMux()
+	for _, route := range source.AppRoutes() {
+		appMux.Handle(route.Pattern, route.Handler)
+	}
+	notificationMux := http.NewServeMux()
+	for _, route := range source.PublicRoutes() {
+		notificationMux.Handle(route.Pattern, route.Handler)
+	}
+	servers := []*http.Server{
+		{Handler: appMux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10},
+		{Handler: notificationMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10},
+	}
+	listeners := []net.Listener{appListener, notificationListener}
+	serverErrors := make(chan error, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := server.Serve(listeners[i]); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serverErrors <- err
+				cancel()
+			}
+		}()
+	}
+	logger.Info("HTTP listeners started", "app", appListener.Addr().String(), "notifications", notificationListener.Addr().String(), "archive", cmd.String("listen"))
 	runErr := runtime.Run(ctx)
+	cancel()
+	sourceCloseErr := source.Close()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	var shutdownErr error
+	for _, server := range servers {
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			shutdownErr = errors.Join(shutdownErr, err)
+			_ = server.Close()
+		}
+	}
+	wg.Wait()
+	close(serverErrors)
+	for err := range serverErrors {
+		shutdownErr = errors.Join(shutdownErr, err)
+	}
 	closeErr := runtime.Close()
 	if errors.Is(runErr, context.Canceled) && ctx.Err() != nil {
 		runErr = nil
 	}
-	return errors.Join(runErr, closeErr)
+	return errors.Join(runErr, sourceCloseErr, closeErr, shutdownErr)
 }

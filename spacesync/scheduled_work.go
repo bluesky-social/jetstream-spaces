@@ -184,20 +184,13 @@ func (m *Manager) refreshCatalogue(ctx context.Context) (old, cat catalogue, ret
 		}
 	}()
 	m.catalogueMu.Lock()
-	cat, err := fetchCatalogue(ctx, m.opts.AppURL)
+	cat, err := fetchCatalogue(ctx, m.opts.App)
 	if err != nil {
 		m.catalogueMu.Unlock()
 		m.log.Warn("catalogue refresh failed", "err", err)
 		return catalogue{}, catalogue{}, sourceFailure(err)
 	}
 	m.mu.Lock()
-	if cat.service != m.opts.Service {
-		configured := m.opts.Service
-		m.mu.Unlock()
-		m.catalogueMu.Unlock()
-		m.log.Warn("catalogue notification service changed", "service", cat.service, "configured", configured)
-		return catalogue{}, catalogue{}, sourceFailure(errors.New("app notification service changed; restart with its new identity"))
-	}
 	old = m.catalogue
 	m.catalogue = cat
 	changed := old.revision != cat.revision || len(old.spaces) != len(cat.spaces)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -191,7 +192,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		for i, ref := range f.refs {
 			refs[i] = ref.String()
 		}
-		_ = json.NewEncoder(w).Encode(spacesyncapi.SpacesyncListManagedSpaces_Output{Service: new("did:web:host.example#space-sync"), Spaces: refs, Revision: "1"})
+		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: refs, Revision: "1"})
 	case "/xrpc/network.bsky.spacesync.getAuthorization":
 		w.Header().Set("Cache-Control", "no-store")
 		f.providerCalls++
@@ -200,12 +201,12 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			authorizationFixtureError(w, 401, "AuthenticationRequired")
 			return
 		}
-		var input spacesyncapi.SpacesyncGetAuthorization_Input
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, authorizationRequestLimit)).Decode(&input); err != nil {
+		var input protocol.GetAuthorizationParams
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, (16 << 10))).Decode(&input); err != nil {
 			authorizationFixtureError(w, 400, "InvalidRequest")
 			return
 		}
-		f.exclusions = append(f.exclusions, slices.Clone(input.ExcludeGrantIds))
+		f.exclusions = append(f.exclusions, slices.Clone(input.ExcludeGrantIDs))
 		if f.providerStatus != 0 {
 			authorizationFixtureError(w, f.providerStatus, f.providerError)
 			return
@@ -221,7 +222,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		grant := ""
 		for _, candidate := range f.grants {
-			if !slices.Contains(input.ExcludeGrantIds, candidate) {
+			if !slices.Contains(input.ExcludeGrantIDs, candidate) {
 				grant = candidate
 				break
 			}
@@ -237,7 +238,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			lifetime = 5 * time.Second
 		}
 		delegation := f.signedToken(f.userKey, jwt.MapClaims{"iss": "did:web:user.example", "aud": "did:web:authority.example", "space": input.Space, "exp": time.Now().Add(lifetime).Unix(), "jti": fmt.Sprint(f.serial)})
-		out := spacesyncapi.SpacesyncGetAuthorization_Output{Space: input.Space, DelegationToken: delegation, GrantId: grant}
+		out := protocol.GetAuthorizationResult{Space: input.Space, DelegationToken: delegation, GrantID: grant}
 		if f.confidential {
 			attestation, err := f.config.NewClientAttestation("did:web:authority.example")
 			if err != nil {
@@ -435,11 +436,11 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 		t.Fatal(err)
 	}
 	root, _ := url.Parse(f.server.URL)
-	authorization, err := NewHTTPAuthorizationSource(root, broker)
+	authorization, err := testHTTPAuthorizationSource(root, broker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := New(Options{Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), AppURL: f.server.URL, PublicJetstreamURL: "http://" + public.Addr(), DataDir: dir, AllowLoopback: true, Diagnostics: &f.logs, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 4, MaxAcquisitionsPerSecond: f.maxAcquisitionsPerSecond, RelayOnly: f.relayOnly})
+	manager, err := New(Options{PublicOrigin: "https://host.example", Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: f.server.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: dir, AllowLoopback: true, Diagnostics: &f.logs, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 4, MaxAcquisitionsPerSecond: f.maxAcquisitionsPerSecond, RelayOnly: f.relayOnly})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +448,7 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: manager, Routes: manager.Routes(), LogOutput: &f.logs, MaxEventsPerBlock: 1})
+	runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: manager, Routes: append(manager.Routes(), manager.PublicRoutes()...), LogOutput: &f.logs, MaxEventsPerBlock: 1})
 	if err != nil {
 		_ = listener.Close()
 		t.Fatal(err)
@@ -677,7 +678,7 @@ func TestAuthorizationAcceptanceInvalidProofsAndBroker(t *testing.T) {
 		{"malformed-three", 3, 0, "fixture-broker", "providerInvalidResponse", 3, 0},
 		{"aging-three", 0, 3, "fixture-broker", "providerInvalidResponse", 3, 0},
 		{"aging-recovery", 0, 2, "fixture-broker", "authorized", 3, 1},
-		{"wrong-broker", 0, 0, "wrong-secret", "brokerUnauthorized", 1, 0},
+		{"wrong-broker", 0, 0, "wrong-secret", "providerInvalidResponse", 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -708,7 +709,7 @@ func TestAuthorizationAcceptanceProviderStopsAreIsolated(t *testing.T) {
 		{"NoEligibleGrant", 400, "noEligibleGrant"},
 		{"InsufficientScope", 400, "insufficientScope"},
 		{"SpaceNotManaged", 400, "spaceNotManaged"},
-		{"AuthenticationRequired", 401, "brokerUnauthorized"},
+		{"AuthenticationRequired", 401, "providerInvalidResponse"},
 		{"MissingProvider", 404, "providerUnavailable"},
 		{"RateLimitExceeded", 429, "providerUnavailable"},
 		{"InternalError", 500, "providerUnavailable"},

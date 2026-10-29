@@ -108,16 +108,16 @@ func importFenceRuntime(t *testing.T, ctx context.Context, f *authorizationFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorization, err := NewHTTPAuthorizationSource(root, "fixture-broker")
+	authorization, err := testHTTPAuthorizationSource(root, "fixture-broker")
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := New(Options{Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), AppURL: f.server.URL, Service: "did:web:host.example#space-sync", PublicJetstreamURL: f.server.URL, DataDir: t.TempDir(), AllowLoopback: true})
+	manager, err := New(Options{PublicOrigin: "https://host.example", Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: f.server.URL}, PublicJetstreamURL: f.server.URL, DataDir: t.TempDir(), AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	manager.ctx = ctx
-	runtime, sink, _ := launchWithdrawalRuntime(t, ctx, manager.opts.DataDir, manager.Routes(), testSource{
+	runtime, sink, _ := launchWithdrawalRuntime(t, ctx, manager.opts.DataDir, append(manager.Routes(), manager.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { manager.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 		close:     manager.Close,
@@ -272,7 +272,7 @@ func TestInitialImportInvalidatesOnReenrollmentAndDeletion(t *testing.T) {
 		t.Fatal("re-enrollment reused the old import generation")
 	}
 	method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), manager.opts.Service, time.Minute, &method, f.authorityKey)
+	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), manager.notification.service, time.Minute, &method, f.authorityKey)
 	if err != nil {
 		t.Fatal(err)
 	}

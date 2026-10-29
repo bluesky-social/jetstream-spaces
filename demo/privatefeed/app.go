@@ -14,21 +14,21 @@ import (
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appserver"
+	"github.com/bluesky-social/space-sync/appclient"
 	"github.com/bluesky-social/space-sync/localnet"
 )
 
 type Config struct {
-	Listen              string
-	PDSURL              string
-	PublicURL           string
-	OAuthClientMode     string
-	SyncURL             string
-	BrokerTokenFile     string
-	DataDir             string
-	SpaceType           string
-	PostCollection      string
-	NotificationService string
+	Listen          string
+	PDSURL          string
+	PublicURL       string
+	OAuthClientMode string
+	SyncURL         string
+	SyncAppURL      string
+	BrokerTokenFile string
+	DataDir         string
+	SpaceType       string
+	PostCollection  string
 }
 
 type ManagedSpace struct {
@@ -69,7 +69,7 @@ type App struct {
 	dir          identity.Directory
 	brokerSecret string
 	client       *http.Client
-	syncServer   *appserver.Server
+	appClient    *appclient.Client
 	policyMu     sync.RWMutex
 	syncMu       sync.RWMutex
 	syncState    SyncState
@@ -107,8 +107,11 @@ func (cfg *Config) validate() error {
 	if cfg.Listen == "" || cfg.DataDir == "" || cfg.BrokerTokenFile == "" {
 		return errors.New("listen address, data directory, and broker token file are required")
 	}
-	public, _ := url.Parse(cfg.PublicURL)
-	cfg.NotificationService = "did:web:" + public.Hostname() + "#space-sync"
+	appURL, err := localnet.LocalRootURL(cfg.SyncAppURL)
+	if err != nil {
+		return fmt.Errorf("invalid private space-sync app URL: %w", err)
+	}
+	cfg.SyncAppURL = strings.TrimSuffix(appURL.String(), "/")
 	return nil
 }
 
@@ -150,7 +153,7 @@ func newDemoApp(ctx context.Context, cfg Config) (*App, error) {
 		brokerSecret: strings.TrimSpace(string(secret)),
 		client:       &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	app.syncServer, err = app.newSyncServer()
+	app.appClient, err = app.newAppClient()
 	if err != nil {
 		return fail(err)
 	}
@@ -161,13 +164,6 @@ func (a *App) Handler() (http.Handler, error) {
 	mux := http.NewServeMux()
 	a.registerAuth(mux)
 	a.registerWeb(mux)
-	if err := a.syncServer.RegisterPublic(mux); err != nil {
-		return nil, err
-	}
-	if err := a.syncServer.RegisterPrivate(mux); err != nil {
-		return nil, err
-	}
-	mux.HandleFunc("GET /.well-known/did.json", a.serveDID)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -177,11 +173,4 @@ func (a *App) Handler() (http.Handler, error) {
 		w.Header().Set("Content-Security-Policy", pageCSP)
 		mux.ServeHTTP(w, r)
 	}), nil
-}
-
-func (a *App) serveDID(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/did+json")
-	did := strings.Split(a.cfg.NotificationService, "#")[0]
-	// The service identity receives notifications. It does not sign user records.
-	_, _ = fmt.Fprintf(w, `{"@context":["https://www.w3.org/ns/did/v1"],"id":%q,"service":[{"id":%q,"type":"AtprotoSpaceService","serviceEndpoint":%q}]}`, did, a.cfg.NotificationService, a.cfg.PublicURL)
 }
