@@ -147,7 +147,7 @@ type Config struct {
 	HTTPClient *http.Client
 }
 
-// Server serves the app side of the Space Sync protocol.
+// Server serves the app side of the space-sync protocol.
 // It does not open listeners, run a stream consumer, or start sync workers.
 // Construct it with [New]; the zero value is not usable.
 //

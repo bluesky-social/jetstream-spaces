@@ -3,7 +3,7 @@
 `spacesync.json` is the operational dashboard for space-sync. It covers both
 halves of the process:
 
-- the **Space Sync source** (`space_sync_*`): catalogue, authorization,
+- the **space-sync source** (`space_sync_*`): catalogue, authorization,
   notifications, repo sync, inventory, account feed, scheduler, and retries;
 - the **shared Jetstream archive** (`jetstream_*`): ingest, segments, live
   subscribers, `getBlock`, compaction, and storage headroom;

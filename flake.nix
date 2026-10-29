@@ -1,5 +1,5 @@
 {
-  description = "Space Sync development environment";
+  description = "space-sync development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

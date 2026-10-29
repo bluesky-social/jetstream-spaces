@@ -268,7 +268,7 @@ func (a *App) mutateNote(w http.ResponseWriter, r *http.Request, clear bool) {
 	}
 	ready, err := a.projectionReady(r.Context(), space)
 	if err != nil || !ready {
-		webError(w, "Wait for Space Sync to finish before editing your note.", http.StatusConflict)
+		webError(w, "Wait for space-sync to finish before editing your note.", http.StatusConflict)
 		return
 	}
 	note, exists, invalid, pending, err := a.localNote(r.Context(), space)
@@ -306,7 +306,7 @@ func (a *App) mutateNote(w http.ResponseWriter, r *http.Request, clear bool) {
 		}
 		pending, err = a.saveNote(r.Context(), viewer, space, text)
 		if err != nil {
-			webError(w, "Saving the note was not confirmed. Reload before trying again. No local record was substituted for Space Sync.", http.StatusBadGateway)
+			webError(w, "Saving the note was not confirmed. Reload before trying again. No local record was substituted for space-sync.", http.StatusBadGateway)
 			return
 		}
 	}

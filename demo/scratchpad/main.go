@@ -25,14 +25,14 @@ func main() {
 
 func scratchpadCommand() *cli.Command {
 	return &cli.Command{
-		Name: "scratchpad", Usage: "run the blob-backed private scratchpad with Space Sync",
+		Name: "scratchpad", Usage: "run the blob-backed private scratchpad with space-sync",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3003", Sources: cli.EnvVars("SCRATCHPAD_LISTEN"), Usage: "HTTP listener behind the public HTTPS proxy"},
 			&cli.StringFlag{Name: "pds-url", Required: true, Sources: cli.EnvVars("SCRATCHPAD_PDS_URL"), Usage: "HTTPS root URL of a Spaces-capable PDS"},
 			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("SCRATCHPAD_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and notifications"},
 			&cli.StringFlag{Name: "oauth-client-mode", Value: "confidential", Sources: cli.EnvVars("SCRATCHPAD_OAUTH_CLIENT_MODE"), Usage: "OAuth client mode: public or confidential"},
-			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3004", Sources: cli.EnvVars("SCRATCHPAD_SPACE_SYNC_URL"), Usage: "private root URL of the matching Space Sync daemon"},
-			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("SCRATCHPAD_BROKER_TOKEN_FILE"), Usage: "file containing the secret shared with Space Sync"},
+			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3004", Sources: cli.EnvVars("SCRATCHPAD_SPACE_SYNC_URL"), Usage: "private root URL of the matching space-sync daemon"},
+			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("SCRATCHPAD_BROKER_TOKEN_FILE"), Usage: "file containing the secret shared with space-sync"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/scratchpad", Sources: cli.EnvVars("SCRATCHPAD_DATA_DIR"), Usage: "private durable directory for OAuth and synchronized record metadata"},
 			&cli.StringFlag{Name: "space-type", Value: "com.example.scratchpadspace", Sources: cli.EnvVars("SCRATCHPAD_SPACE_TYPE"), Usage: "published space schema identifier"},
 			&cli.StringFlag{Name: "collection", Value: "com.example.scratchpadnote", Sources: cli.EnvVars("SCRATCHPAD_COLLECTION"), Usage: "published blob-backed note schema identifier"},

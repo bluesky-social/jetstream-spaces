@@ -123,7 +123,7 @@ func (s *Store) bindConfig(ctx context.Context, cfg Config) error {
 		return err
 	}
 	if source != cfg.SyncURL {
-		return errors.New("saved projection belongs to a different Space Sync endpoint")
+		return errors.New("saved projection belongs to a different space-sync endpoint")
 	}
 	// Readiness belongs to the running daemon's current import generation.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM space_imports"); err != nil {

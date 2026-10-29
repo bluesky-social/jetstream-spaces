@@ -6014,7 +6014,7 @@
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Space Sync",
+  "title": "space-sync",
   "uid": "space-sync",
   "version": 1,
   "weekStart": ""

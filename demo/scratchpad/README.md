@@ -2,7 +2,7 @@
 
 This app has one private note per account. It uses plain HTML forms, with no JavaScript or sharing controls. The note text lives in a protected `text/plain` blob on the user's PDS. A PDS is a user's Personal Data Server.
 
-Space Sync supplies the app's record view. The app never reads note records directly from the PDS. It downloads the current blob with a credential obtained through the signed-in user's OAuth session.
+space-sync supplies the app's record view. The app never reads note records directly from the PDS. It downloads the current blob with a credential obtained through the signed-in user's OAuth session.
 
 ## Requirements
 
@@ -90,7 +90,7 @@ The app defaults to a confidential OAuth client with a saved signing key. Set `S
 
 The editor stays locked while the app imports an existing note or recovers history. Reload the page to check progress. A missing local row never becomes an empty editor before the initial import is confirmed.
 
-Save uploads a UTF-8 blob and updates the fixed note record. The local record view changes only when Space Sync delivers the record event. The page waits for that event before allowing another edit. Save preserves empty text as an empty blob. It does not mean Clear.
+Save uploads a UTF-8 blob and updates the fixed note record. The local record view changes only when space-sync delivers the record event. The page waits for that event before allowing another edit. Save preserves empty text as an empty blob. It does not mean Clear.
 
 Clear deletes the note record through the user's PDS. The page waits for the streamed deletion before showing an empty scratchpad. This removes the record reference, not every retained copy of old blob bytes.
 
@@ -100,7 +100,7 @@ The app rejects forms whose synchronized record version is stale. The draft writ
 
 ## Sync and storage
 
-SQLite stores OAuth state, managed spaces, blob reference metadata, account visibility, and stream progress. It does not store note text. The daemon archives the small blob-bearing record, not the blob bytes. Space Sync is not a backup of blob content.
+SQLite stores OAuth state, managed spaces, blob reference metadata, account visibility, and stream progress. It does not store note text. The daemon archives the small blob-bearing record, not the blob bytes. space-sync is not a backup of blob content.
 
 The app binds its checkpoint to the daemon's durable `archiveId`. Each source supplies an `initialImportToken` and an inclusive `initialImportThrough` cursor after a durable import. The consumer requests ordered progress and commits coverage only after the preceding records. It also waits for a live `CaughtUp` statement, not just a connected socket.
 

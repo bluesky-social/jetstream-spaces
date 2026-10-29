@@ -17,7 +17,7 @@ import (
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
-var errArchiveStarting = errors.New("space sync has not published its archive identity")
+var errArchiveStarting = errors.New("space-sync has not published its archive identity")
 var errArchiveChanged = errors.New("the saved projection belongs to a different archive; restore the matching app and archive data")
 
 type importProof struct {
@@ -62,11 +62,11 @@ func (a *App) fetchImportStatus(ctx context.Context) (string, []importProof, err
 			if err == nil {
 				var extra any
 				if decoder.Decode(&extra) != io.EOF {
-					err = errors.New("invalid Space Sync status response")
+					err = errors.New("invalid space-sync status response")
 				}
 			}
 			if limited.N == 0 {
-				err = errors.New("space sync status response is too large")
+				err = errors.New("space-sync status response is too large")
 			}
 		}()
 		if err != nil {
@@ -80,11 +80,11 @@ func (a *App) fetchImportStatus(ctx context.Context) (string, []importProof, err
 		}
 		archiveID = *page.ArchiveId
 		if len(page.Sources) > 1000 {
-			return "", nil, errors.New("too many Space Sync sources in one page")
+			return "", nil, errors.New("too many space-sync sources in one page")
 		}
 		for _, source := range page.Sources {
 			if _, err := syntax.ParseSpaceRef(source.Space); err != nil || source.Space <= previous {
-				return "", nil, errors.New("invalid source ordering in Space Sync status")
+				return "", nil, errors.New("invalid source ordering in space-sync status")
 			}
 			previous = source.Space
 			if source.InitialImportThrough == nil && source.InitialImportToken == nil {
@@ -103,7 +103,7 @@ func (a *App) fetchImportStatus(ctx context.Context) (string, []importProof, err
 			break
 		}
 		if *page.Cursor == "" || len(*page.Cursor) > 8192 || seenCursors[*page.Cursor] {
-			return "", nil, errors.New("invalid Space Sync status cursor")
+			return "", nil, errors.New("invalid space-sync status cursor")
 		}
 		cursor = *page.Cursor
 		seenCursors[cursor] = true
@@ -172,7 +172,7 @@ func (a *App) monitorImports(ctx context.Context) error {
 		}
 		a.syncMu.Lock()
 		if err != nil {
-			a.syncState.SourceError = "Space Sync is temporarily unavailable. The editor remains locked until synchronization is confirmed."
+			a.syncState.SourceError = "space-sync is temporarily unavailable. The editor remains locked until synchronization is confirmed."
 		} else {
 			a.syncState.SourceError = ""
 		}

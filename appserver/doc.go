@@ -1,4 +1,4 @@
-// Package appserver connects an existing Go app to a Space Sync daemon.
+// Package appserver connects an existing Go app to a space-sync daemon.
 // It serves the app's managed-space catalogue and authorization provider,
 // verifies signed authority notifications, and forwards them to the private
 // daemon. It can also send a hint after the app registers a new space.

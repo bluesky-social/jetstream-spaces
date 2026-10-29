@@ -14,7 +14,7 @@ Go apps can import `github.com/bluesky-social/space-sync/appserver` instead of i
 
 Keep your existing OAuth implementation and database. Supply an `appserver.Backend` to connect them to the handlers. Your app still owns record writes, stream consumption, recovery, viewer access, and protected blobs. The [demo adapters](demo/privatefeed/sync.go) show this boundary with SQLite and Indigo OAuth.
 
-The [scratchpad demo](demo/scratchpad/README.md) is a smaller owner-only app. It stores text in a protected blob and builds its record view only from Space Sync. Its [readiness code](demo/scratchpad/readiness.go) shows how to distinguish a confirmed empty note from an unfinished import.
+The [scratchpad demo](demo/scratchpad/README.md) is a smaller owner-only app. It stores text in a protected blob and builds its record view only from space-sync. Its [readiness code](demo/scratchpad/readiness.go) shows how to distinguish a confirmed empty note from an unfinished import.
 
 In your startup function, use your daemon URL, notification service identity, and shared broker secret. In the example below, `backend` is your app adapter. `publicMux` and `privateMux` are your existing HTTP routers, each created with `http.NewServeMux()`.
 

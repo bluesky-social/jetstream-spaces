@@ -1,6 +1,6 @@
-# Space Sync
+# space-sync
 
-Space Sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
+space-sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
 
 Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](SPACE_SYNC_APP_GUIDE.md) for the integration details.
 
@@ -8,11 +8,11 @@ Go apps can import [`appserver`](appserver) to serve the app-side protocol throu
 
 The [private feed demo](demo/privatefeed/README.md) provides text posts with author-approved readers. The existing Compose setup runs this app.
 
-The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. Its SQLite record view comes only from Space Sync. Both demos require an existing Spaces-capable PDS.
+The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. Its SQLite record view comes only from space-sync. Both demos require an existing Spaces-capable PDS.
 
 ## Requirements
 
-To run Space Sync, you need:
+To run space-sync, you need:
 
 - Go 1.27.2, or Nix for the included development shell.
 - An app configured as described in the app development guide.
@@ -47,7 +47,7 @@ For the full list of flags, run `go run ./cmd/space-sync --help`.
 
 ## Metrics
 
-Pass `--debug-listen 127.0.0.1:6060` (or set `SPACE_SYNC_DEBUG_LISTEN`) to expose Prometheus metrics on `/metrics`. The same endpoint serves the Space Sync source metrics (`space_sync_*`) and the shared Jetstream archive metrics (`jetstream_*`). Do not expose the debug listener to the public internet.
+Pass `--debug-listen 127.0.0.1:6060` (or set `SPACE_SYNC_DEBUG_LISTEN`) to expose Prometheus metrics on `/metrics`. The same endpoint serves the space-sync source metrics (`space_sync_*`) and the shared Jetstream archive metrics (`jetstream_*`). Do not expose the debug listener to the public internet.
 
 Logs are JSON on stderr. `--log-level debug|info|warn|error` (or `SPACE_SYNC_LOG_LEVEL`) controls verbosity; routine per-repo and per-notification detail is logged at `debug`.
 

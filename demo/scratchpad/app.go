@@ -94,7 +94,7 @@ func (cfg *Config) validate() error {
 	}
 	root, err := localnet.LocalRootURL(cfg.SyncURL)
 	if err != nil {
-		return fmt.Errorf("invalid private Space Sync URL: %w", err)
+		return fmt.Errorf("invalid private space-sync URL: %w", err)
 	}
 	cfg.SyncURL = strings.TrimSuffix(root.String(), "/")
 	for _, id := range []string{cfg.SpaceType, cfg.Collection} {
@@ -122,7 +122,7 @@ func newScratchpadApp(ctx context.Context, cfg Config) (*App, error) {
 	}
 	secret, err := os.ReadFile(cfg.BrokerTokenFile)
 	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
-		return nil, errors.New("broker token file must contain the shared secret accepted by Space Sync")
+		return nil, errors.New("broker token file must contain the shared secret accepted by space-sync")
 	}
 	store, err := openStore(cfg.DataDir)
 	if err != nil {

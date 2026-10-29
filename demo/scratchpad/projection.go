@@ -61,7 +61,7 @@ func (a *App) runProjection(ctx context.Context) error {
 			return err
 		}
 		a.syncMu.Lock()
-		a.syncState.SourceError = "Waiting for Space Sync. The editor remains locked until the first import is confirmed."
+		a.syncState.SourceError = "Waiting for space-sync. The editor remains locked until the first import is confirmed."
 		a.syncMu.Unlock()
 		select {
 		case <-ctx.Done():
