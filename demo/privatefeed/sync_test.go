@@ -557,7 +557,9 @@ func TestSyncProviderFreshDelegationsAndLocalExclusions(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		mux := http.NewServeMux()
-		app.syncServer.RegisterPrivate(mux)
+		if err := app.syncServer.RegisterPrivate(mux); err != nil {
+			t.Fatal(err)
+		}
 		mux.ServeHTTP(w, r)
 		return w
 	}
@@ -611,7 +613,9 @@ func TestSyncProviderChecksActualWholeSpaceScope(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	mux := http.NewServeMux()
-	app.syncServer.RegisterPrivate(mux)
+	if err := app.syncServer.RegisterPrivate(mux); err != nil {
+		t.Fatal(err)
+	}
 	mux.ServeHTTP(w, r)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "InsufficientScope") {
 		t.Fatalf("read_self counted as whole-space permission: %d", w.Code)
@@ -685,7 +689,9 @@ func syncAttestationRequest(t *testing.T, app *App) *httptest.ResponseRecorder {
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	mux := http.NewServeMux()
-	app.syncServer.RegisterPrivate(mux)
+	if err := app.syncServer.RegisterPrivate(mux); err != nil {
+		t.Fatal(err)
+	}
 	mux.ServeHTTP(w, r)
 	return w
 }

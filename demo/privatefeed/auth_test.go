@@ -509,7 +509,7 @@ func TestAuthScopeRejectionDoesNotExchangeTokensOrExposeCallbackData(t *testing.
 		requests.Add(1)
 		return nil, errors.New("scope rejection must not contact the token endpoint")
 	})
-	server := httptest.NewServer(app.Handler())
+	server := httptest.NewServer(testHandler(t, app))
 	defer server.Close()
 	privateDescription := "private-callback-secret-value"
 	callback := server.URL + "/oauth/callback?" + url.Values{
@@ -846,7 +846,7 @@ func TestAuthSlowRevocationDoesNotBlockAnotherAccountsLogout(t *testing.T) {
 		}
 		return authTestResponse(""), nil
 	})
-	server := httptest.NewServer(app.Handler())
+	server := httptest.NewServer(testHandler(t, app))
 	t.Cleanup(server.Close)
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	type result struct {

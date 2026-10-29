@@ -506,7 +506,11 @@ func serveForm(app *App, cookie, path string, values url.Values) *httptest.Respo
 		request.Header.Set("Origin", app.cfg.PublicURL)
 	}
 	response := httptest.NewRecorder()
-	app.Handler().ServeHTTP(response, request)
+	handler, err := app.Handler()
+	if err != nil {
+		panic(err)
+	}
+	handler.ServeHTTP(response, request)
 	return response
 }
 

@@ -41,7 +41,7 @@ func clientModeMetadata(t *testing.T, app *App) (oauth.ClientMetadata, string) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, app.oauth.Config.ClientID, nil)
 	response := httptest.NewRecorder()
-	app.Handler().ServeHTTP(response, request)
+	testHandler(t, app).ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("client metadata status = %d", response.Code)
 	}
@@ -172,7 +172,7 @@ func TestClientModeAuthorizationSurvivesCachedMetadata(t *testing.T) {
 			if !cached {
 				request := httptest.NewRequest(http.MethodGet, clientID, nil)
 				response := httptest.NewRecorder()
-				app.Handler().ServeHTTP(response, request)
+				testHandler(t, app).ServeHTTP(response, request)
 				if response.Code != http.StatusOK {
 					t.Fatalf("authorization server could not fetch client metadata: %d", response.Code)
 				}

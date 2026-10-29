@@ -62,8 +62,12 @@ func ExampleNew() {
 	// Serve these routers on separate public and trusted private listeners.
 	publicMux := http.NewServeMux()
 	privateMux := http.NewServeMux()
-	server.RegisterPublic(publicMux)
-	server.RegisterPrivate(privateMux)
+	if err := server.RegisterPublic(publicMux); err != nil {
+		panic(err)
+	}
+	if err := server.RegisterPrivate(privateMux); err != nil {
+		panic(err)
+	}
 
 	const cataloguePath = "/xrpc/network.bsky.spacesync.listManagedSpaces"
 	response := httptest.NewRecorder()

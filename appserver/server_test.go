@@ -74,14 +74,77 @@ func server(t *testing.T, cfg appserver.Config) *appserver.Server {
 
 func private(s *appserver.Server) *http.ServeMux {
 	mux := http.NewServeMux()
-	s.RegisterPrivate(mux)
+	if err := s.RegisterPrivate(mux); err != nil {
+		panic(err)
+	}
 	return mux
 }
 
 func public(s *appserver.Server) *http.ServeMux {
 	mux := http.NewServeMux()
-	s.RegisterPublic(mux)
+	if err := s.RegisterPublic(mux); err != nil {
+		panic(err)
+	}
 	return mux
+}
+
+func TestRegistrationConflictsReturnErrors(t *testing.T) {
+	for _, routes := range []struct {
+		name     string
+		register func(*appserver.Server, *http.ServeMux) error
+		patterns []string
+	}{
+		{"public", (*appserver.Server).RegisterPublic, []string{"POST " + writePath, "POST " + deletedPath}},
+		{"private", (*appserver.Server).RegisterPrivate, []string{"GET " + cataloguePath, "POST " + authorizationPath}},
+	} {
+		t.Run(routes.name, func(t *testing.T) {
+			s := server(t, config(&memoryCatalogue{}))
+			for _, pattern := range routes.patterns {
+				t.Run(pattern, func(t *testing.T) {
+					mux := http.NewServeMux()
+					mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
+						w.WriteHeader(http.StatusTeapot)
+					})
+					if err := routes.register(s, mux); err == nil {
+						t.Fatal("conflicting registration succeeded")
+					}
+					method, path, _ := strings.Cut(pattern, " ")
+					if got := request(mux, method, path, nil, "").Code; got != http.StatusTeapot {
+						t.Fatalf("registration replaced the existing handler: %d", got)
+					}
+				})
+			}
+			t.Run("repeated", func(t *testing.T) {
+				mux := http.NewServeMux()
+				if err := routes.register(s, mux); err != nil {
+					t.Fatal(err)
+				}
+				if err := routes.register(s, mux); err == nil {
+					t.Fatal("repeated registration succeeded")
+				}
+			})
+		})
+	}
+}
+
+func TestRegistrationAllowsFallbackAndSharedMux(t *testing.T) {
+	s := server(t, config(&memoryCatalogue{}))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})
+	if err := s.RegisterPublic(mux); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RegisterPrivate(mux); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(mux, http.MethodGet, cataloguePath, nil, "").Code; got != http.StatusOK {
+		t.Fatalf("catalogue did not override fallback: %d", got)
+	}
+	if got := request(mux, http.MethodGet, "/other", nil, "").Code; got != http.StatusTeapot {
+		t.Fatalf("fallback handler changed: %d", got)
+	}
 }
 
 func request(h http.Handler, method, target string, body []byte, authorization string) *httptest.ResponseRecorder {

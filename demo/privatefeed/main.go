@@ -62,8 +62,12 @@ func runDemo(ctx context.Context, cfg Config) error {
 	defer app.store.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	handler, err := app.Handler()
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
-		Addr: app.cfg.Listen, Handler: app.Handler(),
+		Addr: app.cfg.Listen, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute,
 	}

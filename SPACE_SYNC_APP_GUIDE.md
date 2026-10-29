@@ -30,11 +30,19 @@ syncServer, err := appserver.New(appserver.Config{
 if err != nil {
 	return err
 }
-syncServer.RegisterPublic(publicMux)
-syncServer.RegisterPrivate(privateMux)
+if err := syncServer.RegisterPublic(publicMux); err != nil {
+	return err
+}
+if err := syncServer.RegisterPrivate(privateMux); err != nil {
+	return err
+}
 ```
 
 The public router receives the two signed authority notification methods. The private router serves `listManagedSpaces` and `getAuthorization`. Catalogue requests have no built-in authentication. Keep the private router on a trusted listener or enforce equivalent access restrictions at your proxy.
+
+Both registration methods return an error if a route conflicts with an existing registration. If either method fails, discard the affected router and stop startup. Earlier routes can remain registered because `http.ServeMux` cannot undo registration. The methods only add routes. They do not open listeners or enforce network access restrictions.
+
+The error names the registration method and route and explains the conflict. Check for repeated registration calls or conflicting app routes.
 
 The backend implements three methods:
 

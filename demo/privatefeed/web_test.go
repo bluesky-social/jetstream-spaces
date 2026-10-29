@@ -282,6 +282,15 @@ func TestWebTemplateEscapesPostsAndNames(t *testing.T) {
 	}
 }
 
+func testHandler(t *testing.T, app *App) http.Handler {
+	t.Helper()
+	handler, err := app.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
 func TestWebFormResponsesPreserveOriginWithoutReferrerQueries(t *testing.T) {
 	base := webTestApp(t)
 	if err := initAuthStore(t.Context(), base.store); err != nil {
@@ -289,7 +298,7 @@ func TestWebFormResponsesPreserveOriginWithoutReferrerQueries(t *testing.T) {
 	}
 	app := authTestApp(t, base.store)
 	_, cookie, _ := authTestConsent(t, app.store, authTestData(t))
-	server := httptest.NewServer(app.Handler())
+	server := httptest.NewServer(testHandler(t, app))
 	defer server.Close()
 	for _, path := range []string{"/", "/allowlist"} {
 		r, err := http.NewRequest(http.MethodGet, server.URL+path, nil)

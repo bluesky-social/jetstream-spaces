@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -219,9 +220,13 @@ func New(cfg Config) (*Server, error) {
 // Do not put an interactive login requirement in front of these callbacks.
 // The app must configure HTTP read and write timeouts and any request limits
 // needed outside these handlers. Register each route only once per mux.
-func (s *Server) RegisterPublic(mux *http.ServeMux) {
-	mux.HandleFunc("POST /xrpc/com.atproto.space.notifyWrite", s.notification)
-	mux.HandleFunc("POST /xrpc/com.atproto.space.notifySpaceDeleted", s.notification)
+// If a route conflicts with an existing registration, RegisterPublic returns
+// an error. Earlier routes can remain registered.
+func (s *Server) RegisterPublic(mux *http.ServeMux) error {
+	if err := registerRoute(mux, "RegisterPublic", "POST /xrpc/com.atproto.space.notifyWrite", s.notification); err != nil {
+		return err
+	}
+	return registerRoute(mux, "RegisterPublic", "POST /xrpc/com.atproto.space.notifySpaceDeleted", s.notification)
 }
 
 // RegisterPrivate adds the daemon-facing app routes to mux:
@@ -233,9 +238,25 @@ func (s *Server) RegisterPublic(mux *http.ServeMux) {
 // or apply equivalent network restrictions. The authorization route requires
 // BrokerSecret before reading the request body or calling [Backend.Authorize].
 // Neither route uses browser cookies. Register each route only once per mux.
-func (s *Server) RegisterPrivate(mux *http.ServeMux) {
-	mux.HandleFunc("GET /xrpc/network.bsky.spacesync.listManagedSpaces", s.listManagedSpaces)
-	mux.HandleFunc("POST /xrpc/network.bsky.spacesync.getAuthorization", s.getAuthorization)
+// If a route conflicts with an existing registration, RegisterPrivate returns
+// an error. Earlier routes can remain registered.
+func (s *Server) RegisterPrivate(mux *http.ServeMux) error {
+	if err := registerRoute(mux, "RegisterPrivate", "GET /xrpc/network.bsky.spacesync.listManagedSpaces", s.listManagedSpaces); err != nil {
+		return err
+	}
+	return registerRoute(mux, "RegisterPrivate", "POST /xrpc/network.bsky.spacesync.getAuthorization", s.getAuthorization)
+}
+
+func registerRoute(mux *http.ServeMux, method, pattern string, handler http.HandlerFunc) (err error) {
+	defer func() {
+		// Recover is the only way to catch double-registration on an http.ServeMux;
+		// it provides no API that returns registration errors.
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("appserver.%s: cannot register route %q because another route on this router conflicts with it. Check for a repeated %s call or a conflicting app route", method, pattern, method)
+		}
+	}()
+	mux.HandleFunc(pattern, handler)
+	return nil
 }
 
 func protocolError(w http.ResponseWriter, status int, code string) {

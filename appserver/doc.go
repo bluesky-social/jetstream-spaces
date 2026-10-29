@@ -14,6 +14,8 @@
 // routes serve the daemon's catalogue and authorization requests. Keep the
 // catalogue private through listener or proxy restrictions: it has no built-in
 // authentication. The authorization provider requires the shared broker secret.
+// Both registration methods return errors for route conflicts. If either fails,
+// discard the router and stop startup. Earlier routes can remain registered.
 //
 // # App responsibilities
 //

@@ -151,18 +151,22 @@ func newScratchpadApp(ctx context.Context, cfg Config) (*App, error) {
 	return app, nil
 }
 
-func (a *App) Handler() http.Handler {
+func (a *App) Handler() (http.Handler, error) {
 	mux := http.NewServeMux()
 	a.registerAuth(mux)
 	a.registerWeb(mux)
-	a.syncServer.RegisterPublic(mux)
-	a.syncServer.RegisterPrivate(mux)
+	if err := a.syncServer.RegisterPublic(mux); err != nil {
+		return nil, err
+	}
+	if err := a.syncServer.RegisterPrivate(mux); err != nil {
+		return nil, err
+	}
 	mux.HandleFunc("GET /.well-known/did.json", a.serveDID)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webHeaders(w)
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		mux.ServeHTTP(w, r)
-	})
+	}), nil
 }
 
 func (a *App) serveDID(w http.ResponseWriter, _ *http.Request) {
