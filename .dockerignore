@@ -5,3 +5,5 @@
 **/.env.*
 **/*.env
 /run.sh
+
+**/node_modules

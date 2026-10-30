@@ -1,0 +1,16 @@
+{
+  "lexicon": 1,
+  "id": "SPACE_TYPE_NSID",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "Private GPS activities and cheers with an owner-approved viewer list.",
+      "key": "literal:self",
+      "name": "Trail feed activities",
+      "collections": [
+        "ACTIVITY_COLLECTION_NSID",
+        "CHEER_COLLECTION_NSID"
+      ]
+    }
+  }
+}

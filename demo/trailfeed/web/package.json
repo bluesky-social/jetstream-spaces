@@ -1,0 +1,15 @@
+{
+  "name": "trailfeed-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2022 --outfile=../static/app.js --loader:.png=dataurl --loader:.svg=dataurl"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4",
+    "lit": "3.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

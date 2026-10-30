@@ -10,7 +10,9 @@ Go apps can import [`appclient`](appclient) to connect through their existing OA
 
 The [private feed demo](demo/privatefeed/README.md) provides text posts with author-approved readers. Its [Compose file](demo/privatefeed/compose.yaml) runs this app.
 
-The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. It has its own [Compose file](demo/scratchpad/compose.yaml). Its SQLite record view comes only from space-sync. Both demos require an existing Spaces-capable PDS.
+The [scratchpad demo](demo/scratchpad/README.md) provides one private blob-backed note per account, with plain HTML forms and no sharing controls. It has its own [Compose file](demo/scratchpad/compose.yaml). Its SQLite record view comes only from space-sync.
+
+The [trail feed demo](demo/trailfeed/README.md) is a private Strava-style activity feed built with Lit web components. It accepts GPX, TCX, and FIT files, shows each ride with verified OpenStreetMap routes and calculated stats, lets readers cheer activities, and lets each owner allowlist readers by handle. Its UI bundle is embedded in the single Go app binary. It has its own [Compose file](demo/trailfeed/compose.yaml). All demos require an existing Spaces-capable PDS.
 
 ## Requirements
 

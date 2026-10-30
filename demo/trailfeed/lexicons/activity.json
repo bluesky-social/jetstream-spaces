@@ -1,0 +1,30 @@
+{
+  "lexicon": 1,
+  "id": "ACTIVITY_COLLECTION_NSID",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One private GPS activity. Distance, duration, and elevation are derived by the app from the uploaded route file.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["title", "sport", "startedAt", "durationSeconds", "distanceMeters", "elevationGainMeters", "route", "routeFormat"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 480, "maxGraphemes": 120},
+          "sport": {"type": "string", "maxLength": 16, "knownValues": ["run", "ride", "hike", "walk", "swim", "workout", "other"]},
+          "description": {"type": "string", "maxLength": 2000, "maxGraphemes": 500},
+          "startedAt": {"type": "string", "format": "datetime"},
+          "durationSeconds": {"type": "integer", "minimum": 0, "maximum": 315360000},
+          "distanceMeters": {"type": "integer", "minimum": 0, "maximum": 100000000},
+          "elevationGainMeters": {"type": "integer", "minimum": 0, "maximum": 1000000},
+          "route": {
+            "type": "blob",
+            "accept": ["application/gpx+xml", "application/vnd.garmin.tcx+xml", "application/vnd.ant.fit"],
+            "maxSize": 2097152
+          },
+          "routeFormat": {"type": "string", "maxLength": 8, "knownValues": ["gpx", "tcx", "fit"]}
+        }
+      }
+    }
+  }
+}

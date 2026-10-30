@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "CHEER_COLLECTION_NSID",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A cheer on another account's activity. Stored in the cheerer's own private space.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["subject", "createdAt"],
+        "properties": {
+          "subject": {"type": "string", "format": "at-uri", "maxLength": 8192},
+          "createdAt": {"type": "string", "format": "datetime"}
+        }
+      }
+    }
+  }
+}
