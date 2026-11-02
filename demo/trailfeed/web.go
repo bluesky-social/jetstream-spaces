@@ -425,7 +425,7 @@ func (a *App) showFeed(w http.ResponseWriter, r *http.Request) {
 			webError(w, "We could not load activities. Try again.", http.StatusServiceUnavailable)
 			return
 		}
-		page.Spaces = append(page.Spaces, spaceView{Space: space.Space, Owner: space.Owner, Handle: space.Handle})
+		page.Spaces = append(page.Spaces, spaceView(space))
 		page.Activities = append(page.Activities, activities...)
 	}
 	sort.Slice(page.Activities, func(i, j int) bool {
@@ -501,7 +501,7 @@ func (a *App) showAuthor(w http.ResponseWriter, r *http.Request) {
 		webError(w, "We could not load activities. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	author := spaceView{Space: space.Space, Owner: space.Owner, Handle: space.Handle}
+	author := spaceView(space)
 	page.Author = &author
 	switch {
 	case space.Owner == viewer.DID:
