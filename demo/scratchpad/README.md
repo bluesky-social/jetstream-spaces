@@ -4,6 +4,8 @@ This app has one private note per account. It uses plain HTML forms, with no Jav
 
 space-sync supplies the app's record view. The app never reads note records directly from the PDS. It downloads the current blob with a credential obtained through the signed-in user's OAuth session.
 
+Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for a multi-user example built around trailfeed. It explains the app and daemon boundaries in words and sequence diagrams.
+
 ## Requirements
 
 Run the commands below from the repository root. Use Docker Compose, Go 1.27.2, or the repository's Nix shell. You need an existing Spaces-capable PDS, a public HTTPS app hostname, and a reverse proxy. Use the app and daemon from the same checkout because the scratchpad requires the stream progress and initial import APIs.
@@ -29,6 +31,8 @@ The script prints the required `_lexicon` DNS TXT records. Configure those recor
 The note schema uses the fixed record key `self`. Its `body` field is a blob reference with MIME type `text/plain` and a maximum size of 65,536 bytes. Its `updatedAt` field records the save time. There is no inline text field.
 
 ## Set up HTTPS and the broker secret
+
+The proxy rules below use the native Go process ports. Compose uses UI port 3000 and notification port 3004 instead. Do not reuse the native upstream ports for Compose.
 
 Point the public HTTPS app hostname at `http://127.0.0.1:3003`. Send the DID document and both signed notification paths to the daemon public listener on port 3006. Keep the archive on port 3004 and app WebSocket listener on port 3005 private. Authorities must reach the document and callbacks without an interactive login challenge.
 
@@ -69,9 +73,15 @@ Do not commit the secret or expose it to browsers. If you change it, restart bot
 
 ## Run with Docker Compose
 
-Create the broker secret and publish the schemas as described above. Set `SCRATCHPAD_PUBLIC_URL` to the existing app domain and `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public origin. The public origin is required, even when both processes share a domain.
+Create the broker secret and publish the schemas as described above. Set the PDS URL, app origin, and schema identifiers explicitly. Set `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public origin, even when both processes share a domain.
+
+Compose also starts a Cloudflare Tunnel client and requires a privately supplied `CLOUDFLARE_TUNNEL_TOKEN`. Configure its DID document and both notification routes to reach `http://app:3004`. Route the remaining app traffic to `http://app:3000`. The repository does not include the tunnel's public routing configuration.
 
 ```sh
+export SCRATCHPAD_PDS_URL='https://your-spaces-pds.example'
+export SCRATCHPAD_PUBLIC_URL='https://scratchpad.example.com'
+export SPACE_SYNC_PUBLIC_ORIGIN="$SCRATCHPAD_PUBLIC_URL"
+
 docker compose -f demo/scratchpad/compose.yaml up -d --build
 ```
 
@@ -102,7 +112,7 @@ go run ./cmd/space-sync \
   --public-origin https://scratchpad.example.com \
   --listen 127.0.0.1:3004 \
   --data-dir ./data/scratchpad-space-sync \
-  --broker-token-file "$PWD/.secrets/scratchpad-broker-token" \
+  --broker-token-file "$PWD/demo/scratchpad/.secrets/scratchpad-broker-token" \
   --public-jetstream-url https://jetstream.us-east.bsky.network/
 ```
 

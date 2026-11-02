@@ -2,7 +2,7 @@
 
 space-sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
 
-Your app supplies the spaces to follow and the authorization to read them. See the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the integration details.
+Your app supplies the spaces to follow and the authorization to read them. Start with [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for a trailfeed walkthrough, sequence diagrams, and deployment steps. Use the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the full integration rules. The [draft design RFD](docs/RFD_SPACE_SYNC_DESIGN.md) records the goals, design decisions, and implementation history.
 
 Go apps can import [`appclient`](appclient) to connect through their existing OAuth sessions and database. Read the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the exact contract, including TypeScript client requirements. The [Go integration section](docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) shows the reconnecting app client.
 

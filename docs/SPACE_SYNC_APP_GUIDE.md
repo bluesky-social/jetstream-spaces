@@ -2,6 +2,8 @@
 
 This guide explains how to connect an app to the space-sync daemon in this checkout. It targets the draft Spaces APIs, not ordinary public repository indexing. Your PDS and space authority must support those APIs.
 
+For a first walkthrough, read [how space-sync fits into your app](HOW_SPACE_SYNC_FITS.md). It follows trailfeed through activities, cross-space cheers, permissions, and deployment, with sequence diagrams. This guide covers the broader integration rules. The [draft design RFD](RFD_SPACE_SYNC_DESIGN.md) records the architecture and its history.
+
 This checkout uses STAR-lite repo snapshots and response authentication with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repo commits contain their data digest, not embedded signatures or response secrets. Use PDS and authority services that support this protocol version.
 
 The example app hosts boards with the space type `com.example.board`. Its users write `com.example.note` records. The app keeps a database for its UI and uses space-sync to maintain that database from verified records.
@@ -277,9 +279,9 @@ Do not replace authority signatures with the broker secret. Keep Lexicon byte en
 
 ## 7. Consume the private archive into a projection
 
-Use a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. Bulletin also vendors a compatible `@bsky/jetstream` client.
+Use a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. The `@bsky/jetstream` TypeScript client supports them when you construct it with `mode: "spaces"`.
 
-Do not assume that every release with the same package name has Spaces support. Use a compatible revision and make protocol incompatibility explicit. A legacy public Jetstream client is not enough for this archive.
+Do not assume that every release with the same package name has Spaces support. Use a compatible revision and make protocol incompatibility explicit. A public Jetstream client is not enough for this archive. In Spaces mode the TypeScript client checks the server's capabilities and version headers, and fails with `ProtocolError` instead of falling back.
 
 The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field. Keep the original `did` as the author, not the authority.
 
@@ -298,7 +300,7 @@ process.once("SIGINT", () => controller.abort());
 process.once("SIGTERM", () => controller.abort());
 
 try {
-  const events = new Jetstream(endpoint).replay({
+  const events = new Jetstream({ service: endpoint, mode: "spaces" }).replay({
     afterSeq: 0,
     collections: ["com.example.note"],
     kinds: ["commit", "identity", "account", "sync", "scope"],
@@ -448,7 +450,7 @@ Keep these signals separate:
 
 Keep account cursors as strings when reading status. Do not infer current access from completed backfill. A saved credential can remain usable until expiry after a later acquisition fails.
 
-A TypeScript `onCaughtUp` callback marks sealed archive cutover for that sweep. It does not prove live connection readiness, active-segment consumption, complete source coverage, or valid authorization. Do not label those states as one healthy flag.
+For a TypeScript consumer, pass `progress: true` to `live()`, `snapshot()`, `replay()`, or a Spaces runner. The stream then yields `{ kind: "progress", throughSeq, caughtUp }` items in order, and raw batch streams carry them as `batch.progress`. Commit preceding record changes before saving `throughSeq` as the inclusive cursor. `JetstreamRunner` with `new LexIndexer({ mode: "spaces" })` does this for you. Sealed archive progress never sets `caughtUp`. Only the live server sets it, and it does not prove complete source coverage or valid authorization. Do not label those states as one healthy flag.
 
 For a Go consumer, request `jetstream.WithProgress()` and process `Batch.Progress()` in iterator order. A progress-only batch can contain no records. Its `LastCursor()` is zero, so do not use that value as its coverage. Commit preceding record changes before saving the inclusive progress cursor. The typed client exposes the same methods.
 

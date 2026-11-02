@@ -8,6 +8,8 @@ The app uses real OAuth and the draft Spaces APIs. A PDS is a user's Personal Da
 
 The separate space-sync daemon reads protected records and materializes them for the app. The daemon does not need an account password or its own account. The app uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints.
 
+Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for the full flow in words and sequence diagrams. It follows activities and cheers across spaces, then explains permissions and deployment. The [draft design RFD](../../docs/RFD_SPACE_SYNC_DESIGN.md) records the service's goals and architecture.
+
 ## How the frontend is built
 
 The browser UI is a [Lit](https://lit.dev/) application made of web components. The source lives in [`web/`](web). `npm run build` bundles the Lit components and Leaflet into [`static/app.js`](static/app.js) and [`static/app.css`](static/app.css). The Go app embeds those files with `//go:embed` together with the templates and Lexicons, so the deployed app is a **single Go binary**. The Dockerfile rebuilds the bundle in a Node stage and embeds that result in the Go build. The final application container is distroless and runs no Node process.
