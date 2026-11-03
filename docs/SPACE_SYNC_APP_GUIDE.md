@@ -55,7 +55,7 @@ After committing a new space, call `appClient.NotifySpaceAvailable(ctx, space)`.
 
 `SyncURL` is the daemon's private app connection root, not its archive root. Use localhost or a supported literal private address. The client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
-The [private feed adapter](../demo/privatefeed/sync.go) and [scratchpad demo](../demo/scratchpad/README.md) show how to connect OAuth and SQLite. The sections below describe the app-owned rules that remain necessary.
+Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../demo/trailfeed/main.go) show how to connect the client to OAuth and SQLite. The sections below explain the app-owned rules that remain necessary when using the package.
 
 
 ## 1. Divide the work between the app and daemon
@@ -262,7 +262,7 @@ Use `InvalidRequest` for invalid parameters, `SpaceNotManaged` for a valid unman
 
 An exclusion applies only to this acquisition attempt. Do not permanently disable that grant or deny it for other spaces. The authority still makes the final membership decision when it exchanges the delegation.
 
-Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. The [demo's OAuth client modes](../demo/privatefeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
+Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. Trailfeed's [OAuth client modes](../demo/trailfeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
 
 Do not switch profiles just to run space-sync. The authorization server controls session lifetimes, and user revocation still ends access. Do not promise indefinite synchronization from a saved grant.
 
@@ -483,6 +483,6 @@ Use controlled OAuth, PDS, and authority fixtures with the real archive for repe
 
 ## Reference implementations
 
-Use the [private feed demo](../demo/privatefeed/README.md) and [scratchpad demo](../demo/scratchpad/README.md) for the current Go integration. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages. The [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
+The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
 
 Keep grant generations, scoped projection keys, viewer access checks, and recovery fences in any implementation. A transport change does not replace these application policies.

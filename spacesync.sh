@@ -3,7 +3,7 @@
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/.spacesync.env"
 export SPACE_SYNC_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.network/
-# Set SPACE_SYNC_BROKER_TOKEN_FILE in .spacesync.env to the shared broker secret file.
+# Set SPACE_SYNC_BROKER_TOKEN_FILE in .spacesync.env to demo/trailfeed/.secrets/trailfeed-broker-token.
 # Set SPACE_SYNC_PUBLIC_ORIGIN in .spacesync.env to the daemon's public HTTPS origin.
 # Proxy /.well-known/did.json and both signed callbacks to the notification listener.
 # The app opens its WebSocket at http://127.0.0.1:3003/app.

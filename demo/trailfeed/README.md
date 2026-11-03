@@ -101,7 +101,7 @@ The demo supports public and confidential OAuth clients. Local Go processes defa
 export TRAILFEED_OAUTH_CLIENT_MODE=public
 ```
 
-Use a public app origin that is unique to this demo. OAuth client IDs and redirect URIs are derived from `TRAILFEED_PUBLIC_URL`; sharing an origin with the private feed demo or another app reuses the same client metadata URL and callback, and authorization servers may cache consent for the wrong app. The private feed demo and this demo must not share one public hostname.
+Use a public app origin that is unique to trailfeed. OAuth client IDs and redirect URIs are derived from `TRAILFEED_PUBLIC_URL`. If another app uses the same origin, it can reuse the client metadata URL and callback, which lets authorization servers cache consent for the wrong app.
 
 The matching flag is `--oauth-client-mode=public`. An explicit flag takes priority over the environment variable.
 
@@ -285,7 +285,7 @@ The activity record contains a `route` blob reference plus `routeFormat`, `title
 
 SQLite stores OAuth state, managed spaces, activity metadata, reader denials, account visibility, stream progress, and parsed route geometry. It does not store original route bytes. The daemon archives the blob-bearing record, not the blob content. space-sync is not a backup of blob or route bytes.
 
-The app validates every incoming record's CID and fields before projecting it. It stores only records written by the space owner. Account deactivation, deletion, space removal, and history replay follow the same visibility rules as the private feed demo. A deleted space is not recreated automatically.
+The app validates every incoming record's CID and fields before projecting it. It stores only records written by the space owner. Account deactivation hides the author's activities until recovery succeeds, while account deletion and space removal remove the affected records from the app's view. A deleted space is not recreated automatically.
 
 Deleting an activity removes its record. The app also removes its parsed route geometry from the local cache once no remaining activity references that blob. The PDS may retain the original blob until its own garbage collection.
 
