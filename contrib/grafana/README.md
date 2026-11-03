@@ -18,7 +18,6 @@ Start space-sync with a debug listener:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-listen 127.0.0.1:3003 \
   --notification-listen :3004 \
   --public-origin https://notifications.example \
   --broker-token-file /path/to/broker-secret \
@@ -36,7 +35,7 @@ Nondefault ports are not supported by the current DID resolver.
 The daemon derives `did:web:notifications.example#space-sync` from the example origin.
 Route `/.well-known/did.json` and both `/xrpc/com.atproto.space.notifyWrite` and
 `/xrpc/com.atproto.space.notifySpaceDeleted` to port 3004 through your HTTPS proxy.
-The daemon serves its DID document automatically. Keep app, archive, and debug listeners private.
+The daemon serves its DID document automatically. Keep the shared app control and archive listener private, along with the debug listener.
 
 Example scrape config:
 

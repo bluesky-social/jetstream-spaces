@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -44,10 +43,9 @@ func newApp() *cli.Command {
 		Writer:    os.Stderr,
 		ErrWriter: os.Stderr,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "app-listen", Value: "127.0.0.1:3003", Sources: cli.EnvVars("SPACE_SYNC_APP_LISTEN"), Usage: "local listener for the app WebSocket"},
 			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("SPACE_SYNC_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for DID discovery and signed authority callbacks"},
 			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS DNS origin used to derive the notification identity and publish its DID document"},
-			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for archive, live stream and status"},
+			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for app control, archive, live stream and status"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/space-sync", Sources: cli.EnvVars("SPACE_SYNC_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
 			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("SPACE_SYNC_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
 			&cli.StringFlag{Name: "log-level", Value: "info", Sources: cli.EnvVars("SPACE_SYNC_LOG_LEVEL"), Usage: "log level: debug, info, warn, error"},
@@ -71,10 +69,8 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
-	for _, name := range []string{"listen", "app-listen"} {
-		if err := localnet.ValidateLocalListen(cmd.String(name)); err != nil {
-			return fmt.Errorf("invalid --%s: %w", name, err)
-		}
+	if err := localnet.ValidateLocalListen(cmd.String("listen")); err != nil {
+		return fmt.Errorf("invalid --listen: %w", err)
 	}
 	if address := cmd.String("debug-listen"); address != "" {
 		if err := localnet.ValidateLocalListen(address); err != nil {
@@ -148,11 +144,6 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	appListener, err := net.Listen("tcp", cmd.String("app-listen"))
-	if err != nil {
-		return fmt.Errorf("opening app listener: %w", err)
-	}
-	defer func() { _ = appListener.Close() }()
 	notificationListener, err := net.Listen("tcp", cmd.String("notification-listen"))
 	if err != nil {
 		return fmt.Errorf("opening notification listener: %w", err)
@@ -173,49 +164,36 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	appMux := http.NewServeMux()
-	for _, route := range source.AppRoutes() {
-		appMux.Handle(route.Pattern, route.Handler)
-	}
 	notificationMux := http.NewServeMux()
 	for _, route := range source.PublicRoutes() {
 		notificationMux.Handle(route.Pattern, route.Handler)
 	}
-	servers := []*http.Server{
-		{Handler: appMux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10},
-		{Handler: notificationMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10},
+	notificationServer := &http.Server{
+		Handler: notificationMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
-	listeners := []net.Listener{appListener, notificationListener}
-	serverErrors := make(chan error, len(servers))
-	var wg sync.WaitGroup
-	for i, server := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := server.Serve(listeners[i]); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				serverErrors <- err
-				cancel()
-			}
-		}()
-	}
-	logger.Info("HTTP listeners started", "app", appListener.Addr().String(), "notifications", notificationListener.Addr().String(), "archive", cmd.String("listen"))
+	notificationDone := make(chan error, 1)
+	go func() {
+		err := notificationServer.Serve(notificationListener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		notificationDone <- err
+		if err != nil {
+			cancel()
+		}
+	}()
+	logger.Info("HTTP listeners started", "private", cmd.String("listen"), "notifications", notificationListener.Addr().String())
 	runErr := runtime.Run(ctx)
 	cancel()
 	sourceCloseErr := source.Close()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
-	var shutdownErr error
-	for _, server := range servers {
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			shutdownErr = errors.Join(shutdownErr, err)
-			_ = server.Close()
-		}
+	shutdownErr := notificationServer.Shutdown(shutdownCtx)
+	if shutdownErr != nil {
+		_ = notificationServer.Close()
 	}
-	wg.Wait()
-	close(serverErrors)
-	for err := range serverErrors {
-		shutdownErr = errors.Join(shutdownErr, err)
-	}
+	shutdownErr = errors.Join(shutdownErr, <-notificationDone)
 	closeErr := runtime.Close()
 	if errors.Is(runErr, context.Canceled) && ctx.Err() != nil {
 		runErr = nil

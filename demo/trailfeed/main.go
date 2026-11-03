@@ -31,8 +31,7 @@ func demoCommand() *cli.Command {
 			&cli.StringFlag{Name: "pds-url", Required: true, Sources: cli.EnvVars("TRAILFEED_PDS_URL"), Usage: "HTTPS root URL of the existing Spaces PDS"},
 			&cli.StringFlag{Name: "public-url", Required: true, Sources: cli.EnvVars("TRAILFEED_PUBLIC_URL"), Usage: "public HTTPS root URL for OAuth and pages"},
 			&cli.StringFlag{Name: "oauth-client-mode", Value: "confidential", Sources: cli.EnvVars("TRAILFEED_OAUTH_CLIENT_MODE"), Usage: "OAuth client mode: public or confidential"},
-			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3002", Sources: cli.EnvVars("TRAILFEED_SPACE_SYNC_URL"), Usage: "private root URL of the space-sync daemon archive"},
-			&cli.StringFlag{Name: "space-sync-app-url", Value: "http://127.0.0.1:3003", Sources: cli.EnvVars("TRAILFEED_SPACE_SYNC_APP_URL"), Usage: "private root URL of the daemon app WebSocket listener"},
+			&cli.StringFlag{Name: "space-sync-url", Value: "http://127.0.0.1:3002", Sources: cli.EnvVars("TRAILFEED_SPACE_SYNC_URL"), Usage: "private root URL for space-sync app control and archive events"},
 			&cli.StringFlag{Name: "broker-token-file", Required: true, Sources: cli.EnvVars("TRAILFEED_BROKER_TOKEN_FILE"), Usage: "file with the same shared secret used by space-sync"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/trailfeed", Sources: cli.EnvVars("TRAILFEED_DATA_DIR"), Usage: "private directory for saved sessions, activities, and route geometry"},
 			&cli.StringFlag{Name: "space-type", Value: "com.example.trailfeed", Sources: cli.EnvVars("TRAILFEED_SPACE_TYPE"), Usage: "NSID of this app's space type declaration"},
@@ -49,7 +48,7 @@ func demoCommand() *cli.Command {
 			return runDemo(ctx, Config{
 				Listen: cmd.String("listen"), PDSURL: cmd.String("pds-url"), PublicURL: cmd.String("public-url"),
 				OAuthClientMode: cmd.String("oauth-client-mode"),
-				SyncURL:         cmd.String("space-sync-url"), SyncAppURL: cmd.String("space-sync-app-url"), BrokerTokenFile: cmd.String("broker-token-file"),
+				SyncURL:         cmd.String("space-sync-url"), BrokerTokenFile: cmd.String("broker-token-file"),
 				DataDir: cmd.String("data-dir"), SpaceType: cmd.String("space-type"), ActivityCollection: cmd.String("activity-collection"), CheerCollection: cmd.String("cheer-collection"),
 			})
 		},

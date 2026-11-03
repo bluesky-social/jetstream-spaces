@@ -25,7 +25,7 @@ func (b trailSyncBackend) Authorize(ctx context.Context, input appclient.Authori
 
 func (a *App) newAppClient() (*appclient.Client, error) {
 	return appclient.New(appclient.Config{
-		SyncURL:      a.cfg.SyncAppURL,
+		SyncURL:      a.cfg.SyncURL,
 		BrokerSecret: a.brokerSecret, Backend: trailSyncBackend{Store: a.store, app: a},
 	})
 }

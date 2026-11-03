@@ -30,7 +30,7 @@ The demo uses one configured PDS for its accounts. This story needs separate spa
 
 ## Divide the work at two connections
 
-The app opens a private control WebSocket to space-sync. The daemon asks for the app's catalogue of managed spaces and fresh authorization for each space. The app also sends hints when it registers a new space.
+The app opens a private control WebSocket to `/app` on space-sync's shared private listener. The daemon asks for the app's catalogue of managed spaces and fresh authorization for each space. The app also sends hints when it registers a new space.
 
 A separate consumer reads the daemon's private record stream and updates SQLite. This is the return path for both activities and cheers. The control WebSocket does not carry those record events.
 
@@ -38,7 +38,7 @@ Authorities use a separate public callback listener. It is not either private ap
 
 | Connection | Trailfeed configuration | Purpose |
 | --- | --- | --- |
-| App control WebSocket | `TRAILFEED_SPACE_SYNC_APP_URL` | Catalogue requests, authorization responses, and new-space hints. |
+| App control WebSocket at `/app` | `TRAILFEED_SPACE_SYNC_URL` | Catalogue requests, authorization responses, and new-space hints. |
 | Archive stream and status | `TRAILFEED_SPACE_SYNC_URL` | Replay, live record events, and source status. |
 | Public notification listener | Daemon `--public-origin` | DID document and signed callbacks from space authorities. |
 
@@ -246,7 +246,7 @@ Replace `https://trailfeed.example.com` with your public app origin. Use the sam
 
 The daemon automatically serves its DID document. This origin produces `did:web:trailfeed.example.com#space-sync`. Do not add an interactive proxy login challenge to the document or signed callbacks.
 
-Keep the archive on port 3002 and app control listener on port 3003 private. Do not cache protected app responses at the proxy. The [trailfeed README](../demo/trailfeed/README.md#public-https-and-private-services) includes a Caddy example for this routing.
+Keep the shared private listener on port 3002 private. Do not cache protected app responses at the proxy. The [trailfeed README](../demo/trailfeed/README.md#public-https-and-private-services) includes a Caddy example for this routing.
 
 ### Start the app and daemon
 
@@ -259,7 +259,6 @@ export TRAILFEED_PDS_URL='https://your-spaces-pds.example'
 export TRAILFEED_PUBLIC_URL='https://trailfeed.example.com'
 export TRAILFEED_DATA_DIR='./data/trailfeed'
 export TRAILFEED_SPACE_SYNC_URL='http://127.0.0.1:3002'
-export TRAILFEED_SPACE_SYNC_APP_URL='http://127.0.0.1:3003'
 
 go run ./demo/trailfeed
 ```
@@ -268,7 +267,6 @@ In another shell, start the daemon from the repository root. Use the same public
 
 ```sh
 go run ./cmd/space-sync \
-  --app-listen 127.0.0.1:3003 \
   --notification-listen 127.0.0.1:3004 \
   --public-origin https://trailfeed.example.com \
   --listen 127.0.0.1:3002 \
@@ -294,7 +292,7 @@ export SPACE_SYNC_PUBLIC_ORIGIN="$TRAILFEED_PUBLIC_URL"
 docker compose -f demo/trailfeed/compose.yaml up --build -d
 ```
 
-Compose defaults to public OAuth, unlike native startup. Its archive and app control listeners stay on shared container loopback at ports 3002 and 3003. The file publishes only UI port 3000 and notification port 3004 on host loopback.
+Compose defaults to public OAuth, unlike native startup. Its shared private listener stays on container loopback at port 3002. The file publishes only UI port 3000 and notification port 3004 on host loopback.
 
 Do not replace the private URLs with Docker service names. The private client accepts localhost or supported literal private addresses, not arbitrary DNS names. Compose shares the app's network with the daemon so both can use loopback.
 

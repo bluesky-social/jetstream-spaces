@@ -105,20 +105,19 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 	for _, route := range m.Routes() {
 		private.Handle(route.Pattern, route.Handler)
 	}
-	app := http.NewServeMux()
-	for _, route := range m.AppRoutes() {
-		app.Handle(route.Pattern, route.Handler)
-		response := httptest.NewRecorder()
-		public.ServeHTTP(response, httptest.NewRequest(http.MethodGet, route.Pattern, nil))
-		if response.Code != http.StatusNotFound {
-			t.Errorf("public listener exposes app route %s", route.Pattern)
-		}
+	response := httptest.NewRecorder()
+	private.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/app", nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Errorf("private listener does not protect app control: %d", response.Code)
 	}
-	for name, handler := range map[string]http.Handler{"private": private, "app": app} {
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
-		if response.Code != http.StatusNotFound {
-			t.Errorf("%s listener exposes identity: %d", name, response.Code)
-		}
+	response = httptest.NewRecorder()
+	public.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/app", nil))
+	if response.Code != http.StatusNotFound {
+		t.Errorf("public listener exposes app control: %d", response.Code)
+	}
+	response = httptest.NewRecorder()
+	private.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
+	if response.Code != http.StatusNotFound {
+		t.Errorf("private listener exposes identity: %d", response.Code)
 	}
 }

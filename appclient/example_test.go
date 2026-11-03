@@ -26,7 +26,7 @@ func ExampleNew() {
 	// Use the same secret configured on the local daemon. Do not expose it to
 	// browsers. A real backend reads membership and saved consent from app storage.
 	client, err := appclient.New(appclient.Config{
-		SyncURL:      "http://localhost:3003",
+		SyncURL:      "http://localhost:3002",
 		BrokerSecret: os.Getenv("SPACE_SYNC_BROKER_SECRET"),
 		Backend:      exampleBackend{},
 	})

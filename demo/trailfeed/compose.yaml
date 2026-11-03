@@ -14,7 +14,6 @@ services:
       TRAILFEED_PUBLIC_URL: "${TRAILFEED_PUBLIC_URL:?Set TRAILFEED_PUBLIC_URL to the public HTTPS app origin}"
       TRAILFEED_OAUTH_CLIENT_MODE: "${TRAILFEED_OAUTH_CLIENT_MODE:-public}"
       TRAILFEED_SPACE_SYNC_URL: "http://127.0.0.1:3002"
-      TRAILFEED_SPACE_SYNC_APP_URL: "http://127.0.0.1:3003"
       TRAILFEED_BROKER_TOKEN_FILE: /run/secrets/trailfeed-broker-token
       TRAILFEED_DATA_DIR: /data/trailfeed
       TRAILFEED_SPACE_TYPE: "${TRAILFEED_SPACE_TYPE:-rehab.syndrome.trailfeed}"
@@ -37,8 +36,6 @@ services:
         restart: true
     entrypoint: ["/usr/local/bin/space-sync"]
     command:
-      - --app-listen
-      - 127.0.0.1:3003
       - --notification-listen
       - 0.0.0.0:3004
       - --public-origin

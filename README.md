@@ -29,13 +29,12 @@ Run the commands below from the repository root. If you use Nix, open the develo
 nix develop --extra-experimental-features 'nix-command flakes'
 ```
 
-Save the shared secret in a private file. Configure your app's `SyncURL` as `http://127.0.0.1:3003` and use the same secret. The app opens an authenticated WebSocket to the daemon. It does not host catalogue or authorization HTTP endpoints.
+Save the shared secret in a private file. Configure your app's `SyncURL` as `http://127.0.0.1:3002` and use the same secret. The app opens its control WebSocket at `/app` on the same private listener as the archive and event stream. It does not host catalogue or authorization HTTP endpoints.
 
 Replace the secret file and public HTTPS origin below with your deployment values:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-listen 127.0.0.1:3003 \
   --notification-listen :3004 \
   --public-origin https://sync.boards.example \
   --broker-token-file /path/to/broker-secret \
@@ -46,9 +45,9 @@ go run ./cmd/space-sync \
 
 Do not expose port 3002 to the public internet. It serves records from all configured spaces. Keep `./data/space-sync` across restarts to preserve saved records and progress.
 
-Keep port 3003 private too. Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS DNS origin, not its bind address. The current DID resolver does not support nondefault ports. The daemon derives `did:web:sync.boards.example#space-sync` from the example origin and serves its DID document automatically.
+Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS DNS origin, not its bind address. The current DID resolver does not support nondefault ports. The daemon derives `did:web:sync.boards.example#space-sync` from the example origin and serves its DID document automatically.
 
-Route `GET /.well-known/did.json`, `POST /xrpc/com.atproto.space.notifyWrite`, and `POST /xrpc/com.atproto.space.notifySpaceDeleted` to port 3004 through an HTTPS reverse proxy. Do not add a proxy login challenge. For a separate daemon origin, proxy its root to port 3004. To share the app origin, route only those three paths to port 3004 and other paths to the app UI. Do not expose the archive or app WebSocket listener.
+Route `GET /.well-known/did.json`, `POST /xrpc/com.atproto.space.notifyWrite`, and `POST /xrpc/com.atproto.space.notifySpaceDeleted` to port 3004 through an HTTPS reverse proxy. Do not add a proxy login challenge. For a separate daemon origin, proxy its root to port 3004. To share the app origin, route only those three paths to port 3004 and other paths to the app UI. Do not expose the private listener.
 
 The app does not relay notifications. Start the app's reconnecting client alongside its projection consumer. Keep the public origin fixed across restarts.
 

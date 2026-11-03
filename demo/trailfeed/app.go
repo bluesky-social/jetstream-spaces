@@ -35,7 +35,6 @@ type Config struct {
 	PublicURL          string
 	OAuthClientMode    string
 	SyncURL            string
-	SyncAppURL         string
 	BrokerTokenFile    string
 	DataDir            string
 	SpaceType          string
@@ -131,11 +130,6 @@ func (cfg *Config) validate() error {
 	if cfg.Listen == "" || cfg.DataDir == "" || cfg.BrokerTokenFile == "" {
 		return errors.New("listen address, data directory, and broker token file are required")
 	}
-	appURL, err := localnet.LocalRootURL(cfg.SyncAppURL)
-	if err != nil {
-		return fmt.Errorf("invalid private space-sync app URL: %w", err)
-	}
-	cfg.SyncAppURL = strings.TrimSuffix(appURL.String(), "/")
 	return nil
 }
 

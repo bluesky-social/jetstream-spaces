@@ -10,13 +10,13 @@ The daemon's public network surface has three routes: `GET /.well-known/did.json
 
 ## Connection and authentication
 
-The daemon listens on `--app-listen`, which defaults to `127.0.0.1:3003`. The WebSocket path is exactly `/app`. The required subprotocol is `spacesync.app.v1`. A Go app supplies the root `http://127.0.0.1:3003` as `appclient.Config.SyncURL`. The transport appends `/app` and converts `http` to `ws`, or `https` to `wss`.
+The daemon serves app control, the archive, and the event stream on `--listen`, which defaults to `127.0.0.1:3002`. The control WebSocket path is exactly `/app`, and its required subprotocol is `spacesync.app.v1`. A Go app supplies the shared root `http://127.0.0.1:3002` as `appclient.Config.SyncURL`. The transport appends `/app` and converts `http` to `ws`, or `https` to `wss`.
 
 An upgrade request has these headers, in addition to normal WebSocket handshake headers:
 
 ```http
 GET /app HTTP/1.1
-Host: 127.0.0.1:3003
+Host: 127.0.0.1:3002
 Upgrade: websocket
 Connection: Upgrade
 Sec-WebSocket-Version: 13
@@ -179,4 +179,4 @@ Use a server-side Node WebSocket library that can set handshake headers, enforce
 
 A complete implementation needs concurrent method dispatch, serialized bounded writes, response routing, deadlines, cancellation, ping/pong handling, and reconnect cleanup. A basic socket-open example does not implement these guarantees. Use the JSON exchanges above as wire examples, not as a substitute for those behaviors.
 
-Keep the archive client separate. It connects to `--listen`, normally `127.0.0.1:3002`, and uses the Jetstream protocol. The DID document and public authority callbacks use `--notification-listen`, normally `:3004`. Callback JWTs use the audience derived from `--public-origin`. Neither listener is an alternate app RPC endpoint. If the daemon shares the app origin, proxy its three public routes to the daemon and UI paths to the app. A separate daemon origin can proxy its root to the public listener. Never expose the private app WebSocket or archive listener.
+Keep the archive client separate from the control client. Both use the same private `--listen` root, normally `http://127.0.0.1:3002`, but the event WebSocket uses `/xrpc/network.bsky.jetstream.subscribeEvents` and the Spaces-capable Jetstream protocol. The DID document and public authority callbacks use `--notification-listen`, normally `:3004`. Callback JWTs use the audience derived from `--public-origin`. The public listener does not serve app control or archived records. If the daemon shares the app origin, proxy its three public routes to the daemon and UI paths to the app. A separate daemon origin can proxy its root to the public listener. Never expose the private listener.

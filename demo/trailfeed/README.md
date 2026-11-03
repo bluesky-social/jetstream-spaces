@@ -65,7 +65,7 @@ The public proxy must expose these routes without an extra proxy login challenge
 
 Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon derives `did:web:trailfeed.example.com#space-sync` and serves its DID document automatically. No static DID document setup is needed.
 
-Do not expose the archive listener on port 3002 or the app WebSocket listener on port 3003. Port 3002 serves records from all managed spaces. Keep app and archive listeners private.
+Do not expose the daemon's private listener on port 3002. It serves app control, the event stream, and archived records from all managed spaces.
 
 Do not cache protected app responses at the proxy. Do not log OAuth callback query strings, tokens, broker secrets, or activity data. Keep the app's `Referrer-Policy: strict-origin` response header at the proxy.
 
@@ -193,7 +193,7 @@ The PDS and public app URLs must be HTTPS roots without a port, credentials, a p
 
 The public app URL is saved in the app database on first startup. Changing `TRAILFEED_PUBLIC_URL` later makes the app refuse to start rather than mix OAuth client identities. To change it, use a fresh app data directory or Compose volume and sign in again, or keep the original URL. The daemon archive can stay in place; the app will rebuild its local view, but users must sign in again.
 
-The app and daemon share the app container's network. The app reads the private archive at `http://127.0.0.1:3002` and opens its WebSocket at `http://127.0.0.1:3003`. Both listeners bind only to loopback. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`.
+The app and daemon share the app container's network. The app uses `http://127.0.0.1:3002` for both archive access and the control WebSocket. Their paths and protocols remain separate on that one private listener. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`.
 
 Start all three containers from the repository root:
 
@@ -236,7 +236,6 @@ In another terminal at the repository root, start the daemon:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-listen 127.0.0.1:3003 \
   --notification-listen 127.0.0.1:3004 \
   --public-origin "$SPACE_SYNC_PUBLIC_ORIGIN" \
   --listen 127.0.0.1:3002 \

@@ -23,7 +23,7 @@ In your startup function, create the adapter and run it with your application co
 ```go
 // Import github.com/bluesky-social/space-sync/appclient.
 appClient, err := appclient.New(appclient.Config{
-	SyncURL:      "http://127.0.0.1:3003",
+	SyncURL:      "http://127.0.0.1:3002",
 	BrokerSecret: brokerSecret,
 	Backend:      backend,
 })
@@ -53,7 +53,7 @@ Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `E
 
 After committing a new space, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a request over the current connection. A disconnected app receives `Unavailable`. Failure does not undo the catalogue commit. Periodic reconciliation recovers missed hints.
 
-`SyncURL` is the daemon's private app connection root, not its archive root. Use localhost or a supported literal private address. The client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
+`SyncURL` is the daemon's shared private root for app control, the archive, and the event stream. Use localhost or a supported literal private address. The control client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
 Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../demo/trailfeed/main.go) show how to connect the client to OAuth and SQLite. The sections below explain the app-owned rules that remain necessary when using the package.
 
@@ -135,7 +135,7 @@ The daemon derives `did:web:sync-notify.boards.example#space-sync` and serves it
 
 For a separate daemon origin, route its root to `--notification-listen` through an HTTPS reverse proxy. Keep the app's public URL unchanged. To share the app origin, set the daemon's public origin to that URL. Route `/.well-known/did.json` and both notification paths to the daemon, and route UI paths to the app. The daemon serves its own DID document, so do not use a hostname whose DID document needs other app services.
 
-Do not expose the archive listener or local app WebSocket listener. The DID document and signed callbacks must not require interactive login.
+Do not expose the shared private listener for app control and archive access. The DID document and signed callbacks must not require interactive login.
 
 For a public OAuth client, use a compatible space with `appAccess` set to `com.atproto.simplespace.defs#open`. This permits the client profile, not public access to the data. The space's user read and write policies still apply.
 
@@ -270,7 +270,7 @@ Do not switch profiles just to run space-sync. The authorization server controls
 
 The daemon exposes `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` on its separate public listener. Authorities discover its public HTTPS root through the origin-derived notification DID service. The app does not receive, authenticate, or forward these callbacks.
 
-Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes. Keep archive, status, and `/app` on private listeners.
+Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes. Keep archive, status, and `/app` on the shared private listener.
 
 The daemon bounds and parses each notification, verifies the service JWT signature, and checks its issuer against the space authority. It checks `aud` against `did:web:<hostname>#space-sync`, derived from `--public-origin`. It also checks `lxm` against the called method and checks token validity times. It retains the existing space membership and deletion safeguards.
 
@@ -404,13 +404,12 @@ export SPACE_SYNC_BROKER_TOKEN_FILE="$PWD/.spacesync-broker-token"
 export SPACE_SYNC_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.network/
 ```
 
-Configure the app to use the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3003"`. The secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
+Configure the app to use the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3002"` for both app control and archive access. The secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
 
 Start the daemon with its public origin. Configure the HTTPS proxy for its DID document and callbacks before registering notifications:
 
 ```sh
 go run ./cmd/space-sync \
-  --app-listen 127.0.0.1:3003 \
   --notification-listen :3004 \
   --public-origin https://sync-notify.boards.example \
   --listen 127.0.0.1:3002 \
@@ -424,7 +423,7 @@ Keep default backfill enabled when the UI needs existing records. `--relay-only`
 
 Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use a root URL without credentials, paths, queries, or fragments for the app connection. Plain HTTP supports localhost and literal private or link-local addresses under the shared private-network policy. Do not use a public hostname or public address for this connection.
 
-Separate containers do not share loopback. Use a supported literal private address between containers. Keep the public notification root separate from the private app connection and archive roots.
+Separate containers do not share loopback. Use a supported literal private address between containers. Keep the public notification root separate from the shared private root for app control and archive access.
 
 The WebSocket client does not follow redirects or use environment proxies. Publish only the notification listener through an HTTPS reverse proxy. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag.
 

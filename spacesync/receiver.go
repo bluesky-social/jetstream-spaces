@@ -37,22 +37,15 @@ type sourceReceipt struct {
 	Notification *atproto.SpaceNotifyWrite_Input `json:"notification,omitempty"`
 }
 
-// AppRoutes returns the app WebSocket route for the separate local listener.
-// With an injected app connection, the manager has no WebSocket server to mount.
-func (m *Manager) AppRoutes() []archive.Route {
-	if m.broker == nil {
-		return nil
-	}
-	return []archive.Route{{Pattern: protocol.Path, Handler: m.broker}}
-}
-
-// Routes returns the private status API beside the archive stream and replay.
+// Routes returns app control and private status beside the archive stream and replay.
 func (m *Manager) Routes() []archive.Route {
-	routes := []archive.Route{
-		{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)},
-	}
+	routes := make([]archive.Route, 1, 2)
+	routes[0] = archive.Route{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)}
 	for i := range routes {
 		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
+	}
+	if m.broker != nil {
+		routes = append(routes, archive.Route{Pattern: protocol.Path, Handler: m.broker})
 	}
 	return routes
 }

@@ -87,7 +87,7 @@ func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCa
 		}, nil)
 	}()
 	t.Cleanup(func() { cancel(); <-appDone })
-	args := []string{"space-sync", "--app-listen", appAddress, "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0", "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
+	args := []string{"space-sync", "--listen", appAddress, "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
 	if allowLoopback {
 		args = append(args, "--allow-loopback-upstreams")
 	}
@@ -175,19 +175,12 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 	// identity resolution through the already-open authenticated receiver instead
 	// of waiting for that source to permit credential acquisition.
 	func() {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		address := listener.Addr().String()
-		if err := listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		var address string
 		args := identityCLIArgs(t, plc.URL, false, &providerCalls)
 		notificationAddress := localAddress(t)
 		for i, arg := range args {
 			if arg == "--listen" {
-				args[i+1] = address
+				address = args[i+1]
 			}
 			if arg == "--notification-listen" {
 				args[i+1] = notificationAddress
@@ -266,11 +259,11 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 	}
 }
 
-func TestCLIRejectsPublicAppListener(t *testing.T) {
-	for _, address := range []string{"0.0.0.0:3003", ":3003", "8.8.8.8:3003"} {
-		err := newApp().Run(context.Background(), []string{"space-sync", "--app-listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		if err == nil || !strings.Contains(err.Error(), "invalid --app-listen") {
-			t.Fatalf("public app listener accepted: %s: %v", address, err)
+func TestCLIRejectsPublicPrivateListener(t *testing.T) {
+	for _, address := range []string{"0.0.0.0:3002", ":3002", "8.8.8.8:3002"} {
+		err := newApp().Run(context.Background(), []string{"space-sync", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
+		if err == nil || !strings.Contains(err.Error(), "invalid --listen") {
+			t.Fatalf("public private listener accepted: %s: %v", address, err)
 		}
 	}
 }
