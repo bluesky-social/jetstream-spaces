@@ -1,14 +1,14 @@
 # space-sync
 
-space-sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-compatible stream.
+space-sync is a service for apps that use AT Protocol Spaces. It reads records with permissions supplied by your app and combines updates from those spaces into one Jetstream-shaped stream.
 
-Your app supplies the spaces to follow and the authorization to read them. Start with [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for a trailfeed walkthrough, sequence diagrams, and deployment steps. Use the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the full integration rules. The [draft design RFD](docs/RFD_SPACE_SYNC_DESIGN.md) records the goals, design decisions, and implementation history.
+Your app supplies the spaces to follow and the authorization to read them. Start with [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for a trailfeed example with sequence diagrams that explain writes, synchronization, and viewer access. Use the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the full integration rules.
 
 Go apps can import [`appclient`](appclient) to connect through their existing OAuth sessions and database. Read the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the exact contract, including TypeScript client requirements. The [Go integration section](docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) shows the reconnecting app client.
 
 [`protocol`](protocol) is the public shared Go protocol contract for both ends: payloads, envelopes, errors, method codes, and connection constants. `appclient` adds app-side connection and backend conveniences; the WebSocket contract does not require Go.
 
-The [trail feed demo](demo/trailfeed/README.md) is a private Strava-style activity feed built with Lit web components. It accepts GPX, TCX, and FIT files, shows each ride with verified OpenStreetMap routes and calculated stats, lets readers cheer activities, and lets each owner allowlist readers by handle. Its UI bundle is embedded in the single Go app binary. It has its own [Compose file](demo/trailfeed/compose.yaml). This demo requires an existing Spaces-capable PDS.
+The [trailfeed demo](demo/trailfeed/README.md) is a private activity app built with Lit web components. It accepts GPX, TCX, and FIT files, shows activity summaries and routes on OpenStreetMap, lets readers cheer activities, and lets each owner choose readers by handle. Its UI bundle is embedded in the Go app binary. Its [Compose file](demo/trailfeed/compose.yaml) runs the app with space-sync. It requires an existing Spaces-capable PDS.
 
 ## Requirements
 

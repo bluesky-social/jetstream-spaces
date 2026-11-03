@@ -1,24 +1,28 @@
 # Build an app with space-sync
 
-This guide explains how to connect an app to the space-sync daemon in this checkout. It targets the draft Spaces APIs, not ordinary public repository indexing. Your PDS and space authority must support those APIs.
+This guide explains how to connect an app to the space-sync daemon in this checkout. It targets the draft Spaces APIs, not ordinary public repository indexing. Your users' Personal Data Servers (PDSes) and the space authority, which controls admission to a space, must support those APIs.
 
-For a first walkthrough, read [how space-sync fits into your app](HOW_SPACE_SYNC_FITS.md). It follows trailfeed through activities, cross-space cheers, permissions, and deployment, with sequence diagrams. This guide covers the broader integration rules. The [draft design RFD](RFD_SPACE_SYNC_DESIGN.md) records the architecture and its history.
+The app tells the daemon which spaces to follow and supplies authorization to read them. The daemon fetches and verifies records, retains them in its archive, and combines changes into a private, Jetstream-shaped event stream. An app can use those events without a database, but this guide focuses on maintaining a projection: a local, queryable view of the records.
 
-This checkout uses STAR-lite repo snapshots and response authentication with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repo commits contain their data digest, not embedded signatures or response secrets. Use PDS and authority services that support this protocol version.
+For an introductory walkthrough, read [how space-sync fits into your app](HOW_SPACE_SYNC_FITS.md). It follows trailfeed through activities, cross-space cheers, and viewer permissions, with sequence diagrams. This guide is the developer reference for the broader integration contract, including authorization races, recovery, deployment, and readiness.
 
-The example app hosts boards with the space type `com.example.board`. Its users write `com.example.note` records. The app keeps a database for its UI and uses space-sync to maintain that database from verified records.
+This checkout uses STAR-lite repository snapshots and authenticates responses with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. These requirements depend on the protocol version, so use PDS and authority services that support it.
 
-The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the app connection. The [README](../README.md#run) explains daemon startup. Read the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) for the underlying protocol.
+The generic examples below use an app that hosts boards with the space type `com.example.board` and stores `com.example.note` records. The app maintains its UI database from the daemon's verified records. These identifiers illustrate the integration contract; they are not trailfeed's schemas.
+
+The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the control connection. The [README](../README.md#run) explains daemon startup, and the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) describes the underlying protocol.
 
 ## Go integration with appclient
 
-Read the [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) for the exact wire format and connection rules. There are no app-side HTTP catalogue or authorization routes.
+Go apps can import `github.com/bluesky-social/space-sync/appclient` for the control connection. The package supplies catalogue pagination, authorization responses, and a reconnecting WebSocket client. Read the [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) for the exact wire format and connection rules. There are no app-side HTTP catalogue or authorization routes.
 
-Go apps can import `github.com/bluesky-social/space-sync/appclient`. The package supplies catalogue pagination, authorization responses, and a reconnecting WebSocket client. Keep OAuth sessions, grant selection, and access policy in your app.
+The catalogue is the app's saved list of spaces that it wants the daemon to follow. A grant is one instance of a user's OAuth consent and saved session; its generation identifies that consent and its current scope version. A delegation is a short-lived, single-use proof that lets the daemon obtain its own space credential. The app keeps its OAuth sessions, grant selection, and access policy; `appclient` connects those app-owned decisions to the daemon.
 
-The public [`protocol`](../protocol) package holds the shared Go protocol structs, envelopes, `Error`, method and error codes, and connection limits and constants used by both the daemon and app client. Use [`appclient`](../appclient) for app-side convenience; it does not replace the language-independent wire contract. Backend policy errors such as `appclient.ErrNoEligibleGrant` remain backend signals. Errors returned by `NotifySpaceAvailable` use `*protocol.Error`; inspect its `Code`, for example `protocol.CodeUnavailable`.
+App control and event consumption use separate clients, WebSocket paths, and protocols. Both connect to the daemon's private `--listen` root, which defaults to `127.0.0.1:3002`. Record events do not travel over the control connection.
 
-In your startup function, create the adapter and run it with your application context:
+The public [`protocol`](../protocol) package holds the shared Go protocol structs, envelopes, `Error`, method and error codes, and connection limits and constants used by both the daemon and app client. Use [`appclient`](../appclient) for app-side convenience; it does not replace the language-independent wire contract. Backend policy errors such as `appclient.ErrNoEligibleGrant` remain signals within the app. Errors returned by `NotifySpaceAvailable` use `*protocol.Error`; inspect its `Code`, for example `protocol.CodeUnavailable`.
+
+In your startup function, create the client with your backend and the shared broker secret. The backend supplies catalogue and authorization decisions, while the broker secret authenticates the control connection:
 
 ```go
 // Import github.com/bluesky-social/space-sync/appclient.
@@ -34,7 +38,7 @@ if err != nil {
 return appClient.Run(ctx)
 ```
 
-Use your application's task group to run `Run` alongside the projection consumer and HTTP server. Cancel the shared context during shutdown. Do not register public or private appclient HTTP routes.
+Use your application's task group to run `Run` alongside the projection consumer and HTTP server, and cancel their shared context during shutdown. Do not register public or private appclient HTTP routes: the app opens the control WebSocket to the daemon instead.
 
 The backend implements two methods:
 
@@ -43,15 +47,15 @@ ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
 Authorize(context.Context, appclient.AuthorizationRequest, func(appclient.Authorization) error) error
 ```
 
-`ListManagedSpaces` returns a consistent snapshot. The package sorts a copy, validates references, and creates a revision and page cursors. The backend does not supply a notification identity.
+`ListManagedSpaces` returns a consistent snapshot of the catalogue. The package sorts a copy, validates the space references, and creates a revision and page cursors. The backend does not supply a notification identity because the daemon derives and owns that identity.
 
-Select a saved grant for the requested managed space and honor `ExcludeGrantIDs`. Obtain a fresh delegation after checking actual whole-space read scope. Include a fresh `ClientAttestation` for a confidential OAuth client.
+`Authorize` selects a saved grant for the requested managed space and honors `ExcludeGrantIDs` for the current credential-acquisition attempt only. Before obtaining a fresh delegation, check that the actual granted scope covers whole-space reads. A confidential OAuth client must also supply a fresh `ClientAttestation`.
 
-Before responding, recheck grant generation, scope, and catalogue membership under your policy guard. This guard prevents logout or a local access change from racing the response. Call the response function exactly once while holding the guard, then return its error. The response function serializes and writes before returning. Do not retain it or start asynchronous work after the final policy decision.
+Before responding, recheck the grant generation, granted scope, and exact catalogue membership under your policy guard. The guard coordinates the response with logout and local access-policy changes, so they cannot invalidate a decision before its response is written. Call the response function exactly once while holding the guard, then return its error. The function serializes and writes the response before returning, so keep the guard until it finishes. Do not retain the function or introduce asynchronous work after the final policy decision.
 
-Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `ErrUnavailable` for those protocol failures. The package hides other failures behind `InternalServerError`. Keep OAuth tokens, private client keys, and sessions in the app.
+Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `ErrUnavailable` for the corresponding protocol failures. The package hides other failures behind `InternalServerError`. OAuth tokens, private client keys, and sessions remain in the app; none belong in the authorization response.
 
-After committing a new space, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a request over the current connection. A disconnected app receives `Unavailable`. Failure does not undo the catalogue commit. Periodic reconciliation recovers missed hints.
+After committing a new space to the catalogue, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a hint over the current connection, or returns `Unavailable` when disconnected. A failed hint does not undo the catalogue commit: periodic reconciliation lets the daemon discover it later.
 
 `SyncURL` is the daemon's shared private root for app control, the archive, and the event stream. Use localhost or a supported literal private address. The control client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
@@ -60,13 +64,9 @@ Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../d
 
 ## 1. Divide the work between the app and daemon
 
-A PDS is a user's Personal Data Server. A space authority controls admission to a space.
+Backfill imports existing records before the daemon follows live changes. The app's catalogue determines which spaces the daemon follows; it is not a list of people who can read those spaces. Reader membership is a separate decision made under each space's access policy.
 
-A projection is the app's local, queryable copy of records. Backfill copies existing records before live synchronization. The catalogue lists the app's registered spaces.
-
-A blob contains image or attachment bytes. The record that uses a blob stores its reference. The daemon archives records but does not archive blob bytes.
-
-A grant is a user's current OAuth consent and session. A delegation is a short-lived token for credential exchange.
+A blob contains image or attachment bytes, and a record that uses a blob stores its reference. The daemon archives the record, not the blob bytes, so the app needs a separate authorized path for fetching and serving those bytes.
 
 The app owns:
 
@@ -80,7 +80,7 @@ The daemon owns:
 - Space credential acquisition through the app's provider.
 - Authority discovery, writer inventories, backfill, and notification registration.
 - Signed reads, record verification, retained archive data, and account lifecycle handling.
-- A private Jetstream endpoint for archive replay and live updates.
+- A private, Jetstream-shaped endpoint for archive replay and live updates.
 - Direct signed authority callbacks on a separate public notification listener.
 
 ```text
@@ -98,13 +98,13 @@ Space authority -- signed notification ----------------> space-sync
 Public account Jetstream ------------------------------> space-sync
 ```
 
-The daemon does not need a dedicated reader account or an account password. It does not store user OAuth sessions or app client keys. Do not give it OAuth access tokens, refresh tokens, or DPoP private keys.
+The daemon obtains read credentials through the app's saved grants, so it does not need a dedicated reader account or an account password. It does not store user OAuth sessions or app client keys. Do not give it OAuth access tokens, refresh tokens, or DPoP private keys.
 
-Backend synchronization permission does not authorize a browser to read every archived space. The app must enforce viewer access on every serving path. Keep the aggregate archive private.
+Permission to synchronize a space does not authorize a browser to read its archived data. The app must enforce viewer access on every serving path, including images and event subscriptions. Keep the aggregate archive private.
 
 ## 2. Choose identifiers and space policy
 
-A DID is a stable account or service identifier. A space reference identifies its authority, type, and key. A record address also includes its author, collection, and record key.
+A DID is a stable identifier for an Atmosphere account or a service. A space reference identifies its authority, type, and key. A record address adds the record's author, collection, and record key, so it identifies a record within that particular space.
 
 Use the full scoped address as the projection key:
 
@@ -119,9 +119,9 @@ Database key:
 (space, authorDid, collection, rkey)
 ```
 
-Do not key records by their author and record path alone. The same author can use that path in multiple spaces. A space authority is not necessarily the record's author.
+Do not key records by their author and record path alone: an author can use the same path in multiple spaces. Keep the authority and author distinct as well. The authority controls the space, but is not necessarily the author of a record in it.
 
-Keep these app identities separate:
+The app and daemon use several identities for different purposes:
 
 | Identity | Example | Role |
 | --- | --- | --- |
@@ -129,35 +129,35 @@ Keep these app identities separate:
 | Managing-app service | `did:web:boards.example#board-policy` | Receives access-policy requests when the space uses a managing-app policy |
 | Notification service | `did:web:sync-notify.boards.example#space-sync` | Derived from the daemon's public origin for callbacks |
 
-Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS origin. Use a DNS hostname, not an IP address. Do not include credentials, a path, a query, or a fragment. Port 443 and a trailing root slash are accepted. Nondefault ports are not supported by the current DID resolver.
+Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS origin. Use a DNS hostname, not an IP address, and omit credentials, paths, queries, and fragments. Port 443 and a trailing root slash are accepted. Nondefault ports are not supported by the current DID resolver.
 
-The daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. No static DID document or separate notification service configuration is needed.
+From that origin, the daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. You do not need a static DID document or separate notification service configuration.
 
-For a separate daemon origin, route its root to `--notification-listen` through an HTTPS reverse proxy. Keep the app's public URL unchanged. To share the app origin, set the daemon's public origin to that URL. Route `/.well-known/did.json` and both notification paths to the daemon, and route UI paths to the app. The daemon serves its own DID document, so do not use a hostname whose DID document needs other app services.
+If the daemon has its own public origin, route that origin's root to `--notification-listen` through an HTTPS reverse proxy. The app can keep its existing public URL. If they share an origin, set the daemon's public origin to the app's URL and route `/.well-known/did.json` and both notification paths to the daemon, with UI paths going to the app. Because the daemon serves its own DID document, do not choose a hostname whose DID document also needs to advertise other app services.
 
-Do not expose the shared private listener for app control and archive access. The DID document and signed callbacks must not require interactive login.
+Only DID discovery and signed callbacks belong on this public route. Do not expose the shared private listener for app control and archive access. The authority must be able to read the DID document and send signed callbacks without an interactive login.
 
-For a public OAuth client, use a compatible space with `appAccess` set to `com.atproto.simplespace.defs#open`. This permits the client profile, not public access to the data. The space's user read and write policies still apply.
+When using a public OAuth client with a service that supports Simplespace policies, use a compatible space with `appAccess` set to `com.atproto.simplespace.defs#open`. This permits the client profile; it does not make the space's data public. The space's user read and write policies still apply.
 
-If you use Simplespace managing-app policies, implement `com.atproto.simplespace.checkUserAccess`. Authenticate the authority's service request before evaluating user access. Keep normal owner, membership, follower, or write rules independent of synchronization.
+If the space uses a Simplespace managing-app policy, implement `com.atproto.simplespace.checkUserAccess`. Authenticate the authority's service request before evaluating user access. Keep the normal owner, membership, follower, or write rules independent of synchronization. These conditional Simplespace examples are not trailfeed's policy: trailfeed uses private memberspaces, and the current alpha AppView does not implement the older `com.atproto.simplespace.*` endpoints. See its [OAuth and space policy notes](../demo/trailfeed/README.md#oauth-client-modes) for that compatibility boundary.
 
 ## 3. Keep durable OAuth grants
 
-The app uses its OAuth SDK to obtain a delegation from the granting user's PDS. Keep that session in durable storage. Do not depend on a currently open browser.
+The authorization provider uses the app's OAuth SDK to obtain a delegation from the granting user's PDS. Keep the session in durable storage so the provider can work without an open browser.
 
-Request whole-space `read` access for each space type that your app synchronizes. For this example, a direct scope is:
+Request whole-space `read` access for each space type that your app synchronizes. For the board example, a direct scope is:
 
 ```text
 atproto space:com.example.board?authority=*&skey=self&action=read
 ```
 
-Request write and space-creation permissions separately when your app needs them. `read_self` is not enough for the daemon. One eligible reader can authorize synchronization of the whole space, including other authors' records.
+Request write and space-creation permissions separately when your app needs them. The daemon reads the whole space, including other authors' records, so `read_self` is not sufficient. One eligible reader can authorize that synchronization; the daemon does not need a grant from every author.
 
-Inspect the scopes that the authorization server actually grants. Do not infer access from the scope that your login request asked for. Resolve `authority=self` against the granting user's DID.
+Inspect the scopes that the authorization server actually grants rather than assuming that it granted everything requested at login. Resolve `authority=self` against the granting user's DID before deciding whether the scope covers a space.
 
-If you use included permission sets, resolve their granted include values with the SDK's scope APIs. Unknown or unverifiable includes must not count as read permission. Collection restrictions on writes do not automatically restrict whole-space reads.
+If you use included permission sets, resolve their granted include values with the SDK's scope APIs. Unknown or unverifiable includes must not count as read permission. Collection restrictions on writes do not automatically restrict whole-space reads; evaluate the granted read scope on its own terms.
 
-One possible durable model is:
+One possible durable model keeps these responsibilities separate:
 
 | Data | Fields | Purpose |
 | --- | --- | --- |
@@ -167,19 +167,19 @@ One possible durable model is:
 | Projection checkpoint | `source`, `cursor` | Binds projection progress to its archive |
 | Author visibility | `did`, active state, lifecycle sequence, recovery state | Hides contributions and controls historical recovery |
 
-Keep browser session cookies separate from saved grants. Cookie expiry does not necessarily end a grant. Background synchronization can continue without a browser cookie until consent or the session ends.
+Keep browser session cookies separate from saved grants. Cookie expiry does not necessarily end consent or invalidate the saved session, so background synchronization can continue without a browser cookie until the grant or session ends.
 
-Use an opaque `grantId` for one consent instance. Preserve it across ordinary token refresh and process restart. Replace it after new consent, and advance an internal version when granted scope changes.
+Use an opaque `grantId` for each consent instance. Preserve it across ordinary token refresh and process restart, but replace it after new consent. Also advance an internal version when granted scope changes. The grant ID and version together identify the grant generation used for an operation.
 
-Bind SDK operations to the captured grant ID and version. Conditional reads, saves, and deletes must reject stale operations. An old refresh must not overwrite a replacement login or restore a logged-out session.
+Bind SDK operations to the captured grant ID and version. Conditional reads, saves, and deletes must reject stale operations, so an old refresh cannot overwrite a replacement login or restore a logged-out session.
 
-Invalidate the local grant before waiting for remote logout work. Discard delegations from in-flight work after logout or replacement. Do not promise immediate upstream revocation of every issued credential.
+Invalidate the local grant before waiting for remote logout work, and discard delegations produced by in-flight work after logout or replacement. This closes the app's local authorization path, but does not guarantee immediate upstream revocation of every credential already issued.
 
-Start with one OAuth runtime for a shared session store. Before adding app replicas, coordinate refresh and conditional grant writes across processes. A process-local singleton does not coordinate multiple replicas.
+Start with one OAuth runtime for a shared session store. Before adding app replicas, coordinate refresh and conditional grant writes across processes. A process-local singleton only coordinates one process and cannot prevent another replica from performing a stale write.
 
 ## 4. Implement the managed-space catalogue
 
-Handle the daemon's `listManagedSpaces` request over the authenticated WebSocket. The catalogue is the source of membership. The daemon does not discover every user's space itself.
+Handle the daemon's `listManagedSpaces` request over the authenticated control WebSocket. This catalogue defines which spaces the app manages and asks the daemon to follow. It does not describe reader membership within a space, and the daemon does not discover every user's spaces on the app's behalf.
 
 ```json
 {"id":"1","method":"listManagedSpaces","params":{"limit":1000}}
@@ -189,11 +189,13 @@ Handle the daemon's `listManagedSpaces` request over the authenticated WebSocket
 {"id":"1","result":{"spaces":["at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"],"revision":"catalogue-42"}}
 ```
 
-The result has no `service` field. The daemon owns the fixed notification identity.
+The result has no `service` field because the daemon owns the fixed notification identity.
 
-Support limits from 1 through 1000, with a default of 100. Return an opaque `cursor` only when another page exists. Keep one revision across all pages. Sort references strictly across the entire result without duplicates. Change the revision when membership changes. Reject stale or invalid cursors with `InvalidRequest` so the daemon restarts pagination.
+Support limits from 1 through 1000, with a default of 100. Return an opaque `cursor` only when another page exists, and keep one revision across all pages of the snapshot. Space references must be strictly sorted across the entire result, with no duplicates, not merely sorted within each page.
 
-After successful upstream creation, commit the space to your catalogue. Then send `notifySpaceAvailable` over the same WebSocket:
+Change the revision when catalogue membership changes, and never combine pages from different revisions. Reject stale or invalid cursors with `InvalidRequest` so the daemon can restart pagination instead of accepting a catalogue assembled from inconsistent snapshots.
+
+After successful upstream creation, commit the space to your catalogue before sending `notifySpaceAvailable` over the same WebSocket:
 
 ```json
 {"id":"1","method":"notifySpaceAvailable","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}}
@@ -203,14 +205,13 @@ After successful upstream creation, commit the space to your catalogue. Then sen
 {"id":"1","result":{}}
 ```
 
-The two directions have independent request IDs. The hint cannot enroll an uncatalogued space. Failure does not undo the commit, and periodic reconciliation recovers missed hints.
+The two directions have independent request IDs, so the app's hint can use the same ID as a daemon request. A hint prompts catalogue reconciliation; it cannot enroll an uncatalogued space or prove that import finished. If the hint fails, keep the catalogue commit. Periodic reconciliation recovers missed hints.
 
-
-Do not remove catalogue entries because a grant expires or a provider request fails. Those failures do not prove space deletion. Treat an uncatalogued space as unknown until your app explicitly registers it.
+Do not remove catalogue entries because a grant expires or a provider request fails. Those failures concern the ability to read a space, not whether the space exists. Treat an uncatalogued space as unknown until your app explicitly registers it.
 
 ## 5. Implement the authorization provider
 
-Handle `getAuthorization` over the same authenticated WebSocket. The handshake uses the broker secret. It is separate from user OAuth tokens and authority signatures.
+Handle `getAuthorization` over the same authenticated control WebSocket. Its handshake uses the broker secret, which authenticates the app-daemon connection. User OAuth tokens authorize work at a user's PDS, and authority signatures authenticate public callbacks; neither replaces the broker secret.
 
 ```json
 {"id":"2","method":"getAuthorization","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","excludeGrantIds":["previously-tried-grant"]}}
@@ -220,76 +221,78 @@ Handle `getAuthorization` over the same authenticated WebSocket. The handshake u
 {"id":"2","result":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"<opaque consent identifier>"}}
 ```
 
-Require a DID authority in `space` and exact catalogue membership. Accept at most eight excluded grant IDs, with at most 256 characters per ID. Authenticate the WebSocket upgrade before handling any application request. Browser cookies and forwarded IP headers do not authenticate the connection.
+Require a DID authority in `space` and an exact match in the catalogue. Accept at most eight excluded grant IDs, with at most 256 characters per ID. Authenticate the WebSocket upgrade before handling any application request. Browser cookies and forwarded IP headers do not authenticate this connection.
 
+The daemon requests authorization for a managed space, not for an arbitrary user or service. Select the user and upstream targets from the app's saved grants. Do not let the daemon choose a user DID, PDS URL, or arbitrary signing input, because that would turn the provider into a general signing or fetch service.
 
-Do not let the daemon choose a user DID, PDS URL, or arbitrary signing input. Select the user and upstream targets from the app's saved grants. The broker does not turn the provider into a general signing or fetch service.
-
-A conservative candidate policy is:
+One conservative candidate-selection policy is:
 
 1. Try the space owner when its current grant is eligible and not excluded.
 2. Select known readers through a per-space index.
 3. Rotate reader selection so stale candidates cannot starve other readers.
 
-Record reader candidates after normal, successful access decisions. Remove a hint after an observed denial, and join candidates to current grants during selection. A hint is not membership proof, and a candidate does not need to own any records.
+Record reader candidates after normal, successful access decisions. Remove a candidate hint after an observed denial, and join candidates to current grants during selection. The hint records a past observation, not proof of current membership. A reader can authorize synchronization without owning any records in the space.
 
-Do not scan every saved OAuth session or discover every follower for each request. This policy can return `NoEligibleGrant` despite an unobserved follower being signed in. Document that availability boundary for your users.
+Do not scan every saved OAuth session or discover every follower for each provider request. With the indexed policy above, the provider can return `NoEligibleGrant` even when an unobserved follower is signed in. Document that availability boundary for users: the app chooses among known candidates rather than exhaustively discovering everyone who might have access.
 
 For the selected candidate, the provider must:
 
 1. Capture its current grant ID and internal version.
 2. Restore the generation-bound SDK session without a browser cookie.
-3. Make sure that the actual granted scope covers the requested space.
+3. Verify that the actual granted scope covers the requested space.
 4. Call `com.atproto.space.getDelegationToken` with that space.
 5. Read the PDS response's `token` field as the returned `delegationToken`.
-6. Make sure that scope, grant generation, and exact catalogue membership remain valid.
-7. Construct the response without another asynchronous gap after the final decision.
+6. Recheck that scope, grant generation, and exact catalogue membership remain valid under the app's policy guard.
+7. Construct and write the response while holding that guard, without another asynchronous gap after the final decision.
 
-Generate a fresh delegation on every attempt, including retries after an uncertain failure. Delegation tokens must be nonempty UTF-8 with at most 8192 bytes. Grant IDs must be nonempty UTF-8 with at most 256 Unicode code points. Optional client attestations must be UTF-8 with at most 8192 bytes. Never cache or replay delegation responses.
+Keep the guard until serialization and the response write finish. A WebSocket library accepting a message into its queue is not the same as completing the write. This boundary applies to clients in every language, not only the Go callback API.
 
-Do not exchange the delegation inside this provider. The daemon generates its own bound key and calls `com.atproto.space.getSpaceCredential`. It also handles credential replacement and signed protected reads.
+Delegations are single-use proofs, so generate a fresh one on every attempt, including retries after a timeout or uncertain delivery. Never cache or replay an authorization response: the previous proof might already have been exchanged. Delegation tokens must be nonempty UTF-8 with at most 8192 bytes. Grant IDs must be nonempty UTF-8 with at most 256 Unicode code points. Optional client attestations must be UTF-8 with at most 8192 bytes.
 
-Keep total provider work below the 12-second transport deadline. Propagate cancellation to upstream work. Authorization parameters cannot exceed 16 KiB, and results cannot exceed 64 KiB. The whole WebSocket message cannot exceed 4 MiB.
+Do not exchange the delegation inside this provider. The daemon generates its own bound key and calls `com.atproto.space.getSpaceCredential`, then handles credential replacement and signed protected reads. The provider supplies the proof for that exchange, not the resulting credential.
 
-Return a string error in the response envelope:
+Keep total provider work below the 12-second transport deadline, which includes the response write. Propagate cancellation to upstream work so a cancelled request does not continue OAuth or network operations unnecessarily. Authorization parameters cannot exceed 16 KiB, results cannot exceed 64 KiB, and the whole WebSocket message cannot exceed 4 MiB.
+
+Report an authorization refusal as a string error in the response envelope, rather than an HTTP status or nested XRPC error:
 
 ```json
 {"id":"2","error":"NoEligibleGrant"}
 ```
 
-Use `InvalidRequest` for invalid parameters, `SpaceNotManaged` for a valid unmanaged space, and `NoEligibleGrant` when no unexcluded grant is usable. Use `InsufficientScope` for grants without whole-space read scope. Return `Unavailable` for temporary upstream failures without deleting consent. Hide internal failures behind `InternalServerError`. Never include backend messages or secrets.
+Use `InvalidRequest` for invalid parameters and `SpaceNotManaged` for a valid space outside the catalogue. Return `NoEligibleGrant` when no unexcluded grant is usable, or `InsufficientScope` when candidate grants lack whole-space read scope. Return `Unavailable` for temporary upstream failures without deleting consent. Hide internal failures behind `InternalServerError`, and never include backend messages or secrets in the response.
 
+An exclusion applies only to the current credential-acquisition attempt. Do not permanently disable the grant or deny it for other spaces. Likewise, selecting a candidate does not establish membership: the authority makes the final membership decision when it exchanges the delegation.
 
-An exclusion applies only to this acquisition attempt. Do not permanently disable that grant or deny it for other spaces. The authority still makes the final membership decision when it exchanges the delegation.
+Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. Trailfeed's [OAuth client modes](../demo/trailfeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app; do not send it to space-sync.
 
-Public clients omit `clientAttestation`. Confidential clients publish their public signing keys in their OAuth metadata and include a fresh attestation for the space authority. Trailfeed's [OAuth client modes](../demo/trailfeed/README.md#oauth-client-modes) show how to select either mode. Keep the private signing key in the host app. Do not send it to space-sync.
-
-Do not switch profiles just to run space-sync. The authorization server controls session lifetimes, and user revocation still ends access. Do not promise indefinite synchronization from a saved grant.
+Choose the OAuth profile that fits the app rather than switching profiles just to run space-sync. Neither profile guarantees indefinite synchronization: the authorization server controls session lifetimes, and user revocation still ends access.
 
 ## 6. Receive authority notifications directly
 
-The daemon exposes `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` on its separate public listener. Authorities discover its public HTTPS root through the origin-derived notification DID service. The app does not receive, authenticate, or forward these callbacks.
+The daemon exposes `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` on its separate public listener. Authorities discover its public HTTPS root through the notification DID service derived from the public origin. The app does not receive, authenticate, or forward these callbacks.
 
-Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes. Keep archive, status, and `/app` on the shared private listener.
+Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes, while keeping archive, status, and `/app` on the shared private listener.
 
-The daemon bounds and parses each notification, verifies the service JWT signature, and checks its issuer against the space authority. It checks `aud` against `did:web:<hostname>#space-sync`, derived from `--public-origin`. It also checks `lxm` against the called method and checks token validity times. It retains the existing space membership and deletion safeguards.
+For each notification, the daemon bounds and parses the input, verifies the service JWT signature, and checks that its issuer is the space authority. It checks `aud` against `did:web:<hostname>#space-sync`, derived from `--public-origin`, and `lxm` against the called method. It also verifies the token's validity times. These checks bind the callback to the sending authority, this daemon, and the requested operation.
 
-Do not replace authority signatures with the broker secret. Keep Lexicon byte encoding intact. For example, `notifyWrite` encodes `data` as `{"$bytes":"..."}`, not a plain base64 string. An app enrollment hint is not an authority notification or proof of membership.
+Signature validation does not bypass space admission or deletion safeguards. Write notifications require a currently catalogued, non-deleted space. Deletion notifications can also apply to a previously known space after catalogue withdrawal, and the daemon refreshes the authority's DID before accepting them. A successful callback acknowledges acceptance of the notification, not completion of the resulting import or app projection update.
+
+Do not replace authority signatures with the broker secret. Keep Lexicon byte encoding intact: for example, `notifyWrite` encodes `data` as `{"$bytes":"..."}`, not a plain base64 string. An app enrollment hint is neither an authority notification nor proof of reader membership.
 
 
 ## 7. Consume the private archive into a projection
 
-Use a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. The `@bsky/jetstream` TypeScript client supports them when you construct it with `mode: "spaces"`.
+The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. The `@bsky/jetstream` TypeScript client supports them when constructed with `mode: "spaces"`.
 
-Do not assume that every release with the same package name has Spaces support. Use a compatible revision and make protocol incompatibility explicit. A public Jetstream client is not enough for this archive. In Spaces mode the TypeScript client checks the server's capabilities and version headers, and fails with `ProtocolError` instead of falling back.
+Use a compatible revision rather than assuming that every release with the same package name has Spaces support. An ordinary public Jetstream client cannot interpret the full archive contract. In Spaces mode, the TypeScript client checks the server's capabilities and version headers and fails with `ProtocolError` instead of falling back to a different protocol.
 
-The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field. Keep the original `did` as the author, not the authority.
+The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field, and keep the event's original `did` as the author. Replacing it with the space authority would merge distinct authors' contributions.
 
-A fold applies one stream event to local state. Use sequential raw replay for an authoritative projection. Typed record filtering can hide an invalid replacement record and leave an old valid value visible.
+A fold is the operation that applies one stream event to local state. For an authoritative projection, consume raw events sequentially and parse record puts inside the fold. Typed record filtering can hide a replacement record that is invalid for your app. If the fold never sees that replacement, it can leave the previous, valid value visible even though it is no longer current.
 
-Parse raw puts inside your fold. If a replacement is invalid for your app, remove its old projected value. Do not leave the previous valid value visible.
+When a raw replacement is invalid for your app, remove its old projected value rather than keeping the previous valid value. Validation determines whether the new value belongs in the app's view, not whether the replacement happened.
 
-This read-only TypeScript program prints event addresses with a compatible client. It does not write a projection or save a cursor. It also does not log protected record contents.
+The following read-only TypeScript program prints event addresses using a compatible client. It demonstrates event consumption, not a durable projection: it neither writes local state nor saves a cursor. It also avoids logging protected record contents.
 
 ```ts
 import { Jetstream } from "@bsky/jetstream";
@@ -322,13 +325,13 @@ try {
 }
 ```
 
-A stream cursor records progress in one archive. It is not a catalogue cursor or a cursor from a public account feed. For a durable consumer, start from its committed stream cursor instead of zero.
+A stream cursor records progress within one archive. It is unrelated to a catalogue page cursor or a cursor from the public account feed. A durable consumer resumes from its committed stream cursor instead of zero.
 
-Bind that cursor to the source archive, and process events in order. Commit each fold and its cursor in the same database transaction. Reject a cursor paired with a different source.
+Bind the cursor to the source archive's identity and reject a checkpoint from a different source. A replacement archive can have a different sequence history even at the same URL. Process events in order, and commit each fold and its cursor in the same database transaction. Otherwise, a crash can leave changes without their checkpoint, or advance the checkpoint past changes that never committed.
 
-Use the full scoped key from section 2. Make repeated puts and deletes safe to apply again. A crash can replay content under a higher sequence even when its CID, the content identifier, is unchanged.
+Use the full scoped key from section 2, and make repeated puts and deletes safe to apply again. A crash can cause the same content to arrive under a higher sequence even when its CID, the content identifier, is unchanged. Sequence progress alone does not make a repeated change a new record.
 
-Apply lifecycle events as well as records:
+Lifecycle events change which records exist or can be shown, so the projection must apply them as well as record commits:
 
 | Event | Projection effect |
 | --- | --- |
@@ -342,61 +345,61 @@ Apply lifecycle events as well as records:
 | Unscoped account reactivation | Recover historical state before releasing visibility |
 | Identity | Update identity metadata without treating it as deletion |
 
-Do not turn a scoped lifecycle envelope into a global author action. Collection filters must retain the lifecycle events that affect those records. Do not subscribe only to commits.
+Keep the scope of each lifecycle event intact. A reset for one `(space, authorDid)` must not become a global author deletion, and `repoRemoved` must not remove that author's records in other spaces. Collection filters must retain the lifecycle events that affect their records; subscribing only to commits leaves the projection unable to apply these changes.
 
-Keep the projection writer separate from OAuth mutations. Send `com.atproto.space.createRecord`, `putRecord`, and `deleteRecord` through the authenticated user's PDS. Let committed stream events update the projection and notify the UI after the local transaction commits.
+Keep the projection writer separate from mutations made through OAuth. Send `com.atproto.space.createRecord`, `putRecord`, and `deleteRecord` through the authenticated user's PDS, then let committed stream events update the projection. Notify the UI only after the local transaction commits. This gives live writes and replay the same path into local state.
 
-Retry temporary source outages without advancing the committed cursor. Stop and report malformed protocol or local persistence failures. Do not disguise corruption as an endlessly retryable outage.
+Retry temporary source outages without advancing the committed cursor, so consumption can resume from the last successful transaction. Stop and report malformed protocol or local persistence failures instead of treating them as endlessly retryable outages. Retrying does not repair corrupt input or a failed local write.
 
 ## 8. Recover visibility without losing private data
 
-The archive retains canonical data while an author is deactivated. Canonical data is the retained source data, not its filtered serving view. Reactivation can expose old records at their original sequence numbers.
+The archive retains canonical data while an author is deactivated. Here, canonical data means retained source records, as distinct from the filtered view currently served to consumers. Reactivation can make old records available again at their original sequence numbers rather than emitting each one as a new write.
 
-A consumer that starts while an author is inactive can miss those records. Its normal cursor can advance beyond them. A later active account event alone cannot restore that missing history.
+A consumer that starts while an author is inactive can therefore advance its cursor beyond records it never received. A later active account event changes the visibility state, but cannot by itself restore that missing history. Recovery must retrieve those historical records before the app shows the author's contributions again.
 
-A visibility fence blocks serving until recovery succeeds. A shadow is a disposable projection used during recovery. Persist author visibility and a recovery state.
+A visibility fence blocks serving while recovery is incomplete. A shadow is a disposable projection built for recovery without replacing the serving projection yet. Persist author visibility and recovery state, including the lifecycle sequence and the author generation being recovered. This generation identifies the account state being rebuilt; it is separate from the OAuth grant generation used for authorization.
 
-Apply visibility to every contributing author, including moderation and position authors. Apply it to protected blob access too. Keep the fence until the author's recovery succeeds.
+Apply visibility rules to every author whose records contribute to the view, including authors of moderation or position records that affect what appears or how it is ordered. Apply the same rules to protected blobs. Keep each author's fence until recovery for that author succeeds, so an image or a derived contribution cannot bypass the hidden state.
 
-One safe recovery design is:
+One safe recovery design uses a fixed replay boundary and checks the author state again before publication:
 
-1. Keep the reactivated author hidden and capture the serving cursor C.
-2. Capture only recovering author generations whose lifecycle sequence is at or below C.
-3. Build a disposable shadow from sequence zero through C without holding a database write transaction across network work.
-4. Observe newer account fences durably while keeping any normal-stream backlog bounded.
-5. Replace only captured authors that remain active at the same captured generation.
-6. Fold the ordered queued events above C and commit their cursor atomically.
-7. Resume normal consumption and notify affected viewers.
+1. Keep the reactivated author hidden and capture the serving cursor C, the last committed projection position.
+2. Capture only recovering author generations whose lifecycle sequence is at or below C, so the shadow does not recover a state beyond its replay boundary.
+3. Build a disposable shadow from sequence zero through C without holding a database write transaction across network work, so replay does not hold write locks while waiting for downloads.
+4. Observe newer account fences durably while keeping any normal-stream backlog bounded. New deactivations must remain effective while the shadow is being built.
+5. Replace the captured authors' projected state with shadow state only if they remain active at the same captured generation. A newer lifecycle change must not be overwritten by older replay state.
+6. Fold the queued events above C in order and commit their changes and cursor atomically.
+7. Resume normal consumption and notify affected viewers after publication and the queued changes commit.
 
-Leave other authors' canonical rows and blob references untouched. They can deactivate while replay is in progress. A partial shadow must not discard their latest records or cached image bytes.
+Leave other authors' canonical rows and blob references untouched. They can deactivate while replay is in progress, causing their records to disappear from the archive's serving view without becoming deleted data. A partial shadow must not discard their latest records or cached image bytes merely because it did not recover them.
 
-If a persisted generation is ahead of C, keep its fence and consume normally until the cursor reaches it. Do not repeatedly start an empty recovery. Reevaluate recovery eligibility after committed events.
+If a persisted author generation has a lifecycle sequence ahead of C, keep its fence and consume normally until the cursor reaches that sequence. Reevaluate recovery eligibility after committed events rather than repeatedly starting an empty recovery that cannot yet reach the generation.
 
-If recovery fails, discard the shadow and retain the committed projection and its fences. Preserve catalogue metadata except for authoritative lifecycle changes. Do not replace user sessions, grants, or identity data with a projection snapshot.
+If recovery fails, discard the shadow while retaining the committed projection and its fences. Preserve catalogue metadata except where authoritative lifecycle changes require removal. A projection replay rebuilds record state; it must not replace user sessions, grants, or identity data.
 
-Use durable deferred cleanup for dereferenced blob files. Keep files that surviving canonical rows or an active shadow still need. Retry cleanup after publication and at startup, even when no new stream event arrives.
+Record deferred cleanup of dereferenced blob files durably, and keep files that surviving canonical rows or an active shadow still need. Retry cleanup after publication and at startup, even if no new stream event arrives. This separates safe publication from file deletion without losing cleanup work after a crash.
 
-The archive delivers events at least once. Its live tail can expose an ordinary write before archive durability. Handle a crash followed by a duplicate at a new sequence without duplicating visible data or skipping a reset.
+The archive delivers events at least once, and its live tail can expose an ordinary write before that write is durable in the archive. After a crash, the same content can arrive at a new sequence. The fold must handle that duplicate without creating a second visible record or skipping a required reset.
 
 ## 9. Serve viewers and protected blobs
 
-The aggregate projection is backend data, not an authorization decision. Apply the normal space policy to board pages, API reads, event subscriptions, and images. Never expose the archive directly as a browser endpoint.
+The aggregate projection is backend data, not a viewer authorization decision. Apply the normal space policy to board pages, API reads, event subscriptions, and images. Never expose the archive directly as a browser endpoint: it combines data from spaces that a particular viewer may not be allowed to read.
 
-The daemon archives record bytes, not blob bytes. For missing protected images, obtain a viewer-authorized space credential and fetch through the viewer's access path. Keep that path separate from the backend delegation provider.
+Because the daemon archives record bytes but not blob bytes, the app fetches missing protected images separately. Obtain a viewer-authorized space credential and fetch through the viewer's access path. Keep that path separate from the backend delegation provider, whose authority to synchronize a space does not establish the viewer's access.
 
-Before returning cached or fetched bytes, make sure that a live record still references the CID. Make sure that author visibility still permits serving it. After asynchronous work, repeat the applicable grant and reference decisions before publishing the response.
+Before returning cached or fetched bytes, verify that a live record still references the CID and that author visibility permits serving it. After asynchronous work, repeat the applicable grant and reference decisions before publishing the response. Access or the reference can change while a download is in flight.
 
-Use the requested space and author for the reference decision. Do not use a global CID-only lookup to authorize cached bytes. A cache hit does not prove viewer access.
+Use the requested space and author when checking the reference. A global CID-only lookup cannot authorize cached bytes, because finding those bytes elsewhere does not prove that this viewer can read them through this record. A cache hit changes where bytes come from, not who may receive them.
 
-Suspension and deactivation are not confirmed deletion. Keep the canonical state that your lifecycle and recovery rules require. Delete unreferenced files only when no surviving reference or recovery state protects them.
+Suspension and deactivation are not confirmed deletion. Retain the canonical state required by the lifecycle and recovery rules, and delete unreferenced files only when no surviving reference or recovery state still protects them.
 
 ## 10. Start the app and daemon
 
-Use Go 1.27.2 for this checkout. Use a compatible OAuth SDK and Spaces services for the app. For the archive TypeScript example, use Node.js 22.15 or newer with the compatible Jetstream package.
+Use Go 1.27.2 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
 
-Choose new data paths for a new installation. After deployment, retain the app projection and matching archive across restarts. Do not attach an old cursor to a new archive sequence history or delete existing data to perform an installation.
+For a new installation, choose new data paths rather than reusing another installation's state. After deployment, retain the app projection and its matching archive across restarts. An old cursor belongs to that archive's sequence history, so do not attach it to a replacement archive. Do not delete existing data as an installation step.
 
-Create the broker file once on a trusted host:
+Create the broker file once on a trusted host. The command preserves an existing file and restricts permissions when creating a new one:
 
 ```sh
 (umask 077; test -e .spacesync-broker-token || openssl rand -hex 32 > .spacesync-broker-token)
@@ -404,9 +407,9 @@ export SPACE_SYNC_BROKER_TOKEN_FILE="$PWD/.spacesync-broker-token"
 export SPACE_SYNC_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.network/
 ```
 
-Configure the app to use the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3002"` for both app control and archive access. The secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
+Configure the app control client with the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3002"`. Configure the separate archive client to use that same private root. The broker secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
 
-Start the daemon with its public origin. Configure the HTTPS proxy for its DID document and callbacks before registering notifications:
+Start the daemon with its public origin. Configure the HTTPS proxy for its DID document and callbacks before registering notifications, so authorities can discover and reach the advertised service:
 
 ```sh
 go run ./cmd/space-sync \
@@ -417,71 +420,79 @@ go run ./cmd/space-sync \
   --data-dir ./data/space-sync-example
 ```
 
-The public account stream supplies account lifecycle events, not private space records. The daemon uses the app's provider for protected reads. Do not configure a daemon account password or `--pds` login.
+The public account stream supplies account lifecycle events, not private space records. Protected reads use credentials obtained through the app's provider, so do not configure a daemon account password or `--pds` login.
 
-Keep default backfill enabled when the UI needs existing records. `--relay-only` registers for notifications but omits historical backfill. Its first notified write starts that writer's retained history, not every writer's current state.
+Keep default backfill enabled when the UI needs existing records. `--relay-only` registers for notifications but omits historical backfill. Its first notified write starts that writer's retained history; it does not import every writer's current state. Notification registration alone is therefore not proof that an existing space's records are available.
 
-Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use a root URL without credentials, paths, queries, or fragments for the app connection. Plain HTTP supports localhost and literal private or link-local addresses under the shared private-network policy. Do not use a public hostname or public address for this connection.
+Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use a root URL without credentials, paths, queries, or fragments for the app connection. Under the shared private-network policy, plain HTTP supports localhost and supported literal private or link-local addresses. Do not use a public hostname or public address for this connection.
 
-Separate containers do not share loopback. Use a supported literal private address between containers. Keep the public notification root separate from the shared private root for app control and archive access.
+Separate containers do not share loopback: `127.0.0.1` inside the app container does not reach a daemon in another container. Use a supported literal private address between them. Keep the public notification root separate from the shared private root used for app control and archive access.
 
-The WebSocket client does not follow redirects or use environment proxies. Publish only the notification listener through an HTTPS reverse proxy. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag.
+The WebSocket client does not follow redirects or use environment proxies, so configure its direct private target rather than relying on either mechanism. Of the daemon's listeners, publish only the notification listener through an HTTPS reverse proxy. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag, not a production configuration.
 
-Protect the broker file and saved OAuth sessions. Do not log secrets, delegations, attestations, tokens, callback query parameters, or private keys. Coordinate rotation and restart both processes after changing their secrets. A file change does not replace an in-memory secret. Never commit the broker file.
+Protect the broker file and saved OAuth sessions. Do not log secrets, delegations, attestations, tokens, callback query parameters, or private keys, and never commit the broker file. Coordinate secret rotation and restart both processes after changing their secrets. Updating the file alone does not replace a secret already held in memory.
 
 
 ## 11. Report progress and test failure paths
 
-Read `GET /xrpc/network.bsky.spacesync.getStatus` on the private daemon. Paginate with `limit` and the returned opaque `cursor` to inspect all sources. `knownSpaces` and `completedSpaces` are totals, not page counts.
+Read `GET /xrpc/network.bsky.spacesync.getStatus` on the private daemon. Paginate with `limit` and the returned opaque `cursor` to inspect all sources. `knownSpaces` and `completedSpaces` are totals across sources, not counts for the current page.
 
-Keep these signals separate:
+Source import, authorization, account processing, and app consumption describe different kinds of progress. An import fence identifies the sequence through which the daemon durably imported a space's current state. Committed coverage is the app's saved proof that it processed events through a sequence, even when the range contained no matching records. Keep these signals separate:
 
 | Signal | Meaning |
 | --- | --- |
 | `archiveId` | Durable identity of this archive, available after source startup |
 | Source `complete` | Default: the daemon backfilled current state. Relay-only: it registered for notifications. Deleted spaces also count as complete. |
-| Source `initialImportThrough`, `initialImportToken` | A durable current-state import fence and its runtime/enrollment generation; absent for relay-only registration |
+| Source `initialImportThrough`, `initialImportToken` | The durable current-state import fence and the token identifying its daemon runtime and space enrollment; absent for relay-only registration |
 | Source `authorization` | Current credential acquisition state or refusal |
 | Source `credentialExpiresAt` | Expiry of a credential that is still held |
 | Account `connected`, `receivedCursor`, `appliedCursor` | Public account connection and processing progress |
-| Account `replayGapAt` | A gap that required present-status reconciliation |
+| Account `replayGapAt` | A gap whose recovery required checking accounts' present status |
 | App projection cursor, committed coverage, and error | The app consumer's local progress and failure state |
 
-Keep account cursors as strings when reading status. Do not infer current access from completed backfill. A saved credential can remain usable until expiry after a later acquisition fails.
+Keep account cursors as strings when reading status. A completed backfill describes an import, not current access. Similarly, failed credential acquisition does not mean that every credential is already unusable: a credential still held by the daemon can remain usable until expiry.
 
-For a TypeScript consumer, pass `progress: true` to `live()`, `snapshot()`, `replay()`, or a Spaces runner. The stream then yields `{ kind: "progress", throughSeq, caughtUp }` items in order, and raw batch streams carry them as `batch.progress`. Commit preceding record changes before saving `throughSeq` as the inclusive cursor. `JetstreamRunner` with `new LexIndexer({ mode: "spaces" })` does this for you. Sealed archive progress never sets `caughtUp`. Only the live server sets it, and it does not prove complete source coverage or valid authorization. Do not label those states as one healthy flag.
+For a TypeScript consumer, pass `progress: true` to `live()`, `snapshot()`, `replay()`, or a Spaces runner. The stream yields `{ kind: "progress", throughSeq, caughtUp }` items in order, and raw batch streams carry them as `batch.progress`. Commit preceding record changes before saving `throughSeq` as the inclusive cursor. `JetstreamRunner` with `new LexIndexer({ mode: "spaces" })` does this for you.
 
-For a Go consumer, request `jetstream.WithProgress()` and process `Batch.Progress()` in iterator order. A progress-only batch can contain no records. Its `LastCursor()` is zero, so do not use that value as its coverage. Commit preceding record changes before saving the inclusive progress cursor. The typed client exposes the same methods.
+Only the live server sets `caughtUp`; sealed archive progress never does. It describes consumption progress, not complete source coverage or valid authorization. Keep those states separate rather than combining them into one healthy flag.
 
-`Batch.CaughtUp()` identifies coverage through a finite live-edge target captured when that live subscription started. Sealed-page progress does not set it. A connected socket or a sampled client statistic does not prove that active records reached the app. A skipped download, decode, or delivery failure prevents further coverage certification for that iterator run.
+For a Go consumer, request `jetstream.WithProgress()` and process `Batch.Progress()` in iterator order. A progress-only batch can contain no records, and its `LastCursor()` is zero. Use the progress cursor for coverage instead of that record cursor, and commit preceding record changes before saving it as an inclusive checkpoint. The typed client exposes the same methods.
 
-To unlock an initially empty view, bind the app's checkpoint to `archiveId`. Read the exact space's current `initialImportToken` and `initialImportThrough`. Wait until the app commits coverage through that fence and commits a live caught-up statement. A present cursor of `"0"` is valid proof for an empty archive. An absent field is not proof. Clear saved readiness after app restart and recheck the daemon's current generation.
+`Batch.CaughtUp()` identifies coverage through a finite live-edge target captured when that live subscription started. Sealed-page progress does not set it. A connected socket or sampled client statistic cannot prove that active records reached the app. If a download, decode, or delivery fails and is skipped, that iterator run can no longer certify further coverage.
 
-The first import of each space forces archive data to disk before it reports ready. During this flush, a shared lock delays other source updates. This keeps the completion proof ordered with deletion and enrollment. A slow disk can therefore delay updates for other spaces.
+To unlock an initially empty view, the app needs both the daemon's import proof and its own committed coverage:
 
-Keep the editor locked during failed imports, unfinished replay recovery, or inactive account visibility. The fence describes a completed import, not current viewer permission or every later write. Continue to authorize blob downloads with the signed-in user's credential. Do not expose the app-wide status response to browsers.
+1. Bind the app's checkpoint to `archiveId`, so the coverage belongs to the archive that supplied the records.
+2. Read the exact space's current `initialImportToken` and `initialImportThrough`. An old token is not proof for the current runtime and enrollment.
+3. Wait until the app commits coverage through that fence and commits a live caught-up statement.
+4. Accept a present cursor of `"0"` as valid proof for an empty archive, but do not treat an absent field as proof.
+5. Clear saved readiness after app restart and recheck the daemon's current generation before unlocking again.
+
+The first import of each space forces archive data to disk before reporting readiness. A shared lock delays other source updates during this flush, which orders the completion proof with deletion and enrollment. A slow disk can therefore delay updates for other spaces as well as the space being imported.
+
+Keep the editor locked during failed imports, unfinished replay recovery, or inactive account visibility. The import fence proves a completed import, not current viewer permission or delivery of every later write. Continue to authorize blob downloads with the signed-in user's credential, and keep the app-wide status response private rather than exposing it to browsers.
 
 
-Before deployment, exercise these cases:
+Before deployment, exercise the following cases to test the boundaries that normal startup and a successful write do not cover:
 
 1. Refuse missing or incorrect broker credentials during the WebSocket upgrade.
 2. Reject unmanaged spaces and malformed provider inputs.
 3. Obtain fresh delegations without browser cookies and honor acquisition-local exclusions.
 4. Exercise refresh, replacement consent, scope narrowing, logout, and stale save/delete races.
-5. End the owner's grant and continue through an eligible known reader.
+5. If your policy permits reader grants, end the owner's grant and continue through an eligible known reader.
 6. End all eligible grants and retain data while authorization becomes unavailable.
 7. Backfill an existing record and project a signed live callback sent directly to the daemon.
 8. Restart the app and daemon without losing grants, data, or cursor progress.
 9. Replay duplicate writes/deletes and interrupted reset replacements without cross-space damage.
-10. Deactivate an author and make sure that all contribution and blob effects disappear.
+10. Deactivate an author and verify that all contribution and blob effects are hidden from viewers without deleting state needed for recovery.
 11. Start a fresh projection while inactive, then reactivate without another authored write.
 12. Exercise deactivation during paused recovery without losing canonical state or cached bytes.
 13. Apply confirmed account deletion and signed space deletion without confusing them with authorization failure.
 
-Use controlled OAuth, PDS, and authority fixtures with the real archive for repeatable integration tests. Exercise the actual WebSocket and callback listeners, not only copied-message mocks. Keep performance tests separate from correctness scenarios.
+Use controlled OAuth, PDS, and authority fixtures with the real archive for repeatable integration tests. Exercise the actual WebSocket and callback listeners, not only mocks that replay copied messages, so the tests cover authentication and delivery as well as projection logic. Keep performance tests separate from correctness scenarios.
 
 ## Reference implementations
 
 The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
 
-Keep grant generations, scoped projection keys, viewer access checks, and recovery fences in any implementation. A transport change does not replace these application policies.
+Every implementation still needs grant-generation checks, scoped projection keys, viewer access checks, and recovery fences. Changing the transport or client library does not replace those application policies.

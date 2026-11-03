@@ -8,7 +8,7 @@ The app uses real OAuth and the draft Spaces APIs. A PDS is a user's Personal Da
 
 The separate space-sync daemon reads protected records and materializes them for the app. The daemon does not need an account password or its own account. The app uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints.
 
-Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for the full flow in words and sequence diagrams. It follows activities and cheers across spaces, then explains permissions and deployment. The [draft design RFD](../../docs/RFD_SPACE_SYNC_DESIGN.md) records the service's goals and architecture.
+Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for the app and space-sync flow in words and sequence diagrams. It follows activities and cheers across spaces and explains how synchronization differs from viewer access.
 
 ## How the frontend is built
 

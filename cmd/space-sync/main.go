@@ -36,7 +36,7 @@ func main() {
 func newApp() *cli.Command {
 	return &cli.Command{
 		Name:  "space-sync",
-		Usage: "backfill every known app space into one Jetstream-compatible archive and live stream",
+		Usage: "backfill every known app space into one Jetstream-shaped archive and live stream",
 		Description: "The app connects over a local authenticated WebSocket to supply its catalogue and delegated authorization. " +
 			"space-sync receives signed authority notifications on a separate public listener and retains a private archive. " +
 			"space-sync holds no OAuth sessions or app client keys.",
