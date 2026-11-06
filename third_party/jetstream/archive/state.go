@@ -244,6 +244,10 @@ func (s *State) journalLocked(mutations []Mutation) (wait func() error, err erro
 		}, nil
 	}
 	defer b.Close()
+	// Close data serving before the receipt becomes readable. Committing first
+	// leaves a window in which the deletion is durably accepted but payloads
+	// are still served. A failed commit leaves the gate closed (fail closed).
+	c.gate.CloseAdmission()
 	if err := s.store.Commit(b, pebble.Sync); err != nil {
 		return nil, err
 	}
