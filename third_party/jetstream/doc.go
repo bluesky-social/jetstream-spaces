@@ -1,5 +1,5 @@
-// Package jetstream is the official Go client for Jetstream v2, atproto's
-// full-network archive and live-streaming service.
+// Package jetstream is the official Go client for public Jetstream and Spaces
+// archives and live event streams.
 //
 // A single Client can follow the live firehose, replay full or filtered
 // history, or return a point-in-time archive snapshot. A replay reads the
@@ -31,8 +31,8 @@
 // A bare Subscribe(host) starts a pure live tail from the current tip.
 // Supplying WithAfterSeq starts a replay: the client pages planSnapshot over
 // the sealed archive, downloads matching data with getSegment or getBlock, and
-// then connects /xrpc/network.bsky.jetstream.subscribeEvents at the cutover
-// cursor to consume the active segment and follow the live tail. Use
+// then connects the selected subscribeEvents endpoint at the cutover cursor to
+// consume the active segment and follow the live tail. Use
 // WithSnapshotOnly to stop after the sealed range; WithBeforeSeq can bound that
 // snapshot. There is no client-side cutover buffer or record suppression.
 // Archives that require bearer authentication can use
@@ -42,10 +42,13 @@
 // dictionary-zstd compression by default; use WithZstdCompression(false) to opt
 // out. Dictionary fetch or rotation failure degrades to an uncompressed tail
 // rather than failing delivery.
-// Capability negotiation happens automatically before data requests. A
-// definitive method-not-implemented response permits legacy protocol 1; other
-// discovery failures surface to Events. Aggregate Spaces requires protocol 2.
-// All spaces are included by default, with no space selector: include Event.Space
+// Public subscriptions discover capabilities before data requests. A definitive
+// method-not-implemented response permits legacy protocol 1. Other discovery
+// failures surface to Events.
+// WithSpaces selects network.bsky.jetstream.spaces methods and fixed protocol 2.
+// Spaces subscriptions do not discover capabilities or fall back to public
+// Jetstream. Archive format checks and compression dictionary lookup still apply.
+// All managed spaces are included, with no space selector. Include Event.Space
 // in record keys while retaining the original DID, collection, and record key.
 //
 // WithProgress opts into ordered coverage, separate from matching-event cursors.

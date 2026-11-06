@@ -62,7 +62,7 @@ func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.S
 
 func assertMigrationReplay(t *testing.T, ctx context.Context, host string, want int) {
 	t.Helper()
-	client, err := jetstream.Subscribe(host, jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe(host, jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

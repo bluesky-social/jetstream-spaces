@@ -1046,7 +1046,7 @@ func optionalString(value string) *string {
 	return &value
 }
 
-func (m *Manager) statusPage(after string, limit int) *spacesyncapi.SpacesyncGetStatus_Output {
+func (m *Manager) statusPage(after string, limit int) *spacesyncapi.JetstreamSpacesGetStatus_Output {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	connected := m.accountClient != nil && m.accountClient.Stats().LiveConnected
@@ -1074,11 +1074,11 @@ func (m *Manager) statusPage(after string, limit int) *spacesyncapi.SpacesyncGet
 	if limit > 0 {
 		end = min(end, start+limit)
 	}
-	out := &spacesyncapi.SpacesyncGetStatus_Output{
+	out := &spacesyncapi.JetstreamSpacesGetStatus_Output{
 		Phase: m.phase, Error: optionalString(m.globalError), KnownSpaces: int64(len(refs)), CompletedSpaces: completed,
 		ArchiveId: optionalString(m.archiveID),
-		Sources:   make([]spacesyncapi.SpacesyncGetStatus_Source, 0, end-start),
-		Account:   spacesyncapi.SpacesyncGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
+		Sources:   make([]spacesyncapi.JetstreamSpacesGetStatus_Source, 0, end-start),
+		Account:   spacesyncapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
 	for _, ref := range refs[start:end] {
 		state := "idle"
@@ -1097,7 +1097,7 @@ func (m *Manager) statusPage(after string, limit int) *spacesyncapi.SpacesyncGet
 			}
 			w.mu.Unlock()
 		}
-		source := spacesyncapi.SpacesyncGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
+		source := spacesyncapi.JetstreamSpacesGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
 		if w := m.workers[ref]; !m.opts.RelayOnly && !m.deletedSpaces[ref] && w != nil && w.ctx.Err() == nil && w.initialImportToken != "" {
 			source.InitialImportToken = optionalString(w.initialImportToken)
 			source.InitialImportThrough = new(fmt.Sprint(w.initialImportThrough))

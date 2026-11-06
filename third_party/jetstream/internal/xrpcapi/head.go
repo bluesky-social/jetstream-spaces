@@ -3,11 +3,8 @@ package xrpcapi
 import (
 	"context"
 	"net/http"
-)
 
-const (
-	getSegmentNSID = "network.bsky.jetstream.getSegment"
-	getBlockNSID   = "network.bsky.jetstream.getBlock"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 type headRequestKey struct{}
@@ -18,9 +15,7 @@ type headRequestKey struct{}
 // writing XRPC errors while the shared archive handler sees HEAD semantics.
 // Callers should mount this only as an exact HEAD route on the public mux.
 func (s *Server) HeadHandler(nsid string) http.Handler {
-	switch nsid {
-	case getSegmentNSID, getBlockNSID:
-	default:
+	if nsid != s.endpoints.NSID(endpoint.GetSegment) && nsid != s.endpoints.NSID(endpoint.GetBlock) {
 		panic("xrpcapi: HEAD is only supported for archive query endpoints")
 	}
 

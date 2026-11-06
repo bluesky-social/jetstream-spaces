@@ -78,7 +78,7 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 	if err := m.drainAccounts(ctx, sink); err != nil {
 		t.Fatal(err)
 	}
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}

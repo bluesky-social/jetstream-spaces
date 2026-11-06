@@ -40,7 +40,7 @@ type sourceReceipt struct {
 // Routes returns app control and private status beside the archive stream and replay.
 func (m *Manager) Routes() []archive.Route {
 	routes := make([]archive.Route, 1, 2)
-	routes[0] = archive.Route{Pattern: "/xrpc/network.bsky.spacesync.getStatus", Handler: http.HandlerFunc(m.getStatus)}
+	routes[0] = archive.Route{Pattern: "/xrpc/network.bsky.jetstream.spaces.getStatus", Handler: http.HandlerFunc(m.getStatus)}
 	for i := range routes {
 		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
 	}

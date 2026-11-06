@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/ingest"
 	"github.com/bluesky-social/jetstream/internal/lifecycle"
 	"github.com/bluesky-social/jetstream/segment"
+	"github.com/coder/websocket"
 	"github.com/jcalabro/atmos/api/comatproto"
 	"github.com/jcalabro/gt"
 	"github.com/stretchr/testify/require"
@@ -538,9 +540,11 @@ func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T
 		_, err = s.Apply(context.Background(), testRows(testRecord(space, "did:plc:a", 4)), nil)
 		require.ErrorIs(t, err, ErrDeletedScope)
 	}
-	response, err := http.Get("http://" + r.Addr() + "/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 	require.NoError(t, err)
-	response.Body.Close()
+	response, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 	payload, err := segment.MarshalScope(segment.ScopeData{Operation: "spaceDeleted", Cause: "authority"})
 	require.NoError(t, err)
@@ -681,9 +685,11 @@ func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testi
 				_, found, err := getOwned(s.State().store, deletion.key())
 				require.NoError(t, err)
 				require.True(t, found, "deletion intent is already synced, not merely queued")
-				response, err := http.Get("http://" + r.Addr() + "/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2")
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 				require.NoError(t, err)
-				response.Body.Close()
+				response, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
 				require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 				select {
 				case err := <-applied:
@@ -781,4 +787,72 @@ func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testi
 			})
 		}
 	}
+}
+
+func TestSpacesRuntimeRouteFamily(t *testing.T) {
+	t.Parallel()
+	r, _, _ := launchRuntime(t, Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", Upstream: &runtimeUpstream{}})
+	base := "http://" + r.Addr()
+	get := func(path string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+path, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	for _, method := range []endpoint.Method{
+		endpoint.SubscribeEvents, endpoint.PlanSnapshot, endpoint.ListSegments,
+		endpoint.GetSegment, endpoint.GetBlock, endpoint.GetZstdDictionary,
+	} {
+		verb := http.MethodGet
+		if method == endpoint.PlanSnapshot {
+			verb = http.MethodPost
+		}
+		req, err := http.NewRequestWithContext(t.Context(), verb, base+endpoint.Public.Path(method), nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode, req.URL.Path)
+		require.NoError(t, resp.Body.Close())
+	}
+	for _, path := range []string{
+		"/subscribe",
+		"/xrpc/network.bsky.jetstream.getCapabilities",
+		"/xrpc/network.bsky.jetstream.spaces.getCapabilities",
+		"/xrpc/network.bsky.jetstream.getImportStatus",
+		"/xrpc/network.bsky.jetstream.spaces.getImportStatus",
+	} {
+		resp := get(path)
+		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode, path)
+		require.NoError(t, resp.Body.Close())
+	}
+	for _, ns := range []string{"network.bsky.jetstream", "network.bsky.jetstream.spaces"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/xrpc/"+ns+".importTimestamps", nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode)
+		require.NoError(t, resp.Body.Close())
+	}
+	resp := get(endpoint.Spaces.Path(endpoint.ListSegments) + "?protocolVersion=2")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	legacyVersion := get(endpoint.Spaces.Path(endpoint.SubscribeEvents) + "?protocolVersion=1")
+	require.Equal(t, http.StatusBadRequest, legacyVersion.StatusCode)
+	require.NoError(t, legacyVersion.Body.Close())
+
+	// Same-origin browser subscriptions still work; cross-origin upgrades remain forbidden.
+	stream := "ws://" + r.Addr() + endpoint.Spaces.Path(endpoint.SubscribeEvents) + "?protocolVersion=2"
+	conn, upgraded, err := websocket.Dial(t.Context(), stream, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {base}}})
+	if upgraded != nil && upgraded.Body != nil {
+		defer func() { _ = upgraded.Body.Close() }()
+	}
+	require.NoError(t, err)
+	require.NoError(t, conn.CloseNow())
+	conn, denied, err := websocket.Dial(t.Context(), stream, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://unrelated.example"}}})
+	require.Error(t, err)
+	require.Nil(t, conn)
+	require.NotNil(t, denied)
+	require.Equal(t, http.StatusForbidden, denied.StatusCode)
+	require.NoError(t, denied.Body.Close())
 }

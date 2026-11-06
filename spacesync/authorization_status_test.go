@@ -35,7 +35,7 @@ func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var page spacesyncapi.SpacesyncGetStatus_Output
+		var page spacesyncapi.JetstreamSpacesGetStatus_Output
 		err = json.NewDecoder(response.Body).Decode(&page)
 		_ = response.Body.Close()
 		if err != nil || response.StatusCode != 200 {

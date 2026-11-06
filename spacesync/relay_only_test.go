@@ -19,7 +19,7 @@ import (
 	"github.com/ipfs/go-cid"
 )
 
-func relayStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime, done func(spacesyncapi.SpacesyncGetStatus_Output) bool) spacesyncapi.SpacesyncGetStatus_Output {
+func relayStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime, done func(spacesyncapi.JetstreamSpacesGetStatus_Output) bool) spacesyncapi.JetstreamSpacesGetStatus_Output {
 	t.Helper()
 	for {
 		status := authorizationStatus(t, ctx, runtime)
@@ -63,7 +63,7 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 	if repoCalls, listCalls, _ := f.counts(); repoCalls != 0 || listCalls != 0 {
 		t.Fatalf("relay-only readiness downloaded or inventoried writers: repo=%d list=%d", repoCalls, listCalls)
 	}
-	status := relayStatus(t, ctx, runtime, func(status spacesyncapi.SpacesyncGetStatus_Output) bool {
+	status := relayStatus(t, ctx, runtime, func(status spacesyncapi.JetstreamSpacesGetStatus_Output) bool {
 		if len(status.Sources) != 3 {
 			return false
 		}
@@ -118,7 +118,7 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 
 func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, after uint64, done func([]jetstream.Event) bool) []jetstream.Event {
 	t.Helper()
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(after), jetstream.WithBatchSize(1))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(after), jetstream.WithBatchSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	ref := f.refs[0]
 	repo := f.repos[ref]
 	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
-	relayStatus(t, ctx, runtime, func(status spacesyncapi.SpacesyncGetStatus_Output) bool { return status.CompletedSpaces == 1 })
+	relayStatus(t, ctx, runtime, func(status spacesyncapi.JetstreamSpacesGetStatus_Output) bool { return status.CompletedSpaces == 1 })
 	if repoCalls, _, _ := f.counts(); repoCalls != 0 {
 		t.Fatalf("relay-only downloaded before any notification: %d", repoCalls)
 	}

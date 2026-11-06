@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 
 	api "github.com/bluesky-social/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/jcalabro/gt"
 )
@@ -19,9 +19,10 @@ const formatVersionHeader = "Jetstream-Format-Version"
 // A zero version selects logical version 1 without protocolVersion fields:
 // definitive legacy discovery, or an explicitly allowed pre-discovery live feed.
 type negotiatedProtocol struct {
-	version int
-	formats uint8
-	kinds   map[Kind]bool
+	version   int
+	formats   uint8
+	kinds     map[Kind]bool
+	endpoints endpoint.Family
 }
 
 func negotiateProtocol(ctx context.Context, xc *xrpc.Client) (negotiatedProtocol, error) {
@@ -78,13 +79,17 @@ func (e *replayEngine) negotiate(ctx context.Context) error {
 	if e.negotiated {
 		return nil
 	}
-	p, err := negotiateProtocol(ctx, e.cfg.publicClient())
-	if err != nil {
-		var rpcErr *xrpc.Error
-		if !e.cfg.LegacyLiveFallback || !errors.As(err, &rpcErr) || rpcErr.StatusCode != http.StatusNotFound || rpcErr.Name != "" {
-			return err
+	p := negotiatedProtocol{version: 2, formats: (1 << 1) | (1 << 2), endpoints: e.cfg.Endpoints}
+	if e.cfg.Endpoints == endpoint.Public {
+		var err error
+		p, err = negotiateProtocol(ctx, e.cfg.publicClient())
+		if err != nil {
+			var rpcErr *xrpc.Error
+			if !e.cfg.LegacyLiveFallback || !errors.As(err, &rpcErr) || rpcErr.StatusCode != http.StatusNotFound || rpcErr.Name != "" {
+				return err
+			}
+			p = negotiatedProtocol{formats: 1 << 1}
 		}
-		p = negotiatedProtocol{formats: 1 << 1}
 	}
 	for _, kind := range e.cfg.Request.Kinds {
 		if p.version == 0 && kind == KindScope || p.kinds != nil && !p.kinds[kind] {
@@ -140,7 +145,9 @@ func (t *protocolTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if (resp.StatusCode < 200 || resp.StatusCode >= 300) && resp.StatusCode != http.StatusSwitchingProtocols {
 		return resp, nil
 	}
-	if !strings.HasPrefix(req.URL.Path, "/xrpc/network.bsky.jetstream.") || strings.HasSuffix(req.URL.Path, "getCapabilities") || strings.HasSuffix(req.URL.Path, "getZstdDictionary") {
+	family := t.protocol.endpoints
+	path := req.URL.Path
+	if path != family.Path(endpoint.SubscribeEvents) && path != family.Path(endpoint.PlanSnapshot) && path != family.Path(endpoint.ListSegments) && path != family.Path(endpoint.GetSegment) && path != family.Path(endpoint.GetBlock) {
 		return resp, nil
 	}
 	version, err := strconv.Atoi(resp.Header.Get(protocolVersionHeader))
@@ -148,7 +155,7 @@ func (t *protocolTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		_ = resp.Body.Close()
 		return nil, &permanentError{err: fmt.Errorf("jetstream: missing or mismatched %s (got %q, selected %d)", protocolVersionHeader, resp.Header.Get(protocolVersionHeader), t.protocol.version)}
 	}
-	if strings.HasSuffix(req.URL.Path, "getSegment") || strings.HasSuffix(req.URL.Path, "getBlock") {
+	if path == family.Path(endpoint.GetSegment) || path == family.Path(endpoint.GetBlock) {
 		format, err := strconv.Atoi(resp.Header.Get(formatVersionHeader))
 		if err != nil || format < 1 || format > 2 || t.protocol.formats&(1<<uint(format)) == 0 || version < format {
 			_ = resp.Body.Close()

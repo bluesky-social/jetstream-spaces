@@ -101,7 +101,7 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 	if err := runtime.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

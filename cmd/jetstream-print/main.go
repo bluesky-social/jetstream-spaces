@@ -25,8 +25,9 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("jetstream-print", flag.ContinueOnError)
-	host := flags.String("host", "http://127.0.0.1:3002", "Jetstream root endpoint; all spaces, authors and collections are included")
+	host := flags.String("host", "http://127.0.0.1:3002", "Spaces root endpoint; use -public for public Jetstream")
 	snapshotOnly := flags.Bool("snapshot-only", false, "print the complete sealed archive and exit; excludes active, unsealed events")
+	public := flags.Bool("public", false, "use public Jetstream endpoints instead of Spaces endpoints")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -38,6 +39,9 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	options := []jetstream.Option{jetstream.WithAfterSeq(0)}
+	if !*public {
+		options = append(options, jetstream.WithSpaces())
+	}
 	if *snapshotOnly {
 		options = append(options, jetstream.WithSnapshotOnly())
 	}

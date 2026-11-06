@@ -32,6 +32,7 @@ func newEngine(host string, cfg config) engine {
 
 	ec := engineConfig{
 		Host:               host,
+		Endpoints:          cfg.Endpoints,
 		NegotiateProtocol:  true,
 		LegacyLiveFallback: cfg.legacyLiveFallback,
 		Request: planRequest{

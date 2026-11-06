@@ -178,7 +178,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			if err := public.WaitReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: m.opts.Directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
+			restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: m.opts.Directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: m.opts.DataDir, AllowLoopback: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,7 +211,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 					t.Fatalf("canonical purge retained private source state under %s: rows=%d err=%v", prefix, len(rows), err)
 				}
 			}
-			client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+			client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -292,7 +292,7 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 
 func assertWithdrawalServing(t *testing.T, ctx context.Context, runtime *archive.Runtime, want int) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	if err := runtime.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

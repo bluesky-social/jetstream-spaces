@@ -118,7 +118,7 @@ func TestAccountDeactivationHidesConsumerBytesReversiblyAcrossRestart(t *testing
 func deactivationDownload(t *testing.T, ctx context.Context, runtime *archive.Runtime, method string, query url.Values) []byte {
 	t.Helper()
 	query.Set("protocolVersion", "2")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream."+method+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces."+method+"?"+query.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func assertDeactivationClientRows(t *testing.T, rows []jetstream.Event, a, b seg
 
 func deactivationLiveThrough(t *testing.T, ctx context.Context, runtime *archive.Runtime, after, through uint64) []jetstream.Event {
 	t.Helper()
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithLiveCursor(after), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithLiveCursor(after), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

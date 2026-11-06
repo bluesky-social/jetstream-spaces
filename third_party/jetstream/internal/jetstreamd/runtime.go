@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/gttp"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	identcache "github.com/bluesky-social/jetstream/internal/identity"
 	"github.com/bluesky-social/jetstream/internal/importer"
 	"github.com/bluesky-social/jetstream/internal/ingest"
@@ -542,23 +543,25 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	registerData := func(pattern string, h http.Handler) {
 		srv.RegisterPublicRoute(pattern, opts.ServingGate.WrapValidated(h))
 	}
-	registerData("GET /subscribe", subscribe.NewHandler(subscribe.Subscription{
-		Tail:                    tail,
-		Store:                   metaStore,
-		Manifest:                mft,
-		FS:                      opts.StorageFS,
-		WriterRef:               &writerPtr,
-		Logger:                  processLogger,
-		Metrics:                 subscribeMetrics,
-		Lookback:                opts.CursorLookback,
-		RequiredProtocolVersion: opts.RequiredProtocolVersion,
-		AllowEvent:              allowEvent,
-	}))
+	if opts.Endpoints == endpoint.Public {
+		registerData("GET /subscribe", subscribe.NewHandler(subscribe.Subscription{
+			Tail:                    tail,
+			Store:                   metaStore,
+			Manifest:                mft,
+			FS:                      opts.StorageFS,
+			WriterRef:               &writerPtr,
+			Logger:                  processLogger,
+			Metrics:                 subscribeMetrics,
+			Lookback:                opts.CursorLookback,
+			RequiredProtocolVersion: opts.RequiredProtocolVersion,
+			AllowEvent:              allowEvent,
+		}))
+	}
 	// The v2 stream serves at its lexicon-canonical XRPC path (proposal
 	// 0015; #318). The Go 1.22 mux prefers this exact pattern over the
 	// "/xrpc/" xrpcserver subtree registered below, so the bespoke
 	// handler owns this one NSID while atmos xrpcserver keeps the rest.
-	registerData("GET /xrpc/network.bsky.jetstream.subscribeEvents", subscribe.NewHandler(subscribe.Subscription{
+	registerData("GET "+opts.Endpoints.Path(endpoint.SubscribeEvents), subscribe.NewHandler(subscribe.Subscription{
 		Tail:                    tail,
 		Store:                   metaStore,
 		Manifest:                mft,
@@ -581,6 +584,7 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	// which only tracks sealed (immutable) segments.
 	xrpcMetrics := xrpcapi.NewMetrics(metrics.Registry)
 	xrpcSrv := xrpcapi.New(xrpcapi.Config{
+		Endpoints:               opts.Endpoints,
 		Src:                     servingSource,
 		Logger:                  processLogger,
 		RequiredProtocolVersion: opts.RequiredProtocolVersion,
@@ -619,8 +623,8 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	// Atmos v0.3.7 registers queries as GET-only. Keep HEAD narrowly scoped to
 	// the two existing archive query URLs; the exact public-mux routes win over
 	// the generic XRPC subtree without changing websocket or other XRPC methods.
-	registerData("HEAD /xrpc/network.bsky.jetstream.getSegment", xrpcSrv.HeadHandler("network.bsky.jetstream.getSegment"))
-	registerData("HEAD /xrpc/network.bsky.jetstream.getBlock", xrpcSrv.HeadHandler("network.bsky.jetstream.getBlock"))
+	registerData("HEAD "+opts.Endpoints.Path(endpoint.GetSegment), xrpcSrv.HeadHandler(opts.Endpoints.NSID(endpoint.GetSegment)))
+	registerData("HEAD "+opts.Endpoints.Path(endpoint.GetBlock), xrpcSrv.HeadHandler(opts.Endpoints.NSID(endpoint.GetBlock)))
 	registerData("/xrpc/", xrpcSrv.Handler())
 	for _, route := range opts.Routes {
 		srv.RegisterPublicRoute(route.Pattern, route.Handler)

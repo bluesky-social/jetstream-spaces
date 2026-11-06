@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream/internal/subscribe"
+	"github.com/bluesky-social/jetstream/internal/xrpcapi"
 	"github.com/stretchr/testify/require"
 )
 
@@ -97,4 +100,34 @@ func TestProtocolValidationCannotAdmitUntrackedRequestAfterPurgeFinishes(t *test
 	modern := httptest.NewRecorder()
 	handler.ServeHTTP(modern, httptest.NewRequest(http.MethodGet, "/artifact?protocolVersion=2", nil))
 	require.Equal(t, http.StatusServiceUnavailable, modern.Code, "denied request cannot become an untracked artifact lease")
+}
+
+func TestSpacesDictionaryAvailableBeforeReadinessAndDuringPurge(t *testing.T) {
+	t.Parallel()
+	gate := NewServingGate()
+	s := xrpcapi.New(xrpcapi.Config{
+		Endpoints:               endpoint.Spaces,
+		RequiredProtocolVersion: 2,
+		Ready:                   gate.CheckReady,
+		Dictionary: xrpcapi.DictionaryConfig{
+			ID:    subscribe.DictionaryV2ID,
+			Bytes: subscribe.DictionaryV2(),
+		},
+	})
+	handler := gate.Wrap(s.Handler())
+	for _, phase := range []string{"recovery", "purge"} {
+		t.Run(phase, func(t *testing.T) {
+			if phase == "purge" {
+				gate.SetReady(true)
+				require.NoError(t, gate.BeginPurge(t.Context()))
+			}
+			dict := httptest.NewRecorder()
+			handler.ServeHTTP(dict, httptest.NewRequestWithContext(t.Context(), http.MethodGet, endpoint.Spaces.Path(endpoint.GetZstdDictionary), nil))
+			require.Equal(t, http.StatusOK, dict.Code)
+			require.Equal(t, subscribe.DictionaryV2(), dict.Body.Bytes())
+			artifact := httptest.NewRecorder()
+			handler.ServeHTTP(artifact, httptest.NewRequestWithContext(t.Context(), http.MethodGet, endpoint.Spaces.Path(endpoint.ListSegments)+"?protocolVersion=2", nil))
+			require.Equal(t, http.StatusServiceUnavailable, artifact.Code)
+		})
+	}
 }

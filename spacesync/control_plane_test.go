@@ -164,7 +164,7 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 		start:     func(*archive.State) error { return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	m, err = New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: m.opts.DataDir, AllowLoopback: true})
+	m, err = New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: m.opts.DataDir, AllowLoopback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

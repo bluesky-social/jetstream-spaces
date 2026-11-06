@@ -440,7 +440,7 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := New(Options{PublicOrigin: "https://host.example", Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: f.server.URL}, PublicJetstreamURL: "http://" + public.Addr(), DataDir: dir, AllowLoopback: true, Diagnostics: &f.logs, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 4, MaxAcquisitionsPerSecond: f.maxAcquisitionsPerSecond, RelayOnly: f.relayOnly})
+	manager, err := New(Options{PublicOrigin: "https://host.example", Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: f.server.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: dir, AllowLoopback: true, Diagnostics: &f.logs, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 4, MaxAcquisitionsPerSecond: f.maxAcquisitionsPerSecond, RelayOnly: f.relayOnly})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,9 +476,9 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	return manager, runtime, stop
 }
 
-func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime) spacesyncapi.SpacesyncGetStatus_Output {
+func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime) spacesyncapi.JetstreamSpacesGetStatus_Output {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.spacesync.getStatus?limit=1000", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.getStatus?limit=1000", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Run
 		t.Fatal(err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	var status spacesyncapi.SpacesyncGetStatus_Output
+	var status spacesyncapi.JetstreamSpacesGetStatus_Output
 	if response.StatusCode != 200 {
 		t.Fatalf("status HTTP %d", response.StatusCode)
 	}
@@ -497,7 +497,7 @@ func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Run
 	return status
 }
 
-func waitAuthorizationState(t *testing.T, ctx context.Context, runtime *archive.Runtime, expected string) spacesyncapi.SpacesyncGetStatus_Output {
+func waitAuthorizationState(t *testing.T, ctx context.Context, runtime *archive.Runtime, expected string) spacesyncapi.JetstreamSpacesGetStatus_Output {
 	t.Helper()
 	for {
 		status := authorizationStatus(t, ctx, runtime)
@@ -535,7 +535,7 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 			t.Fatal("valid credential expiry not reported")
 		}
 	}
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}

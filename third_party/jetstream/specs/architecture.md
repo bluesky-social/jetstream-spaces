@@ -4,6 +4,9 @@ This is a fast orientation map for an agent dropping into the codebase: what the
 
 If you're here to make a change, the useful reading order is usually: this file (get oriented) → `specs/invariants.md` (the rules you can't break) → the relevant `docs/README.md` section → the package `doc.go`.
 
+The local Spaces runtime shares this engine but uses `network.bsky.jetstream.spaces.*` routes and separate storage and trust boundaries. Public routes below keep their existing contracts. Spaces fixes logical protocol 2, has no `getCapabilities`, and serves no public or legacy aliases. Clients select it with Go `jetstream.WithSpaces()` or TypeScript `mode: "spaces"`. Payload `$type` identifiers, format validation, framing, dictionary compression, progress, and cursor semantics stay unchanged.
+
+
 ## What jetstream is
 
 Jetstream is a full-network archive and live-streaming service for atproto. It enumerates every repo directly from every PDS in a relay's host roster, stores the retrievable records in a custom columnar file format on a single machine, and lets clients replay that history and then seamlessly follow the relay's live firehose. It runs as one static binary on one server. High availability is a future goal, not something the current design does.

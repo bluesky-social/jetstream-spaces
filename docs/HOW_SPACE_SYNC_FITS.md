@@ -49,7 +49,7 @@ The app opens two private WebSocket connections to the same space-sync address, 
 | Connection | WebSocket endpoint in the demo | Purpose |
 | --- | --- | --- |
 | App control | `ws://127.0.0.1:3002/app` | space-sync requests the app's list of spaces and fresh read authorization. The app sends hints about newly registered spaces. |
-| Event stream | `ws://127.0.0.1:3002/xrpc/network.bsky.jetstream.subscribeEvents` | The app's consumer receives archived records and live events using the Spaces-capable Jetstream protocol. |
+| Event stream | `ws://127.0.0.1:3002/xrpc/network.bsky.jetstream.spaces.subscribeEvents` | The app's consumer receives archived records and live events using the fixed Spaces protocol 2 contract. |
 
 Record events do not travel over the control WebSocket. In trailfeed, a separate consumer reads the event stream and updates SQLite.
 

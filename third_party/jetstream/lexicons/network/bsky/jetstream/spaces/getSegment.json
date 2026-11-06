@@ -1,0 +1,37 @@
+{
+  "lexicon": 1,
+  "id": "network.bsky.jetstream.spaces.getSegment",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Download a sealed segment file by name.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "name",
+          "protocolVersion"
+        ],
+        "properties": {
+          "protocolVersion": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 2,
+            "description": "Logical data contract. Spaces streams and archives require 2."
+          },
+          "name": {
+            "type": "string",
+            "description": "The segment filename, e.g. seg_000000002a.jss"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/octet-stream"
+      },
+      "errors": [
+        {
+          "name": "SegmentNotFound"
+        }
+      ]
+    }
+  }
+}

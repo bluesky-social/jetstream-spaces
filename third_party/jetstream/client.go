@@ -281,6 +281,9 @@ func validateConfig(c *config) error {
 	if c.hasAPIKey && c.apiKey == "" {
 		return fmt.Errorf("jetstream: API key cannot be empty")
 	}
+	if c.legacyLiveFallback && c.Endpoints != 0 {
+		return fmt.Errorf("jetstream: WithLegacyLiveFallback cannot be combined with WithSpaces")
+	}
 	if c.legacyLiveFallback && c.backfillRequested() {
 		return fmt.Errorf("jetstream: WithLegacyLiveFallback requires a live-only subscription")
 	}

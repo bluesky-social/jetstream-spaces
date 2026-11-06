@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 type Route struct {
@@ -117,7 +119,7 @@ func (g *ServingGate) wrap(next http.Handler, validateBlocked bool) http.Handler
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Capability discovery and dictionaries contain no scoped payload.
-		if r.URL.Path == "/xrpc/network.bsky.jetstream.getCapabilities" || r.URL.Path == "/xrpc/network.bsky.jetstream.getZstdDictionary" {
+		if r.URL.Path == "/xrpc/network.bsky.jetstream.getCapabilities" || r.URL.Path == endpoint.Public.Path(endpoint.GetZstdDictionary) || r.URL.Path == endpoint.Spaces.Path(endpoint.GetZstdDictionary) {
 			next.ServeHTTP(w, r)
 			return
 		}

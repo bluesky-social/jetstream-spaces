@@ -65,7 +65,7 @@ func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL
 
 func replayAccountFixture(t *testing.T, ctx context.Context, runtime *archive.Runtime) []jetstream.Event {
 	t.Helper()
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithBatchSize(1))
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithBatchSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	m := accountFixtureManager(t, directory, "http://"+public.Addr(), dir)
+	m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), dir)
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "account payload"})
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 
 	// Resolution now fails: recovery must use the durable accepted decision,
 	// not re-confirm a hosting signal that was already authenticated.
-	restarted := accountFixtureManager(t, failedDIDDirectory{directory}, "http://"+public.Addr(), dir)
+	restarted := accountFixtureManager(t, failedDIDDirectory{directory}, publicAccountFeedFixture(t, public), dir)
 	runtime, sink, stop = launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
@@ -327,7 +327,7 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 			if err := public.WaitReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			m := accountFixtureManager(t, directory, "http://"+public.Addr(), t.TempDir())
+			m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), t.TempDir())
 			payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "retained until confirmed"})
 			if err != nil {
 				t.Fatal(err)
@@ -424,7 +424,7 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 	}
 	directory := failedDIDDirectory{identity.NewMockDirectory()}
 	dir := t.TempDir()
-	m := accountFixtureManager(t, directory, "http://"+public.Addr(), dir)
+	m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), dir)
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": "survives inactivity"})
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +452,7 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 		t.Fatalf("unpublished receipts advanced applied cursor: found=%t err=%v", found, err)
 	}
 	stop()
-	restarted := accountFixtureManager(t, directory, "http://"+public.Addr(), dir)
+	restarted := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), dir)
 	_, sink, stop := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },

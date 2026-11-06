@@ -91,7 +91,7 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 	}{
 		{http.MethodPost, "/.well-known/did.json", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/unknown", http.StatusNotFound},
-		{http.MethodGet, "/xrpc/network.bsky.spacesync.getStatus", http.StatusNotFound},
+		{http.MethodGet, "/xrpc/network.bsky.jetstream.spaces.getStatus", http.StatusNotFound},
 		{http.MethodGet, "/xrpc/network.bsky.jetstream.subscribeEvents", http.StatusNotFound},
 		{http.MethodGet, "/xrpc/network.bsky.spacesync.connectApp", http.StatusNotFound},
 	} {

@@ -196,7 +196,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 			}
 		}()
 		for {
-			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.spacesync.getStatus", nil)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
 			response, err := http.DefaultClient.Do(req)
 			known := false
 			if err == nil {

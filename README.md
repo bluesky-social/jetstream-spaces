@@ -4,6 +4,8 @@ space-sync is a service for apps that use AT Protocol Spaces. It reads records w
 
 Your app supplies the spaces to follow and the authorization to read them. Start with [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for a trailfeed example with sequence diagrams that explain writes, synchronization, and viewer access. Use the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the full integration rules.
 
+The private event stream uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Configure Go archive consumers with `jetstream.WithSpaces()` or TypeScript consumers with `mode: "spaces"`. Spaces uses fixed logical protocol 2 without `getCapabilities` discovery or public route fallback. The [endpoint table](docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists the archive, dictionary, and status routes. Public Jetstream account updates keep their existing routes.
+
 Go apps can import [`appclient`](appclient) to connect through their existing OAuth sessions and database. Read the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the exact contract, including TypeScript client requirements. The [Go integration section](docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) shows the reconnecting app client.
 
 [`protocol`](protocol) is the public shared Go protocol contract for both ends: payloads, envelopes, errors, method codes, and connection constants. `appclient` adds app-side connection and backend conveniences; the WebSocket contract does not require Go.
@@ -70,6 +72,14 @@ go test -race ./...
 ```
 
 The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `golangci-lint run --timeout 5m ./...` and `actionlint` before pushing.
+
+Regenerate the status binding from the repository root with the pinned Indigo generator:
+
+```sh
+go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons
+```
+
+Regenerate the vendored Jetstream bindings with `just --justfile third_party/jetstream/justfile lexgen` in the Nix shell.
 
 The Indigo dependency in `go.mod` is pinned to commit `803adb37d550` from the [`identity-cache-sizing` branch](https://github.com/bluesky-social/indigo/tree/identity-cache-sizing).
 

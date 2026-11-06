@@ -1,6 +1,12 @@
 {
   "packages": [
     {
+      "prefix": "network.bsky.jetstream.spaces",
+      "package": "jetstreamspaces",
+      "outDir": "api/jetstreamspaces",
+      "import": "github.com/bluesky-social/jetstream/api/jetstreamspaces"
+    },
+    {
       "prefix": "network.bsky.jetstream",
       "package": "jetstream",
       "outDir": "api/jetstream",

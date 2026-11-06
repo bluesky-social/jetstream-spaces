@@ -65,8 +65,8 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 		t.Fatalf("phase{starting}=%v, want 0", got)
 	}
 
-	route := findRoute(t, manager.Routes(), "/xrpc/network.bsky.spacesync.getStatus")
-	request := httptest.NewRequest(http.MethodGet, "/xrpc/network.bsky.spacesync.getStatus", nil)
+	route := findRoute(t, manager.Routes(), "/xrpc/network.bsky.jetstream.spaces.getStatus")
+	request := httptest.NewRequest(http.MethodGet, "/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
 	response := httptest.NewRecorder()
 	route.Handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -77,7 +77,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := metricValue(t, families, "space_sync_http_requests_total", map[string]string{
-		"endpoint": "network.bsky.spacesync.getStatus", "code": "200",
+		"endpoint": "network.bsky.jetstream.spaces.getStatus", "code": "200",
 	}); got != 1 {
 		t.Fatalf("http_requests_total=%v, want 1", got)
 	}

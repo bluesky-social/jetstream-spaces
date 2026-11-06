@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
+
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 // Option configures a Client. Options are applied in order by Subscribe.
@@ -12,6 +14,7 @@ type Option func(*config)
 // config is the resolved, validated client configuration. It is private:
 // callers build it exclusively through Option values.
 type config struct {
+	Endpoints          endpoint.Family
 	kinds              []Kind
 	collections        []string
 	dids               []string
@@ -196,6 +199,12 @@ func WithLiveCursor(seq uint64) Option {
 	return func(c *config) {
 		c.liveCursor = seq
 	}
+}
+
+// WithSpaces selects the Spaces API and its required protocol version 2.
+// It does not discover capabilities or fall back to public Jetstream endpoints.
+func WithSpaces() Option {
+	return func(c *config) { c.Endpoints = endpoint.Spaces }
 }
 
 // WithLegacyLiveFallback permits a known pre-capabilities public XRPC stream

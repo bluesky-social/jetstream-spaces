@@ -19,6 +19,28 @@ import (
 	"github.com/bluesky-social/jetstream/archive"
 )
 
+func TestStatusUsesSpacesNamespaceOnly(t *testing.T) {
+	manager := &Manager{phase: "starting"}
+	mux := http.NewServeMux()
+	for _, route := range manager.Routes() {
+		mux.Handle(route.Pattern, route.Handler)
+	}
+	for _, scenario := range []struct {
+		path string
+		want int
+	}{
+		{"/xrpc/network.bsky.jetstream.spaces.getStatus", http.StatusOK},
+		{"/xrpc/network.bsky.spacesync.getStatus", http.StatusNotFound},
+		{"/xrpc/network.bsky.jetstream.getStatus", http.StatusNotFound},
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, scenario.path, nil))
+		if response.Code != scenario.want {
+			t.Errorf("%s: HTTP %d, want %d", scenario.path, response.Code, scenario.want)
+		}
+	}
+}
+
 func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

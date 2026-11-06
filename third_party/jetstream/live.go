@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/zstddict"
 	"github.com/coder/websocket"
 	"github.com/klauspost/compress/zstd"
@@ -43,6 +44,7 @@ type dialFunc func(ctx context.Context, url string) (wsConn, error)
 // liveConfig configures a liveConsumer.
 type liveConfig struct {
 	host            string // normalized base URL, e.g. "https://host"
+	endpoints       endpoint.Family
 	protocolVersion int
 	// cursor is the initial WIRE resume point sent as ?cursor= on the first
 	// connection. cursor=0 means "replay from the beginning" (everything, since
@@ -418,7 +420,7 @@ func (c *liveConsumer) subscribeURL() string {
 	case "https":
 		u.Scheme = "wss"
 	}
-	u.Path = "/xrpc/" + subscribeNSID
+	u.Path = c.cfg.endpoints.Path(endpoint.SubscribeEvents)
 	q := url.Values{}
 	// Wire cursor: once any event has been delivered, resume each new session at
 	// lastSeq (the highest seq delivered). subscribeURL is rebuilt on every
@@ -459,9 +461,6 @@ func (c *liveConsumer) subscribeURL() string {
 	u.RawQuery = q.Encode()
 	return u.String()
 }
-
-// subscribeNSID is the lexicon NSID the live tail dials at /xrpc/<nsid>.
-const subscribeNSID = "network.bsky.jetstream.subscribeEvents"
 
 // subscribeSubprotocol is the xrpc.v1.json wire subprotocol (proposal
 // 0015) offered via Sec-WebSocket-Protocol. It is also the stream's

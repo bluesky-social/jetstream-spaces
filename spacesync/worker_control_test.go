@@ -145,7 +145,7 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 				start:     func(state *archive.State) error { worker.manager.state = state; return nil },
 				bootstrap: func(context.Context, *archive.Sink) error { return nil },
 			})
-			client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+			client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 			if err != nil {
 				t.Fatal(err)
 			}

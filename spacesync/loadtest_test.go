@@ -1228,7 +1228,7 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream, err := jetstream.Subscribe("http://"+r.Addr(), jetstream.WithBatchSize(1), jetstream.WithCollection(loadCollection), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	stream, err := jetstream.Subscribe("http://"+r.Addr(), jetstream.WithSpaces(), jetstream.WithBatchSize(1), jetstream.WithCollection(loadCollection), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/gttp"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/jcalabro/atmos/xrpc"
 	"golang.org/x/sync/errgroup"
 )
@@ -102,7 +103,7 @@ func (d *downloader) segmentURL(name string) string {
 	if d.protocolVersion > 0 {
 		q.Set("protocolVersion", strconv.Itoa(d.protocolVersion))
 	}
-	return strings.TrimSuffix(d.xc.Host, "/") + "/xrpc/network.bsky.jetstream.getSegment?" + q.Encode()
+	return strings.TrimSuffix(d.xc.Host, "/") + d.endpoints.Path(endpoint.GetSegment) + "?" + q.Encode()
 }
 
 // fetchSegment downloads one sealed segment file, striped across parallel

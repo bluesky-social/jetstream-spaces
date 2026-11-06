@@ -22,7 +22,7 @@ import (
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 )
 
-func importedSource(t *testing.T, status spacesyncapi.SpacesyncGetStatus_Output) spacesyncapi.SpacesyncGetStatus_Source {
+func importedSource(t *testing.T, status spacesyncapi.JetstreamSpacesGetStatus_Output) spacesyncapi.JetstreamSpacesGetStatus_Source {
 	t.Helper()
 	if status.ArchiveId == nil || *status.ArchiveId == "" || len(status.Sources) != 1 {
 		t.Fatalf("missing archive/import status: %+v", status)
@@ -56,7 +56,7 @@ func TestInitialImportEmptyFenceIsDurableStableAndRuntimeScoped(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatalf("import was exposed before its completion was durable: exists=%v err=%v", exists, err)
 	}
-	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly())
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly())
 	if err != nil {
 		t.Fatal(err)
 	}

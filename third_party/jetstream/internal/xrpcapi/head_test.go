@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/ingest"
 	"github.com/bluesky-social/jetstream/internal/manifest"
 	"github.com/bluesky-social/jetstream/segment"
@@ -26,8 +27,8 @@ import (
 
 func archiveMux(s *Server) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("HEAD /xrpc/network.bsky.jetstream.getSegment", s.HeadHandler(getSegmentNSID))
-	mux.Handle("HEAD /xrpc/network.bsky.jetstream.getBlock", s.HeadHandler(getBlockNSID))
+	mux.Handle("HEAD "+s.endpoints.Path(endpoint.GetSegment), s.HeadHandler(s.endpoints.NSID(endpoint.GetSegment)))
+	mux.Handle("HEAD "+s.endpoints.Path(endpoint.GetBlock), s.HeadHandler(s.endpoints.NSID(endpoint.GetBlock)))
 	mux.Handle("/xrpc/", s.Handler())
 	return mux
 }
@@ -426,4 +427,31 @@ func TestArchiveHead_RoutingIsolation(t *testing.T) {
 	resp = doGet(t, getSegURL(ts.URL, ingest.SegmentFilename(0)))
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotEmpty(t, responseBody(t, resp))
+}
+
+func TestSpacesArchiveHeadAndRanges(t *testing.T) {
+	t.Parallel()
+	base, _ := newTestServer(t, 1)
+	s := New(Config{Src: base.src, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2})
+	ts := httptest.NewServer(archiveMux(s))
+	t.Cleanup(ts.Close)
+	for _, path := range []string{
+		endpoint.Spaces.Path(endpoint.GetSegment) + "?name=" + ingest.SegmentFilename(0),
+		endpoint.Spaces.Path(endpoint.GetBlock) + "?segment=" + ingest.SegmentFilename(0) + "&blockIndex=0",
+	} {
+		url := ts.URL + path + "&protocolVersion=2"
+		fullGet := doGet(t, url)
+		defer func() { _ = fullGet.Body.Close() }()
+		fullHead := doHead(t, url)
+		defer func() { _ = fullHead.Body.Close() }()
+		requireHeadParity(t, fullGet, fullHead)
+		getRange := doGetWith(t, url, func(req *http.Request) { req.Header.Set("Range", "bytes=1-3") })
+		headRange := doHeadWith(t, url, func(req *http.Request) { req.Header.Set("Range", "bytes=1-3") })
+		require.Equal(t, http.StatusPartialContent, getRange.StatusCode)
+		require.Equal(t, getRange.StatusCode, headRange.StatusCode)
+		require.Equal(t, getRange.Header.Get("Content-Range"), headRange.Header.Get("Content-Range"))
+		require.Equal(t, getRange.ContentLength, headRange.ContentLength)
+		require.Len(t, responseBody(t, getRange), 3)
+		require.Empty(t, responseBody(t, headRange))
+	}
 }

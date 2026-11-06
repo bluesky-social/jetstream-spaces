@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/jetstream/internal/crashpoint"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/ingest"
 	"github.com/bluesky-social/jetstream/internal/ingest/backfill"
 	"github.com/bluesky-social/jetstream/internal/ingest/orchestrator"
@@ -58,6 +59,7 @@ type Options struct {
 	Source                  *orchestrator.Source
 	ServingGate             *ServingGate
 	Routes                  []Route
+	Endpoints               endpoint.Family
 	RequiredProtocolVersion int
 	FormatVersion           uint16
 	MaxSegmentBytes         int64

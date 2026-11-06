@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/bluesky-social/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/jcalabro/atmos/xrpc"
 )
 
@@ -98,6 +99,7 @@ type planRequest struct {
 // planner negotiates snapshot plans with a Jetstream server over XRPC.
 type planner struct {
 	xc              *xrpc.Client
+	endpoints       endpoint.Family
 	protocolVersion int
 	formats         uint8
 }
@@ -107,7 +109,7 @@ func newPlanner(xc *xrpc.Client) *planner {
 	return &planner{xc: xc}
 }
 
-// archivePlan calls network.bsky.jetstream.planSnapshot and converts the response
+// archivePlan calls the selected planSnapshot endpoint and converts the response
 // into an ordered archivePlan. The plan may be a truncated page when the server's
 // per-page entry limit is exceeded; the caller pages by re-issuing archivePlan with
 // AfterSeq=archivePlan.PlannedThroughSeq until PlannedThroughSeq reaches SealedTipSeq.
@@ -126,7 +128,7 @@ func (p *planner) archivePlan(ctx context.Context, req planRequest) (*archivePla
 		in.ProtocolVersion = optInt64(uint64(p.protocolVersion))
 	}
 	var out checkedPlanOutput
-	if err := p.xc.Procedure(ctx, "network.bsky.jetstream.planSnapshot", in, &out); err != nil {
+	if err := p.xc.Procedure(ctx, p.endpoints.NSID(endpoint.PlanSnapshot), in, &out); err != nil {
 		return nil, fmt.Errorf("jetstream: planSnapshot: %w", err)
 	}
 	plan, err := planFromOutput(&out.JetstreamPlanSnapshot_Output)

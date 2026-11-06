@@ -118,7 +118,7 @@ func toWS(t *testing.T, httpURL string) string {
 	u, err := url.Parse(httpURL)
 	require.NoError(t, err)
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
-	u.Path = "/xrpc/" + subscribeNSID
+	u.Path = "/xrpc/network.bsky.jetstream.subscribeEvents"
 	return u.String()
 }
 

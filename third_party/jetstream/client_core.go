@@ -11,7 +11,7 @@ import (
 
 	"github.com/jcalabro/atmos/xrpc"
 
-	"github.com/bluesky-social/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 // maxRebackfillStalls bounds consecutive re-backfill cycles that make no
@@ -31,8 +31,9 @@ const defaultMaxBatchDelay = 20 * time.Millisecond
 
 // engineConfig is the resolved engine configuration the root package passes in.
 type engineConfig struct {
-	Host    string // normalized base URL
-	Request planRequest
+	Host      string // normalized base URL
+	Endpoints endpoint.Family
+	Request   planRequest
 	// Public clients negotiate once before either archive or live consumption.
 	// Internal scripted transports may inject a fixed legacy contract instead.
 	NegotiateProtocol  bool
@@ -214,9 +215,11 @@ func newReplayEngine(cfg engineConfig) *replayEngine {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
 	}
+	planner := newPlanner(cfg.XRPC)
+	planner.endpoints = cfg.Endpoints
 	return &replayEngine{
 		cfg:     cfg,
-		planner: newPlanner(cfg.XRPC),
+		planner: planner,
 		matcher: newMatcher(cfg.Request),
 		logger:  logger,
 	}
@@ -260,7 +263,7 @@ func (e *replayEngine) Run(ctx context.Context, emitBatch func([]Event) bool, em
 // A zero backfillSink (nil transform) is exactly equivalent to Run.
 func (e *replayEngine) runWithBackfill(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	e.resetStats()
-	if e.cfg.NegotiateProtocol {
+	if e.cfg.NegotiateProtocol || e.cfg.Endpoints == endpoint.Spaces {
 		if err := e.negotiate(ctx); err != nil {
 			if ctx.Err() == nil {
 				emitErr(fatal(err))
@@ -320,6 +323,7 @@ func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) 
 	// cursor), a non-zero cursor -> resume from it.
 	consumer := newLiveConsumer(liveConfig{
 		host:            e.cfg.Host,
+		endpoints:       e.cfg.Endpoints,
 		protocolVersion: e.protocol.version,
 		zstdDict:        e.fetchZstdDict(liveCtx),
 		refetchDict:     e.fetchZstdDict,
@@ -582,6 +586,7 @@ func (e *replayEngine) runBackfillOnly(ctx context.Context, emitBatch func([]Eve
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
 	b.emitProgress = bf.progress
 	dl := newDownloader(e.cfg.bulkClient(), e.cfg.Concurrency, e.matcher.wantsSegment)
+	dl.endpoints = e.cfg.Endpoints
 	dl.protocolVersion = e.protocol.version
 	dl.formats = e.protocol.formats
 	dl.setRecordMode(e.cfg.recordMode())
@@ -625,6 +630,7 @@ func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
 	b.emitProgress = bf.progress
 	dl := newDownloader(e.cfg.bulkClient(), e.cfg.Concurrency, e.matcher.wantsSegment)
+	dl.endpoints = e.cfg.Endpoints
 	dl.protocolVersion = e.protocol.version
 	dl.formats = e.protocol.formats
 	dl.setRecordMode(e.cfg.recordMode())
@@ -766,6 +772,7 @@ func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([
 func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cutover uint64) (resume uint64, err error) {
 	consumer := newLiveConsumer(liveConfig{
 		host:            e.cfg.Host,
+		endpoints:       e.cfg.Endpoints,
 		protocolVersion: e.protocol.version,
 		zstdDict:        e.fetchZstdDict(ctx),
 		refetchDict:     e.fetchZstdDict,
@@ -807,7 +814,7 @@ func (e *replayEngine) fetchZstdDict(ctx context.Context) []byte {
 	if !e.cfg.ZstdCompression {
 		return nil
 	}
-	dict, err := jetstream.JetstreamGetZstdDictionary(ctx, e.cfg.publicClient(), 0)
+	dict, err := e.cfg.publicClient().QueryRaw(ctx, e.cfg.Endpoints.NSID(endpoint.GetZstdDictionary), map[string]any{})
 	if err != nil {
 		e.logger.Warn("getZstdDictionary failed; live tail will be uncompressed", "err", err)
 		return nil

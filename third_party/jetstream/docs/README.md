@@ -1,3 +1,11 @@
+## Local Spaces contract
+
+This guide describes public Jetstream unless a section names Spaces. The local Spaces runtime uses separate `network.bsky.jetstream.spaces.*` routes. Public routes and legacy `/subscribe` keep their existing behavior, but Spaces does not serve those aliases.
+
+Spaces serves `subscribeEvents`, `planSnapshot`, `listSegments`, `getSegment`, `getBlock`, and `getZstdDictionary`. The embedding space-sync daemon also serves `getStatus` in that namespace. Spaces has no `getCapabilities` endpoint. Go consumers add `jetstream.WithSpaces()`. TypeScript consumers use `mode: "spaces"`.
+
+Spaces fixes logical `protocolVersion=2` and validates artifact formats 1 and 2 without public or legacy fallback. Shared request and event payloads retain their existing fields. Event `$type` identifiers stay `network.bsky.jetstream.subscribeEvents#...`. Framing, dictionary compression, ordered progress, cursor semantics, and archive identity remain unchanged. Shared code does not merge public and Spaces storage or trust boundaries.
+
 # 1. Executive Summary
 
 Jetstream v2 is full network archive and live streaming service for atproto. It is an open-source product that allows us and other atproto builders to quickly and easily gather all data on the network in order to build novel products, perform network analysis, etc.

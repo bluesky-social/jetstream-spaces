@@ -1,0 +1,104 @@
+{
+  "lexicon": 1,
+  "id": "network.bsky.jetstream.spaces.planSnapshot",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Build a download plan for the desired data pattern. The plan lists whole segments or block ranges that might contain events for the requested kinds, DIDs, and collections.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 2,
+              "description": "Logical data contract. Spaces streams and archives require 2."
+            },
+            "kinds": {
+              "type": "array",
+              "maxLength": 5,
+              "description": "Event kinds to include. Omit this field or pass an empty array to include all kinds.",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "commit",
+                  "identity",
+                  "account",
+                  "sync",
+                  "scope"
+                ]
+              }
+            },
+            "dids": {
+              "type": "array",
+              "maxLength": 10000,
+              "description": "Only include data for these DIDs. Omit this field or pass an empty array to include all DIDs.",
+              "items": {
+                "type": "string",
+                "format": "did"
+              }
+            },
+            "collections": {
+              "type": "array",
+              "maxLength": 100,
+              "description": "Collection NSIDs or namespace wildcards such as app.bsky.feed.*; constrains commit events only. Non-commit kinds are unaffected, so combine with kinds=commit for a commits-only collection plan. Rejected when kinds is set and excludes commit. Omit or pass an empty array to include all collections.",
+              "items": {
+                "type": "string"
+              }
+            },
+            "afterSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Start after this sequence number. Events at or below it are not included."
+            },
+            "beforeSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Stop at this sequence number. Events above it are not included."
+            }
+          },
+          "required": [
+            "protocolVersion"
+          ]
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "plannedThroughSeq",
+            "sealedTipSeq",
+            "segments",
+            "stats"
+          ],
+          "properties": {
+            "plannedThroughSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The last sealed sequence covered by this page. Use this value as afterSeq for the next page. If the response hits the server's page limit, this is the maxSeq of the last item returned; otherwise it equals sealedTipSeq. Planning is complete when plannedThroughSeq reaches sealedTipSeq."
+            },
+            "sealedTipSeq": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The end of the sealed archive for this snapshot, capped by beforeSeq when provided. Use this value as beforeSeq on later pages so the snapshot does not move while it is being downloaded."
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "network.bsky.jetstream.planSnapshot#segment"
+              }
+            },
+            "stats": {
+              "type": "ref",
+              "ref": "network.bsky.jetstream.planSnapshot#stats"
+            }
+          }
+        }
+      }
+    }
+  }
+}

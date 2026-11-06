@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/segment"
 	"github.com/jcalabro/atmos/xrpc"
 )
@@ -37,6 +38,7 @@ const prefetchDepth = 2
 // without violating the archive's per-DID ordering invariant.
 type downloader struct {
 	xc              *xrpc.Client
+	endpoints       endpoint.Family
 	concurrency     int
 	selector        rowSelector
 	protocolVersion int
@@ -735,7 +737,7 @@ func (d *downloader) fetchBlock(ctx context.Context, name string, block uint64) 
 	if d.protocolVersion > 0 {
 		q.Set("protocolVersion", strconv.Itoa(d.protocolVersion))
 	}
-	u := strings.TrimSuffix(d.xc.Host, "/") + "/xrpc/network.bsky.jetstream.getBlock?" + q.Encode()
+	u := strings.TrimSuffix(d.xc.Host, "/") + d.endpoints.Path(endpoint.GetBlock) + "?" + q.Encode()
 	var lastErr error
 	for attempt := range d.partAttempts() {
 		if attempt > 0 && !sleep(ctx, retryBackoff(d.partRetryDelay, attempt, lastErr)) {

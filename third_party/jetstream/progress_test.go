@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/ingest"
 	"github.com/bluesky-social/jetstream/internal/lifecycle"
 	"github.com/bluesky-social/jetstream/internal/manifest"
@@ -82,13 +83,13 @@ func newProgressServer(t *testing.T, sealed [][]segment.Event, active []segment.
 		Lookback: 36 * time.Hour, V2: true, RequiredProtocolVersion: 2,
 	})
 	archive := xrpcapi.New(xrpcapi.Config{
-		Src: m, Logger: logger, RequiredProtocolVersion: 2,
+		Src: m, Logger: logger, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2,
 		Plan:       xrpcapi.PlanConfig{MaxDIDs: 10000, MaxCollections: 100, MaxEntries: 1},
 		Dictionary: xrpcapi.DictionaryConfig{ID: subscribe.DictionaryV2ID, Bytes: subscribe.DictionaryV2()},
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/xrpc/", archive.Handler())
-	mux.Handle("/xrpc/network.bsky.jetstream.subscribeEvents", live)
+	mux.Handle("/xrpc/network.bsky.jetstream.spaces.subscribeEvents", live)
 	var handler http.Handler = mux
 	if wrap != nil {
 		handler = wrap(handler)
@@ -100,7 +101,7 @@ func newProgressServer(t *testing.T, sealed [][]segment.Event, active []segment.
 
 func progressClient(t *testing.T, srv *httptest.Server, opts ...Option) *Client {
 	t.Helper()
-	options := []Option{WithProgress(), WithBatchSize(4096), WithDownloadConcurrency(2), WithMaxDownloadAttempts(1)}
+	options := []Option{WithSpaces(), WithProgress(), WithBatchSize(4096), WithDownloadConcurrency(2), WithMaxDownloadAttempts(1)}
 	options = append(options, opts...)
 	client, err := Subscribe(srv.URL, options...)
 	require.NoError(t, err)
@@ -280,7 +281,7 @@ func TestProgressSealedPagesDoNotCertifyAfterDownloadFailure(t *testing.T) {
 	var failures atomic.Int64
 	srv := newProgressServer(t, rows, nil, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/xrpc/network.bsky.jetstream.getSegment" && r.URL.Query().Get("name") == ingest.SegmentFilename(1) {
+			if r.URL.Path == "/xrpc/network.bsky.jetstream.spaces.getSegment" && r.URL.Query().Get("name") == ingest.SegmentFilename(1) {
 				failures.Add(1)
 				http.Error(w, "unavailable archive artifact", http.StatusServiceUnavailable)
 				return
@@ -425,7 +426,7 @@ func TestProgressRequiresExplicitServerAcknowledgement(t *testing.T) {
 	var requested atomic.Bool
 	srv := newProgressServer(t, nil, nil, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/xrpc/network.bsky.jetstream.subscribeEvents" {
+			if r.URL.Path == "/xrpc/network.bsky.jetstream.spaces.subscribeEvents" {
 				requested.Store(r.URL.Query().Get("progress") == "true")
 				// Model a server that ignores an unknown progress parameter: the
 				// real handler still upgrades, but does not acknowledge progress.

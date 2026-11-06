@@ -177,7 +177,7 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 		if err != nil {
 			return errors.New("cannot read projection checkpoint")
 		}
-		client, err := jetstream.Subscribe(a.cfg.SyncURL,
+		client, err := jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithSpaces(),
 			jetstream.WithAfterSeq(cursor), jetstream.WithCollections([]string{a.cfg.ActivityCollection, a.cfg.CheerCollection}),
 			jetstream.WithRawRecords(), jetstream.WithRawRecordCIDs(), jetstream.WithDownloadConcurrency(2),
 			jetstream.WithMaxDownloadAttempts(2))
@@ -794,7 +794,7 @@ func (a *App) applyRebuildEvent(ctx context.Context, trigger uint64, event jetst
 func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error {
 	// Sealed history alone omits the active segment. Keep the real live cutover
 	// and publish only once delivered coverage catches the moving canonical cursor.
-	client, err := jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithAfterSeq(0),
+	client, err := jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithAfterSeq(0), jetstream.WithSpaces(),
 		jetstream.WithCollections([]string{a.cfg.ActivityCollection, a.cfg.CheerCollection}), jetstream.WithRawRecords(),
 		jetstream.WithRawRecordCIDs(), jetstream.WithDownloadConcurrency(2),
 		jetstream.WithMaxDownloadAttempts(2))

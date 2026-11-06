@@ -195,6 +195,8 @@ The public app URL is saved in the app database on first startup. Changing `TRAI
 
 The app and daemon share the app container's network. The app uses `http://127.0.0.1:3002` for both archive access and the control WebSocket. Their paths and protocols remain separate on that one private listener. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`.
 
+The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()` and TypeScript consumers with `mode: "spaces"`. Spaces fixes logical protocol 2 and has no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
+
 Start all three containers from the repository root:
 
 ```sh

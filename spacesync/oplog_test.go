@@ -248,7 +248,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			}
 			// Consume the actual engine with the standard client. Superseded c1/c2
 			// must never be manufactured as ledger values; failed repair retains c0.
-			client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+			client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -526,7 +526,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	if materializedNew != 1 || materializedOther != 1 {
 		t.Errorf("namespace-qualified compaction lost materializations: recreated=%d untouched=%d", materializedNew, materializedOther)
 	}
-	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
+	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

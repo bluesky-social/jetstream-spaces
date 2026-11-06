@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"sync"
 	"testing"
@@ -20,9 +22,39 @@ import (
 	"github.com/bluesky-social/jetstream/segment"
 )
 
-// The only controlled seams are upstream production and current-PDS status.
-// Both account streams use ordinary negotiated Jetstream clients, including
-// their inclusive websocket resume after accepted deletion closes admission.
+// publicAccountFeedFixture gives an archive-backed account source public API
+// names. Production account consumers still use the public Jetstream contract.
+func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
+	t.Helper()
+	publicTarget, err := url.Parse("http://" + runtime.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicProxy := httputil.NewSingleHostReverseProxy(publicTarget)
+	publicFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/xrpc/network.bsky.jetstream.getCapabilities":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"protocolVersions":[2],"formatVersions":[1,2],"requiredProtocolVersion":2,"eventKinds":["commit","identity","account","sync","scope"]}`)
+			return
+		case "/xrpc/network.bsky.jetstream.subscribeEvents":
+			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.subscribeEvents"
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
+			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.getZstdDictionary"
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		publicProxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(publicFeed.Close)
+	return publicFeed.URL
+}
+
+// Controlled seams are upstream production, current-PDS status, and a public
+// feed facade over the Spaces archive fixture. The facade preserves the public
+// client's negotiated URLs while the backing archive uses the Spaces contract.
+// Both account streams retain inclusive websocket resume after admission closes.
 func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -86,6 +118,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		}
 	}
 	public, publicSink := launch(testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }}, t.TempDir())
+	publicFeedURL := publicAccountFeedFixture(t, public)
 	did := syntax.DID("did:web:writer.example")
 	other := syntax.DID("did:web:other.example")
 	confirmation := make(chan struct{})
@@ -112,7 +145,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	directory := identity.NewMockDirectory()
 	directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: pds.URL}}})
 	m := &Manager{
-		opts: Options{PublicOrigin: "https://app.example", Directory: directory, PublicJetstreamURL: "http://" + public.Addr(), AllowLoopback: true, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 1},
+		opts: Options{PublicOrigin: "https://app.example", Directory: directory, PublicJetstreamURL: publicFeedURL, AllowLoopback: true, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 1},
 		wake: make(chan struct{}, 1), deletedAccounts: make(map[syntax.DID]bool), errors: make(map[string]string),
 	}
 	spaces := []syntax.SpaceRef{syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a"), syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")}
@@ -150,7 +183,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	if err := m.waitAccountReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	client, err := jetstream.Subscribe("http://"+private.Addr(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
+	client, err := jetstream.Subscribe("http://"+private.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +253,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	})
 	assertClosed := func() {
 		t.Helper()
-		response, err := http.Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2")
+		response, err := http.Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +335,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		t.Fatalf("account drain did not durably advance: received=%s applied=%s", strconv.FormatUint(received, 10), strconv.FormatUint(applied, 10))
 	}
 	for _, endpoint := range []string{"http://" + public.Addr(), "http://" + private.Addr()} {
-		replay, err := jetstream.Subscribe(endpoint, jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithBatchSize(1))
+		replay, err := jetstream.Subscribe(endpoint, jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithBatchSize(1))
 		if err != nil {
 			t.Fatal(err)
 		}

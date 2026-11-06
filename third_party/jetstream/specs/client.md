@@ -16,6 +16,13 @@ Design references: low-numbered "§N" (§2, §5) cite `docs/README.md`;
 backfill/cutover design); the original client design is
 `specs/notes/2026-06-18-go-client-design.md`.
 
+## Spaces route family
+
+Paths below describe public Jetstream by default. Go consumers select Spaces with `jetstream.WithSpaces()`. TypeScript consumers select it with `mode: "spaces"`. Spaces uses `/xrpc/network.bsky.jetstream.spaces.` followed by `subscribeEvents`, `planSnapshot`, `listSegments`, `getSegment`, `getBlock`, or `getZstdDictionary`. The embedding space-sync daemon also serves `network.bsky.jetstream.spaces.getStatus`.
+
+Spaces fixes logical `protocolVersion=2` without `getCapabilities` discovery. It does not fall back to public routes or legacy `/subscribe`. Protocol headers, format 1/2 checks, dictionary negotiation, `xrpc.v1.json` framing, progress acknowledgments, and archive-to-live cursor rules still apply. Event payload `$type` identifiers remain `network.bsky.jetstream.subscribeEvents#...`. Route selection does not change archive identity or make cursors portable across archives.
+
+
 ## The shape of the problem
 
 A consumer wants some slice of the network — "all likes since 2024", "these

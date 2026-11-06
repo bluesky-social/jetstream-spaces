@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/internal/manifest"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/jcalabro/atmos/xrpcserver"
@@ -48,9 +49,10 @@ type ReadyFunc func(context.Context) error
 
 // Server builds the XRPC handler tree for the jetstream lexicons.
 type Server struct {
-	src    SegmentSource
-	logger *slog.Logger
-	xrpc   *xrpcserver.Server
+	src       SegmentSource
+	logger    *slog.Logger
+	xrpc      *xrpcserver.Server
+	endpoints endpoint.Family
 }
 
 // Config holds the dependencies for the XRPC server. Zero values are valid:
@@ -59,6 +61,7 @@ type Server struct {
 // Metrics/Tracer make getBlock observability no-ops. Plan must be populated for
 // planSnapshot to accept non-empty filters.
 type Config struct {
+	Endpoints            endpoint.Family
 	Src                  SegmentSource
 	Logger               *slog.Logger
 	Ready                ReadyFunc
@@ -88,25 +91,27 @@ func New(cfg Config) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{src: cfg.Src, logger: logger, xrpc: &xrpcserver.Server{}}
-	s.xrpc.HandleQuery(getSegmentNSID, withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getSegmentHandler{
+	s := &Server{src: cfg.Src, logger: logger, xrpc: &xrpcserver.Server{}, endpoints: cfg.Endpoints}
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetSegment), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getSegmentHandler{
 		src: cfg.Src, logger: logger,
 		compactionCacheGrace: cfg.CompactionCacheGrace, compactionDeadline: cfg.CompactionDeadline,
 	}), "name"))
-	s.xrpc.HandleQuery(getBlockNSID, withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getBlockHandler{
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetBlock), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getBlockHandler{
 		src: cfg.Src, logger: logger,
 		compactionCacheGrace: cfg.CompactionCacheGrace, compactionDeadline: cfg.CompactionDeadline,
 		metrics: cfg.Metrics, tracer: cfg.Tracer,
 	}), "segment", "blockIndex"))
-	s.xrpc.HandleQuery("network.bsky.jetstream.listSegments", withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, newListSegmentsHandler(cfg.Src)), "cursor", "limit"))
-	s.xrpc.HandleProcedure("network.bsky.jetstream.planSnapshot", withPlanContract(cfg.RequiredProtocolVersion, withReady(cfg.Ready, newPlanSnapshotHandler(cfg.Src, cfg.Plan))))
-	s.xrpc.HandleQuery("network.bsky.jetstream.getCapabilities", withQueryContract(1, false, newGetCapabilitiesHandler(cfg.RequiredProtocolVersion)))
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.ListSegments), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, newListSegmentsHandler(cfg.Src)), "cursor", "limit"))
+	s.xrpc.HandleProcedure(cfg.Endpoints.NSID(endpoint.PlanSnapshot), withPlanContract(cfg.RequiredProtocolVersion, withReady(cfg.Ready, newPlanSnapshotHandler(cfg.Src, cfg.Plan))))
+	if cfg.Endpoints == endpoint.Public {
+		s.xrpc.HandleQuery("network.bsky.jetstream.getCapabilities", withQueryContract(1, false, newGetCapabilitiesHandler(cfg.RequiredProtocolVersion)))
+	}
 
 	// The v2 subscribe compression dictionary. Deliberately NOT behind the
 	// readiness gate: the artifact is compiled in and immutable, and a
 	// client warming up during bootstrap should be able to prefetch it.
 	if len(cfg.Dictionary.Bytes) > 0 {
-		s.xrpc.HandleQuery("network.bsky.jetstream.getZstdDictionary",
+		s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetZstdDictionary),
 			withQueryContract(1, false, newGetZstdDictionaryHandler(cfg.Dictionary), "id"))
 	}
 
@@ -115,7 +120,7 @@ func New(cfg Config) *Server {
 	// readiness gate — an operator must be able to submit/monitor an import
 	// during any phase, and the manager itself refuses work the archive can't
 	// take yet.
-	if cfg.Import.Manager != nil {
+	if cfg.Endpoints == endpoint.Public && cfg.Import.Manager != nil {
 		runCtx := cfg.Import.RunCtx
 		if runCtx == nil {
 			runCtx = context.Background()

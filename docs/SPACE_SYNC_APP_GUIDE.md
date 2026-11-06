@@ -282,9 +282,25 @@ Do not replace authority signatures with the broker secret. Keep Lexicon byte en
 
 ## 7. Consume the private archive into a projection
 
-The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. The [Go client](../third_party/jetstream/doc.go) in this checkout supports them. The `@bsky/jetstream` TypeScript client supports them when constructed with `mode: "spaces"`.
+The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../third_party/jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
 
-Use a compatible revision rather than assuming that every release with the same package name has Spaces support. An ordinary public Jetstream client cannot interpret the full archive contract. In Spaces mode, the TypeScript client checks the server's capabilities and version headers and fails with `ProtocolError` instead of falling back to a different protocol.
+Use a compatible revision rather than assuming that every release with the same package name has Spaces support. Spaces clients use fixed logical `protocolVersion=2` without capability discovery. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients still validate protocol headers and artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
+
+The private listener serves these Spaces endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET (WebSocket) | `/xrpc/network.bsky.jetstream.spaces.subscribeEvents` | Replay recent events and follow live events. |
+| POST | `/xrpc/network.bsky.jetstream.spaces.planSnapshot` | Plan sealed archive downloads. |
+| GET | `/xrpc/network.bsky.jetstream.spaces.listSegments` | List sealed segments. |
+| GET, HEAD | `/xrpc/network.bsky.jetstream.spaces.getSegment` | Download a sealed segment or inspect its headers. |
+| GET, HEAD | `/xrpc/network.bsky.jetstream.spaces.getBlock` | Download one block or inspect its headers. |
+| GET | `/xrpc/network.bsky.jetstream.spaces.getZstdDictionary` | Fetch the stream compression dictionary. |
+| GET | `/xrpc/network.bsky.jetstream.spaces.getStatus` | Read source synchronization status. |
+
+These routes do not alias the public `network.bsky.jetstream.*` routes. Event payloads keep their `network.bsky.jetstream.subscribeEvents#...` `$type` identifiers. Request and event fields, `xrpc.v1.json` framing, dictionary compression, ordered progress, and archive cursors retain their existing contracts. The `/app` control connection and public authority callbacks do not change.
+
+The `jetstream-print` command reads the Spaces archive by default. Pass `-public` to select public Jetstream endpoints. Pass `-snapshot-only` to print the sealed archive and exit without live updates.
 
 The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field, and keep the event's original `did` as the author. Replacing it with the space authority would merge distinct authors' contributions.
 
@@ -435,7 +451,7 @@ Protect the broker file and saved OAuth sessions. Do not log secrets, delegation
 
 ## 11. Report progress and test failure paths
 
-Read `GET /xrpc/network.bsky.spacesync.getStatus` on the private daemon. Paginate with `limit` and the returned opaque `cursor` to inspect all sources. `knownSpaces` and `completedSpaces` are totals across sources, not counts for the current page.
+Read `GET /xrpc/network.bsky.jetstream.spaces.getStatus` on the private daemon. Paginate with `limit` and the returned opaque `cursor` to inspect all sources. `knownSpaces` and `completedSpaces` are totals across sources, not counts for the current page.
 
 Source import, authorization, account processing, and app consumption describe different kinds of progress. An import fence identifies the sequence through which the daemon durably imported a space's current state. Committed coverage is the app's saved proof that it processed events through a sequence, even when the range contained no matching records. Keep these signals separate:
 

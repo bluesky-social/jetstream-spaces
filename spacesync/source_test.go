@@ -523,7 +523,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	if err != nil || !deleted {
 		t.Fatalf("accepted deletion flag was not durable before producer release: %v", err)
 	}
-	response, err := http.Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2")
+	response, err := http.Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +574,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	if err := m.receipt(sourceReceipt{Space: ref, Repo: did}); err != nil {
 		t.Fatal(err)
 	}
-	response, err = http.Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.listSegments?protocolVersion=2")
+	response, err = http.Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
 	if err != nil {
 		t.Fatal(err)
 	}
