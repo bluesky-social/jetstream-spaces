@@ -47,7 +47,9 @@ ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
 Authorize(context.Context, appclient.AuthorizationRequest, func(appclient.Authorization) error) error
 ```
 
-`ListManagedSpaces` returns a consistent snapshot of the catalogue. The package sorts a copy, validates the space references, and creates a revision and page cursors. The backend does not supply a notification identity because the daemon derives and owns that identity.
+`ListManagedSpaces` returns a consistent snapshot of the catalogue. The package calls the backend once per traversal, sorts a copy, validates the space references, and creates a revision and page cursors. It serves all pages from that retained snapshot, even if catalogue membership changes during the traversal. The next traversal reads current membership.
+
+The Go client retains at most one catalogue snapshot per connection. Completion, a new traversal, disconnect, or one minute without valid page requests releases that snapshot. Rejected requests do not extend its lifetime. A retired cursor returns `InvalidRequest`, so the daemon can restart pagination. Authorization requests still check current membership and grants under the app's policy guard. The backend does not supply a notification identity because the daemon derives and owns that identity.
 
 `Authorize` selects a saved grant for the requested managed space and honors `ExcludeGrantIDs` for the current credential-acquisition attempt only. Before obtaining a fresh delegation, check that the actual granted scope covers whole-space reads. A confidential OAuth client must also supply a fresh `ClientAttestation`.
 

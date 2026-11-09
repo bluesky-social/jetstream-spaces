@@ -175,7 +175,7 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 	connected := make(chan appwire.Caller, 1)
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- appwire.Run(ctx, server.URL, appBrokerTestSecret, handler, func(caller appwire.Caller) { connected <- caller })
+		runDone <- appwire.Run(ctx, server.URL, appBrokerTestSecret, handler, func(caller appwire.Caller) func() { connected <- caller; return nil })
 	}()
 	var app appwire.Caller
 	select {
@@ -258,7 +258,7 @@ func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
 	connected := make(chan appwire.Caller, 4)
 	done := make(chan error, 1)
 	go func() {
-		done <- appwire.Run(ctx, server.URL, appBrokerTestSecret, nil, func(caller appwire.Caller) { connected <- caller })
+		done <- appwire.Run(ctx, server.URL, appBrokerTestSecret, nil, func(caller appwire.Caller) func() { connected <- caller; return nil })
 	}()
 	var first appwire.Caller
 	select {

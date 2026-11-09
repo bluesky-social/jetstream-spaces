@@ -2,22 +2,110 @@ package appclient
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
 )
 
-const catalogueResponseLimit = 4 << 20
+const (
+	catalogueResponseLimit = 4 << 20
+	catalogueSnapshotTTL   = time.Minute
+)
 
 type catalogueCursor struct {
+	Snapshot string `json:"s"`
 	Revision string `json:"r"`
 	After    string `json:"a"`
+}
+
+type catalogueSnapshot struct {
+	id       string
+	revision string
+	spaces   []string
+}
+
+// cataloguePages retains at most one traversal. The gate bounds expensive
+// catalogue loads without queuing handlers behind another catalogue operation.
+type cataloguePages struct {
+	gate chan struct{}
+	mu   sync.Mutex
+
+	snapshot   *catalogueSnapshot
+	generation uint64
+	expires    time.Time
+	timer      *time.Timer
+}
+
+func (c *cataloguePages) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearLocked()
+}
+
+func (c *cataloguePages) discard(snapshotID string, generation uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.snapshot != nil && c.snapshot.id == snapshotID && c.generation == generation {
+		c.clearLocked()
+	}
+}
+
+func (c *cataloguePages) clearLocked() {
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.snapshot = nil
+	c.expires = time.Time{}
+}
+
+func (c *cataloguePages) retainLocked(snapshot *catalogueSnapshot) uint64 {
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+	c.snapshot = snapshot
+	c.generation++
+	generation := c.generation
+	c.expires = time.Now().Add(catalogueSnapshotTTL)
+	// Stopped timer callbacks must not retain the full catalogue.
+	snapshotID := snapshot.id
+	c.timer = time.AfterFunc(catalogueSnapshotTTL, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// A previous timer can already be running when a page renews the expiry.
+		if c.snapshot != nil && c.snapshot.id == snapshotID && c.generation == generation {
+			c.clearLocked()
+		}
+	})
+	return generation
+}
+
+// resume validates a continuation and renews its snapshot in the same critical
+// section. Expiry cannot clear a snapshot between admission and renewal.
+func (c *cataloguePages) resume(cursor catalogueCursor) (*catalogueSnapshot, int, uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.snapshot != nil && !time.Now().Before(c.expires) {
+		c.clearLocked()
+	}
+	snapshot := c.snapshot
+	if snapshot == nil || cursor.Snapshot != snapshot.id || cursor.Revision != snapshot.revision {
+		return nil, 0, 0
+	}
+	index, found := slices.BinarySearch(snapshot.spaces, cursor.After)
+	if !found || index+1 == len(snapshot.spaces) {
+		return nil, 0, 0
+	}
+	return snapshot, index + 1, c.retainLocked(snapshot)
 }
 
 func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, respond func(any) error) error {
@@ -46,14 +134,87 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 	if limit < 1 || limit > 1000 {
 		return invalid
 	}
+	select {
+	case s.catalogue.gate <- struct{}{}:
+	default:
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	release := sync.OnceFunc(func() { <-s.catalogue.gate })
+	defer release()
+	if ctx.Err() != nil {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	var snapshot *catalogueSnapshot
+	var generation uint64
+	start := 0
+	if input.Cursor == nil {
+		// Starting a new traversal retires the previous one, even when its
+		// membership hash is unchanged. Cursors belong to one traversal only.
+		s.catalogue.clear()
+		var err error
+		snapshot, err = s.loadCatalogue(ctx)
+		if err != nil {
+			return err
+		}
+	} else {
+		if len(*input.Cursor) > 8192 {
+			return invalid
+		}
+		var cursor catalogueCursor
+		decoded, err := base64.RawURLEncoding.DecodeString(*input.Cursor)
+		if err != nil || appwire.Decode(decoded, &cursor) != nil || cursor.Snapshot == "" || cursor.After == "" {
+			return invalid
+		}
+		snapshot, start, generation = s.catalogue.resume(cursor)
+		if snapshot == nil {
+			return invalid
+		}
+	}
+	end := min(start+limit, len(snapshot.spaces))
+	out := protocol.ListManagedSpacesResult{Spaces: snapshot.spaces[start:end], Revision: snapshot.revision}
+	if end < len(snapshot.spaces) {
+		encoded, _ := json.Marshal(catalogueCursor{Snapshot: snapshot.id, Revision: snapshot.revision, After: snapshot.spaces[end-1]})
+		cursor := base64.RawURLEncoding.EncodeToString(encoded)
+		out.Cursor = &cursor
+	}
+	body, err := json.Marshal(out)
+	if err != nil || len(body) > catalogueResponseLimit {
+		s.catalogue.clear()
+		return internal
+	}
+	if ctx.Err() != nil {
+		s.catalogue.clear()
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	if out.Cursor == nil {
+		s.catalogue.clear()
+	} else if input.Cursor == nil {
+		s.catalogue.mu.Lock()
+		generation = s.catalogue.retainLocked(snapshot)
+		s.catalogue.mu.Unlock()
+	}
+	// The daemon can request its next page as soon as it reads this reply,
+	// before respond returns. Publish the page state and admit that next call.
+	// Keep only the ID across the write so replaced snapshots can be collected.
+	snapshotID := snapshot.id
+	release()
+	if err := respond(json.RawMessage(body)); err != nil {
+		s.catalogue.discard(snapshotID, generation)
+		return err
+	}
+	return nil
+}
+
+func (s *Client) loadCatalogue(ctx context.Context) (*catalogueSnapshot, error) {
+	internal := &protocol.Error{Code: protocol.CodeInternalServerError}
 	managed, err := s.backend.ListManagedSpaces(ctx)
 	if err != nil {
-		return internal
+		return nil, internal
 	}
 	all := make([]string, len(managed))
 	for i, ref := range managed {
 		if _, err := syntax.ParseSpaceRef(ref.String()); err != nil {
-			return internal
+			return nil, internal
 		}
 		all[i] = ref.String()
 	}
@@ -61,38 +222,10 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 	hash := sha256.New()
 	for i, ref := range all {
 		if i > 0 && all[i-1] == ref {
-			return internal
+			return nil, internal
 		}
 		_, _ = hash.Write([]byte{0})
 		_, _ = hash.Write([]byte(ref))
 	}
-	revision := hex.EncodeToString(hash.Sum(nil))
-	start := 0
-	if input.Cursor != nil {
-		if len(*input.Cursor) > 8192 {
-			return invalid
-		}
-		var cursor catalogueCursor
-		decoded, err := base64.RawURLEncoding.DecodeString(*input.Cursor)
-		if err != nil || appwire.Decode(decoded, &cursor) != nil || cursor.Revision != revision || cursor.After == "" {
-			return invalid
-		}
-		index, found := slices.BinarySearch(all, cursor.After)
-		if !found || index+1 == len(all) {
-			return invalid
-		}
-		start = index + 1
-	}
-	end := min(start+limit, len(all))
-	out := protocol.ListManagedSpacesResult{Spaces: all[start:end], Revision: revision}
-	if end < len(all) {
-		encoded, _ := json.Marshal(catalogueCursor{Revision: revision, After: all[end-1]})
-		cursor := base64.RawURLEncoding.EncodeToString(encoded)
-		out.Cursor = &cursor
-	}
-	body, err := json.Marshal(out)
-	if err != nil || len(body) > catalogueResponseLimit {
-		return internal
-	}
-	return respond(json.RawMessage(body))
+	return &catalogueSnapshot{id: rand.Text(), revision: hex.EncodeToString(hash.Sum(nil)), spaces: all}, nil
 }

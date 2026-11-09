@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -24,10 +25,16 @@ func mustRef(raw string) syntax.SpaceRef {
 type memoryBackend struct {
 	spaces    []syntax.SpaceRef
 	listErr   error
+	list      func(context.Context) ([]syntax.SpaceRef, error)
+	listCalls atomic.Int64
 	authorize func(context.Context, AuthorizationRequest, func(Authorization) error) error
 }
 
-func (b *memoryBackend) ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error) {
+func (b *memoryBackend) ListManagedSpaces(ctx context.Context) ([]syntax.SpaceRef, error) {
+	b.listCalls.Add(1)
+	if b.list != nil {
+		return b.list(ctx)
+	}
 	return b.spaces, b.listErr
 }
 func (b *memoryBackend) Authorize(ctx context.Context, request AuthorizationRequest, respond func(Authorization) error) error {

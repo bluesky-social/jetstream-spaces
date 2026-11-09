@@ -12,7 +12,11 @@
 //
 // Backend.ListManagedSpaces returns a consistent immutable snapshot of unique
 // valid space references. The client sorts its own copy, computes a revision,
-// and returns bounded pages. A changed snapshot invalidates an older cursor.
+// and returns bounded pages. It calls the backend once per traversal and retains
+// at most one snapshot. Pages keep that snapshot even if membership changes.
+// Completion, a new traversal, disconnect, or one minute without valid page
+// requests releases the snapshot. Rejected requests do not extend its lifetime.
+// A retired cursor returns InvalidRequest.
 // The notification service identity belongs to the daemon, not this catalogue.
 //
 // Backend.Authorize must use an eligible saved consent and fresh delegation

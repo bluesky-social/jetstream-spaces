@@ -14,7 +14,9 @@ import (
 // Run connects to the private broker and reconnects after a disconnect. The
 // root URL uses HTTP or HTTPS. The client adds Path and uses WebSocket traffic.
 // onConnect must return promptly. Its Caller belongs only to that connection.
-func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect func(Caller)) error {
+// Its optional returned cleanup runs after the connection's handlers stop and
+// before the next connection is created.
+func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect func(Caller) func()) error {
 	root, err := localnet.LocalRootURL(rootURL)
 	if err != nil {
 		return errors.New("appwire: invalid private broker root URL")
@@ -49,10 +51,14 @@ func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect
 				started := time.Now()
 				connection := NewPeer(ctx, conn, handler)
 				connection.Start()
+				var cleanup func()
 				if onConnect != nil {
-					onConnect(connection)
+					cleanup = onConnect(connection)
 				}
 				<-connection.done
+				if cleanup != nil {
+					cleanup()
+				}
 				if time.Since(started) >= protocol.PingInterval {
 					delay = 250 * time.Millisecond
 				}

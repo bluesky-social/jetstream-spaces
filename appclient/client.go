@@ -18,7 +18,9 @@ const requestTimeout = protocol.RequestTimeout
 // concurrent calls and context cancellation.
 type Backend interface {
 	// ListManagedSpaces returns a consistent, immutable snapshot of unique valid
-	// references. Client sorts a copy and handles pagination; nil means empty.
+	// references. Client calls it once per traversal and pages through a sorted
+	// copy. The snapshot stays fixed until traversal completion or expiry.
+	// A nil result means empty. Authorize must check current membership separately.
 	ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error)
 	// Authorize selects a current unexcluded grant whose actual scope allows
 	// whole-space reads, then obtains fresh proofs. Capture consent ID and version
@@ -73,6 +75,7 @@ type Client struct {
 	mu           sync.Mutex
 	running      bool
 	caller       appwire.Caller
+	catalogue    cataloguePages
 }
 
 // New validates configuration without making network requests.
@@ -87,7 +90,10 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, errors.New("appclient: invalid private sync URL")
 	}
-	return &Client{syncURL: root.String(), brokerSecret: cfg.BrokerSecret, backend: cfg.Backend}, nil
+	return &Client{
+		syncURL: root.String(), brokerSecret: cfg.BrokerSecret, backend: cfg.Backend,
+		catalogue: cataloguePages{gate: make(chan struct{}, 1)},
+	}, nil
 }
 
 // Run reconnects until ctx ends. Requests are never replayed across sessions.
@@ -99,8 +105,19 @@ func (s *Client) Run(ctx context.Context) error {
 	}
 	s.running = true
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.running = false; s.caller = nil; s.mu.Unlock() }()
-	return appwire.Run(ctx, s.syncURL, s.brokerSecret, s.handleRequest, func(c appwire.Caller) { s.mu.Lock(); s.caller = c; s.mu.Unlock() })
+	defer func() {
+		s.catalogue.clear()
+		s.mu.Lock()
+		s.running = false
+		s.caller = nil
+		s.mu.Unlock()
+	}()
+	return appwire.Run(ctx, s.syncURL, s.brokerSecret, s.handleRequest, func(c appwire.Caller) func() {
+		s.mu.Lock()
+		s.caller = c
+		s.mu.Unlock()
+		return s.catalogue.clear
+	})
 }
 
 // NotifySpaceAvailable sends a durable hint; it does not grant membership.
