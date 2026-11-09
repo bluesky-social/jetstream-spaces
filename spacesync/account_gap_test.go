@@ -104,7 +104,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	}
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			http.NotFound(w, r)
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			if r.URL.Query().Get("cursor") == "5" {

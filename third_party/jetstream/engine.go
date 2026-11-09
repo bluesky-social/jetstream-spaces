@@ -4,37 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
-
-	"github.com/bluesky-social/gttp"
-	"github.com/jcalabro/atmos/xrpc"
-	"github.com/jcalabro/gt"
 )
 
 // newEngine resolves the transport dependencies and builds the replay engine.
 func newEngine(host string, cfg config) engine {
-	negotiationXRPC := newXRPCClient(host, cfg, xrpc.ATProtoOpts(30*time.Second))
-	bulkXRPC := newXRPCClient(host, cfg, xrpc.BulkDownloadOpts())
-	if cfg.hasAPIKey {
-		// AccessJwt is atmos's opaque bearer-header transport seam. API keys
-		// are not parsed as JWTs and have no refresh/session semantics.
-		negotiationXRPC.SetAuth(&xrpc.AuthInfo{AccessJwt: cfg.apiKey})
-		bulkXRPC.SetAuth(&xrpc.AuthInfo{AccessJwt: cfg.apiKey})
-	}
-	// Public dictionary fetches share the negotiation transport and retry policy
-	// without sharing its bearer-auth state.
-	publicXRPC := &xrpc.Client{
-		Host:       negotiationXRPC.Host,
-		HTTPClient: negotiationXRPC.HTTPClient,
-		UserAgent:  negotiationXRPC.UserAgent,
-		Retry:      negotiationXRPC.Retry,
-	}
-
 	ec := engineConfig{
-		Host:               host,
-		Endpoints:          cfg.Endpoints,
-		NegotiateProtocol:  true,
-		LegacyLiveFallback: cfg.legacyLiveFallback,
+		Provider: cfg.providerFactory(host, cfg),
 		Request: planRequest{
 			Kinds:        cfg.kinds,
 			DIDs:         cfg.dids,
@@ -43,20 +18,12 @@ func newEngine(host string, cfg config) engine {
 			HasBeforeSeq: cfg.hasBeforeSeq,
 			BeforeSeq:    cfg.beforeSeq,
 		},
-		Backfill:       cfg.backfillRequested(),
-		BackfillOnly:   cfg.snapshotOnly,
-		LiveCursor:     cfg.liveCursor,
-		Progress:       cfg.progress,
-		BatchSize:      cfg.batchSize,
-		Concurrency:    cfg.downloadConc,
-		SegmentStripes: cfg.segmentStripes,
-		XRPC:           negotiationXRPC,
-		BulkXRPC:       bulkXRPC,
-		PublicXRPC:     publicXRPC,
-		// Route the live-tail websocket upgrade through the caller's HTTP
-		// client too (WithHTTPClient), so an in-process transport reaches the
-		// live cutover, not just the unary XRPC downloads.
-		LiveHTTPClient:   cfg.httpClient,
+		Backfill:         cfg.backfillRequested(),
+		BackfillOnly:     cfg.snapshotOnly,
+		LiveCursor:       cfg.liveCursor,
+		Progress:         cfg.progress,
+		BatchSize:        cfg.batchSize,
+		Concurrency:      cfg.downloadConc,
 		Logger:           cfg.logger,
 		RawRecords:       cfg.rawRecords,
 		RawRecordsCopied: cfg.rawRecordsCopied,
@@ -64,25 +31,6 @@ func newEngine(host string, cfg config) engine {
 		ZstdCompression:  cfg.zstdCompression,
 	}
 	return newReplayEngine(ec)
-}
-
-// newXRPCClient builds an xrpc.Client for host. When the caller supplied an
-// HTTP client (WithHTTPClient) it overrides both workloads; otherwise each
-// workload gets its own gttp client tuned by opts (short timeouts for XRPC
-// negotiation, bulk-transfer tuning for downloads — design note §5.1).
-func newXRPCClient(host string, cfg config, opts []gttp.Option) *xrpc.Client {
-	c := &xrpc.Client{Host: host}
-	// Retry policy is orthogonal to transport: apply the caller's attempt
-	// cap whether or not they also supplied a custom HTTP client.
-	if cfg.maxDownloadAttempts > 0 {
-		c.Retry = gt.Some(xrpc.RetryPolicy{MaxAttempts: gt.Some(cfg.maxDownloadAttempts)})
-	}
-	if cfg.httpClient != nil {
-		c.HTTPClient = gt.Some(cfg.httpClient)
-		return c
-	}
-	c.HTTPClient = gt.Some(gttp.New(opts...))
-	return c
 }
 
 // driveRun runs the engine with the caller's emit/error closures and backfill

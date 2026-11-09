@@ -6,6 +6,10 @@ Spaces serves `subscribeEvents`, `planSnapshot`, `listSegments`, `getSegment`, `
 
 Spaces fixes logical `protocolVersion=2` and validates artifact formats 1 and 2 without public or legacy fallback. Shared request and event payloads retain their existing fields. Event `$type` identifiers stay `network.bsky.jetstream.subscribeEvents#...`. Framing, dictionary compression, ordered progress, cursor semantics, and archive identity remain unchanged. Shared code does not merge public and Spaces storage or trust boundaries.
 
+The Go client constructs one private provider through `Subscribe`. The default provider uses the fixed, unversioned public contract without capability discovery. `WithSpaces()` selects a different factory during construction. Its provider sends the required `protocolVersion=2` field. The shared replay engine has no endpoint-family or logical-version selection. Both providers use the same download pipeline, codecs, batches, and cursor machinery.
+
+The public error identities remain unchanged. `errors.Is` matches `ErrFatal` and `ErrLiveCursorTooOld`, while `errors.As` finds `*CursorTooOldError` and underlying HTTP/network errors. Malformed live messages report their original cause and prevent later progress certification without closing the connection. Unknown frames also prevent later progress certification. Dictionary failures fall back to uncompressed messages through shared consumer policy, not provider negotiation.
+
 # 1. Executive Summary
 
 Jetstream v2 is full network archive and live streaming service for atproto. It is an open-source product that allows us and other atproto builders to quickly and easily gather all data on the network in order to build novel products, perform network analysis, etc.

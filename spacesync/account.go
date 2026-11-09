@@ -113,7 +113,7 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 		m.mu.Lock()
 		resume := m.accountReplayCursor
 		m.mu.Unlock()
-		client, err := jetstream.Subscribe(m.opts.PublicJetstreamURL, jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithLiveCursor(resume), jetstream.WithLegacyLiveFallback(), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(m.opts.AllowLoopback)))
+		client, err := jetstream.Subscribe(m.opts.PublicJetstreamURL, jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithLiveCursor(resume), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(m.opts.AllowLoopback)))
 		if err != nil {
 			m.accountFailure(err)
 			return

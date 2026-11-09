@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +44,7 @@ func TestLiveConsumerZstd_DecodesBinaryFrames(t *testing.T) {
 	)
 	dial := capturingDialer(&urls, &mu, conn)
 
-	events, errs := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true, zstdDict: dict}, 2)
+	events, errs := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true, zstdDict: dict}, 2)
 	require.Empty(t, errs)
 	require.Equal(t, []uint64{1, 2}, seqs(events))
 
@@ -61,18 +63,30 @@ func TestLiveConsumerZstd_MalformedFrameSurfacesAndContinues(t *testing.T) {
 	dict := buildKPDict(t, 424243)
 	enc, err := zstd.NewWriter(nil, zstd.WithEncoderDict(dict), zstd.WithEncoderConcurrency(1))
 	require.NoError(t, err)
+	defer func() { _ = enc.Close() }()
 	good := enc.EncodeAll(liveCommitFrame(t, 1, "did:plc:a", "create", "c", "r1", true), nil)
+	progress := enc.EncodeAll([]byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":10,"caughtUp":true}}`), nil)
 
 	conn := &scriptedConn{steps: []readStep{
 		{data: []byte("not zstd at all"), msgType: websocket.MessageBinary},
+		{data: progress, msgType: websocket.MessageBinary},
 		{data: good, msgType: websocket.MessageBinary},
 	}}
-	dial, _ := scriptedDialer(conn)
-
-	events, errs := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true, zstdDict: dict}, 1)
+	dial, dials := scriptedDialer(conn)
+	var controls, blocked int
+	events, errs := runConsumer(t, liveConfig{
+		provider: testLiveProvider(dial), fromTip: true, zstdDict: dict, progress: true,
+		emitProgress:  func(uint64, bool) bool { controls++; return true },
+		blockProgress: func() { blocked++ },
+	}, 1)
 	require.Equal(t, []uint64{1}, seqs(events), "the good frame after the bad one must still deliver")
 	require.NotEmpty(t, errs, "the malformed frame must surface as an error")
 	require.Contains(t, errs[0].Error(), "zstd frame decode")
+	require.Equal(t, 1, *dials)
+	require.Equal(t, 1, blocked)
+	require.Zero(t, controls, "a corrupt compressed frame must block later coverage")
+	var classified *frameError
+	require.False(t, errors.As(errs[0], &classified), "the consumer reports the underlying cause")
 }
 
 // TestLiveConsumerZstd_InvalidDictFallsBackUncompressed pins the documented
@@ -90,7 +104,7 @@ func TestLiveConsumerZstd_InvalidDictFallsBackUncompressed(t *testing.T) {
 	)
 	dial := capturingDialer(&urls, &mu, conn)
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true, zstdDict: []byte("junk")}, 1)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true, zstdDict: []byte("junk")}, 1)
 	require.Equal(t, []uint64{1}, seqs(events))
 
 	mu.Lock()
@@ -132,7 +146,7 @@ func TestLiveConsumerZstd_DictRotationRefetches(t *testing.T) {
 	}
 
 	events, errs := runConsumer(t, liveConfig{
-		host: "https://h", dial: dial, fromTip: true, zstdDict: oldDict,
+		provider: testLiveProvider(dial), fromTip: true, zstdDict: oldDict,
 		refetchDict: func(context.Context) []byte { return newDict },
 	}, 1)
 	require.Equal(t, []uint64{1}, seqs(events), "the rotated-dictionary frame must decode after refetch")
@@ -171,7 +185,7 @@ func TestLiveConsumerZstd_DictRejectedFallsBackUncompressed(t *testing.T) {
 		return conn, nil
 	}
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true, zstdDict: dict}, 1)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true, zstdDict: dict}, 1)
 	require.Equal(t, []uint64{1}, seqs(events), "the tail must keep flowing uncompressed")
 
 	mu.Lock()
@@ -206,12 +220,79 @@ func TestLiveConsumerZstd_DecodeBoundedByReadLimit(t *testing.T) {
 	dial, _ := scriptedDialer(conn)
 
 	events, errs := runConsumer(t, liveConfig{
-		host: "https://h", dial: dial, fromTip: true, zstdDict: dict,
-		readLimit: 64 << 10, // decoded frames must fit 64 KiB
+		provider: liveTestProvider{transport: liveTransport{
+			host: "https://h", path: "/xrpc/network.bsky.jetstream.subscribeEvents", dial: dial,
+			readLimit: 64 << 10,
+		}}, fromTip: true, zstdDict: dict,
 	}, 1)
 	require.Equal(t, []uint64{1}, seqs(events), "the good frame after the bomb must still deliver")
 	require.NotEmpty(t, errs, "the oversize decode must surface as an error")
 	require.Contains(t, errs[0].Error(), "zstd frame decode")
+}
+
+func TestLiveTransportRejectsUnusableDictionaryBeforeDial(t *testing.T) {
+	t.Parallel()
+	valid := buildKPDict(t, 424270)
+	for _, blob := range [][]byte{[]byte("junk"), valid[:8]} {
+		var dials int
+		transport := liveTransport{host: "https://h", path: "/live",
+			dial: func(context.Context, string) (wsConn, error) {
+				dials++
+				return &scriptedConn{}, nil
+			}}
+		stream, err := transport.SubscribeEvents(context.Background(), subscribeRequest{ZstdDictionary: blob})
+		require.Nil(t, stream)
+		require.ErrorIs(t, err, errInvalidDictionary)
+		require.Zero(t, dials, "a provider must reject an unusable dictionary rather than silently downgrade")
+	}
+}
+
+func TestLiveConsumerZstdRejectsRepeatedDictionaryIDs(t *testing.T) {
+	t.Parallel()
+	oldDict := buildKPDict(t, 424271)
+	newDict := buildKPDict(t, 424272)
+	for _, tc := range []struct {
+		name         string
+		replacements [][]byte
+		wantIDs      []string
+	}{
+		{name: "same ID", replacements: [][]byte{oldDict}, wantIDs: []string{"424271", ""}},
+		{name: "unparseable replacement", replacements: [][]byte{[]byte("junk")}, wantIDs: []string{"424271", ""}},
+		{name: "unusable decoder", replacements: [][]byte{newDict[:8]}, wantIDs: []string{"424271", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ids []string
+			var refetches int
+			conn := &scriptedConn{steps: []readStep{{data: liveAccountFrame(1, "did:plc:a", true, "")}}}
+			dial := func(_ context.Context, rawURL string) (wsConn, error) {
+				parsed, err := url.Parse(rawURL)
+				require.NoError(t, err)
+				id := parsed.Query().Get("zstdDictionary")
+				ids = append(ids, id)
+				if id != "" {
+					return nil, errLiveDictRejected
+				}
+				return conn, nil
+			}
+			events, errs := runConsumer(t, liveConfig{
+				provider: testLiveProvider(dial), zstdDict: oldDict,
+				refetchDict: func(context.Context) []byte {
+					i := refetches
+					refetches++
+					if i < len(tc.replacements) {
+						return tc.replacements[i]
+					}
+					return nil
+				},
+			}, 1)
+			require.Equal(t, []uint64{1}, seqs(events))
+			require.Equal(t, tc.wantIDs, ids)
+			require.Equal(t, len(tc.replacements), refetches)
+			for _, err := range errs {
+				require.True(t, errors.Is(err, errLiveDictRejected), "only actual rejected upgrades reach the caller")
+			}
+		})
+	}
 }
 
 var kpDictTemplate struct {

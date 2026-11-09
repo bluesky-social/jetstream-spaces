@@ -6,7 +6,6 @@ import (
 	"math"
 
 	"github.com/bluesky-social/jetstream/api/jetstream"
-	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/jcalabro/atmos/xrpc"
 )
 
@@ -96,17 +95,11 @@ type planRequest struct {
 	BeforeSeq    uint64
 }
 
-// planner negotiates snapshot plans with a Jetstream server over XRPC.
+// planner issues snapshot requests for one fixed provider contract.
 type planner struct {
-	xc              *xrpc.Client
-	endpoints       endpoint.Family
-	protocolVersion int
-	formats         uint8
-}
-
-// newPlanner returns a planner that issues planSnapshot calls on xc.
-func newPlanner(xc *xrpc.Client) *planner {
-	return &planner{xc: xc}
+	xc     *xrpc.Client
+	nsid   string
+	scoped bool
 }
 
 // archivePlan calls the selected planSnapshot endpoint and converts the response
@@ -124,11 +117,11 @@ func (p *planner) archivePlan(ctx context.Context, req planRequest) (*archivePla
 		return nil, fmt.Errorf("jetstream: beforeSeq %d exceeds int64 max", req.BeforeSeq)
 	}
 	in := planInput(req)
-	if p.protocolVersion > 0 {
-		in.ProtocolVersion = optInt64(uint64(p.protocolVersion))
+	if p.scoped {
+		in.ProtocolVersion = optInt64(2)
 	}
 	var out checkedPlanOutput
-	if err := p.xc.Procedure(ctx, p.endpoints.NSID(endpoint.PlanSnapshot), in, &out); err != nil {
+	if err := p.xc.Procedure(ctx, p.nsid, in, &out); err != nil {
 		return nil, fmt.Errorf("jetstream: planSnapshot: %w", err)
 	}
 	plan, err := planFromOutput(&out.JetstreamPlanSnapshot_Output)
@@ -136,11 +129,8 @@ func (p *planner) archivePlan(ctx context.Context, req planRequest) (*archivePla
 		return nil, err
 	}
 	for _, entry := range plan.Entries {
-		if p.formats != 0 && p.formats&(1<<entry.FormatVersion) == 0 {
+		if entry.FormatVersion > 1 && !p.scoped {
 			return nil, fmt.Errorf("jetstream: planned unsupported formatVersion %d", entry.FormatVersion)
-		}
-		if p.protocolVersion < 2 && entry.FormatVersion > 1 {
-			return nil, fmt.Errorf("jetstream: formatVersion=2 plan requires protocolVersion=2")
 		}
 	}
 	return plan, nil

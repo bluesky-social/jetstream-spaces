@@ -4,8 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
-
-	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 // Option configures a Client. Options are applied in order by Subscribe.
@@ -14,21 +12,20 @@ type Option func(*config)
 // config is the resolved, validated client configuration. It is private:
 // callers build it exclusively through Option values.
 type config struct {
-	Endpoints          endpoint.Family
-	kinds              []Kind
-	collections        []string
-	dids               []string
-	hasAfterSeq        bool
-	afterSeq           uint64
-	hasBeforeSeq       bool
-	beforeSeq          uint64
-	snapshotOnly       bool
-	progress           bool
-	liveCursor         uint64
-	legacyLiveFallback bool
-	batchSize          int
-	downloadConc       int
-	segmentStripes     int
+	providerFactory providerFactory
+	kinds           []Kind
+	collections     []string
+	dids            []string
+	hasAfterSeq     bool
+	afterSeq        uint64
+	hasBeforeSeq    bool
+	beforeSeq       uint64
+	snapshotOnly    bool
+	progress        bool
+	liveCursor      uint64
+	batchSize       int
+	downloadConc    int
+	segmentStripes  int
 	// apiKey and hasAPIKey are constructor-only bearer-secret material. The
 	// explicit bit distinguishes an omitted key from WithAPIKey("").
 	apiKey    string
@@ -91,6 +88,7 @@ func defaultDownloadConc() int {
 
 func defaultConfig() config {
 	return config{
+		providerFactory: newPublicProvider,
 		batchSize:       defaultBatchSize,
 		downloadConc:    defaultDownloadConc(),
 		zstdCompression: true,
@@ -101,6 +99,10 @@ func defaultConfig() config {
 // replay (any seq bound) versus a pure live tail.
 func (c *config) backfillRequested() bool {
 	return c.hasAfterSeq || c.hasBeforeSeq
+}
+
+func (c config) recordMode() recordDecodeMode {
+	return recordDecodeMode{raw: c.rawRecords, copyCBOR: c.rawRecordsCopied, wantCIDs: c.rawRecordCIDs}
 }
 
 // WithKinds restricts delivery to the selected event kinds. Empty or unset
@@ -201,18 +203,10 @@ func WithLiveCursor(seq uint64) Option {
 	}
 }
 
-// WithSpaces selects the Spaces API and its required protocol version 2.
-// It does not discover capabilities or fall back to public Jetstream endpoints.
+// WithSpaces selects the Spaces provider factory during client construction.
+// The provider uses the fixed Spaces contract without discovery or fallback.
 func WithSpaces() Option {
-	return func(c *config) { c.Endpoints = endpoint.Spaces }
-}
-
-// WithLegacyLiveFallback permits a known pre-capabilities public XRPC stream
-// to return an unstructured 404 for getCapabilities. The canonical live upgrade
-// must still succeed; authentication errors and named generic 404s remain fatal.
-// This option is live-only and does not weaken archive or aggregate negotiation.
-func WithLegacyLiveFallback() Option {
-	return func(c *config) { c.legacyLiveFallback = true }
+	return func(c *config) { c.providerFactory = newSpacesProvider }
 }
 
 // WithBatchSize sets the maximum number of events returned in a single Batch.

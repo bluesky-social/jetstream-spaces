@@ -22,6 +22,10 @@ Paths below describe public Jetstream by default. Go consumers select Spaces wit
 
 Spaces fixes logical `protocolVersion=2` without `getCapabilities` discovery. It does not fall back to public routes or legacy `/subscribe`. Protocol headers, format 1/2 checks, dictionary negotiation, `xrpc.v1.json` framing, progress acknowledgments, and archive-to-live cursor rules still apply. Event payload `$type` identifiers remain `network.bsky.jetstream.subscribeEvents#...`. Route selection does not change archive identity or make cursors portable across archives.
 
+The Go client constructs one private `dataProvider` through `Subscribe`. `WithSpaces()` selects the factory during option processing only. The default public provider uses the fixed unversioned public contract without capability discovery. No shared engine, downloader, or live consumer selects a logical protocol version. Providers capture transport and record-decode configuration at construction and support concurrent planning and downloads.
+
+`provider.go` defines planning, segment/block downloads, dictionary retrieval, and event subscription. Providers do not expose capabilities, preparation, endpoint getters, or version selectors. Each returned stream owns its socket and decoder. Subscription success means that the connection is established and passes the progress acknowledgment and read-limit checks. `Read` honors its own context. Repeated or concurrent `Close` calls release resources and unblock a pending read. Streams do not reconnect internally.
+
 
 ## The shape of the problem
 
@@ -168,11 +172,11 @@ websocket once with `?cursor=max(S, lastProcessedSeq)`.
 
 ## Phase 4: the live tail and its failure modes
 
-`liveConsumer` (`live.go`) runs dial → read → decode → dedup
-→ emit, reconnecting on error with exponential backoff (250ms → 30s,
-progress resets it).
+The shared `liveConsumer` (`live.go`) requests a provider stream, handles decoded
+events and controls, removes duplicates, and reconnects on transport errors.
+Reconnect backoff starts at 250ms and grows to 30s. Delivered events reset it.
 
-**Wire and framing** (`subscribeURL`, `dialWebsocket`, `livedecode.go`):
+**Wire and framing** (`provider_live.go`, `livedecode.go`):
 the dial offers `xrpc.v1.json` via `Sec-WebSocket-Protocol` and verifies
 the echo (RFC 6455 §4.1: a non-offered selection fails the connection; an
 empty echo is the lexicon-default fallback — identical framing). Frames
@@ -254,12 +258,13 @@ dial deliberately doesn't offer it — see the measured rationale in
 4. **Rotation recovery**: a server retrain+redeploy changes the current
    dictionary ID; the connected client's next reconnect is refused with a
    400 whose envelope names `UnknownZstdDictionary` (drift pinned by
-   `TestDialWebsocketMatchesServerDictRejected`). The consumer maps it to
+   `TestLiveSubscriptionHTTPErrorChains`). The consumer maps it to
    `errLiveDictRejected` and recovers in-place (`refreshDict`): refetch the
-   current dictionary, swap the decoder, reconnect compressed. If the
-   refetch fails — or returns the very ID just rejected (mixed-version
-   fleet behind a load balancer) — it sheds the opt-in and continues
-   uncompressed for the consumer's lifetime.
+   current dictionary and compare its embedded ID with the rejected ID.
+   A different ID is supplied to the next provider subscription. The provider
+   constructs the decoder and never silently changes compression mode.
+   A refetch failure, unusable dictionary, or unchanged ID selects uncompressed
+   messages through shared consumer policy.
 5. **Degradation is never fatal**: dictionary fetch failure at startup,
    parse failure, or rotation-refetch failure all degrade to an
    uncompressed tail with a logged warning. Compression is an optimization;
@@ -316,6 +321,10 @@ is the legacy `/subscribe` endpoint, which uses a different dictionary.
   scope), `WithMaxDownloadAttempts`.
 - `Client.Stats()` — replay progress (pages, pinned sealed tip, planned
   through, residual gap) for sustained-ingest observability.
+
+Both providers use the same declarations in `errors.go`. Existing `errors.Is` checks for `ErrFatal` and `ErrLiveCursorTooOld` remain valid. `errors.As` finds `*CursorTooOldError`, underlying `*xrpc.Error` values, and network/WebSocket errors. HTTP error names, status codes, and host attribution remain available. The reconnect notification retains `jetstream: live tail reconnecting: `.
+
+A private `frameError` marks one consumed malformed or undecompressible message. The consumer reports its original cause, blocks later coverage, and keeps reading the same connection. An unknown skipped frame also blocks coverage. Terminal protocol errors do not use `frameError`. A `permanentError` prevents retrying the same request, but does not turn every individual artifact failure into `ErrFatal`. Typed record `DecodeErr` remains separate from stream errors.
 
 ## Event shape
 

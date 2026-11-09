@@ -22,6 +22,10 @@ The local patch set extends the shared schemas, standard client, and segment cod
 
 `archive` exposes the existing process runtime/orchestrator and synced producer boundary for Indigo's authenticated Spaces source. Spaces writes format 2, while format 1 public archives remain readable. Unsupported space filters, old contracts, and unknown fields fail explicitly. Shared code and payloads do not merge storage or trust boundaries. No aggregate API-key layer, per-space endpoint, or separate client wrapper is added.
 
+`Subscribe` constructs one private provider and passes it to the shared replay engine. The default provider uses the fixed public contract without capability discovery. `WithSpaces()` selects the Spaces provider factory only during construction. It does not leave a mode for download workers or live consumers to inspect. The Spaces provider still sends the required `protocolVersion=2` field. Both providers share decoding, parallel downloads, batching, cursor handling, and recovery.
+
+Public error checks remain unchanged. `errors.Is` matches `ErrFatal` and `ErrLiveCursorTooOld`. `errors.As` finds `*CursorTooOldError`, underlying `*xrpc.Error` values, and network errors. A malformed live message reports its original cause and stops later coverage certification, but the same connection stays open. Unknown frames also stop later coverage. Typed record decode errors stay separate from stream errors.
+
 See Indigo's `HACKING.md` and `SPACE_JETSTREAM_PLAN.md` for deployment, identity, durability and purge contracts. Generated Jetstream bindings remain owned by this module's canonical `just lexgen` workflow.
 
 The bundled client also supports opt-in ordered scan coverage with

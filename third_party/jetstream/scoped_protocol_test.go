@@ -23,7 +23,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jcalabro/atmos/api/comatproto"
 	"github.com/jcalabro/atmos/cbor"
-	"github.com/jcalabro/atmos/xrpc"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
@@ -203,81 +202,9 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 	}
 }
 
-func TestCapabilityDiscoveryFallbackIsDefinitiveOnly(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
-		legacy bool
-	}{
-		{"legacy method missing", 501, `{"error":"MethodNotImplemented"}`, true},
-		{"generic 404", 404, `{"error":"NotFound"}`, false},
-		{"authentication failure", 401, `{"error":"AuthRequired"}`, false},
-		{"malformed success", 200, `{}`, false},
-		{"unsupported required version", 200, `{"protocolVersions":[3],"formatVersions":[2],"requiredProtocolVersion":3,"eventKinds":["commit","scope"]}`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var requests atomic.Int64
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-			p, err := negotiateProtocol(t.Context(), &xrpc.Client{Host: srv.URL})
-			if tc.legacy {
-				require.NoError(t, err)
-				require.Zero(t, p.version)
-			} else {
-				require.Error(t, err)
-			}
-			require.EqualValues(t, 1, requests.Load())
-		})
-	}
-}
-
-func TestNegotiatedHeaderFailureIsConsumerVisible(t *testing.T) {
-	t.Parallel()
-	var upgrades atomic.Int64
-	mux := http.NewServeMux()
-	mux.HandleFunc("/xrpc/network.bsky.jetstream.getCapabilities", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"protocolVersions": []int{1, 2}, "formatVersions": []int{1, 2}, "requiredProtocolVersion": 2, "eventKinds": []string{"commit", "identity", "account", "sync", "scope"}})
-	})
-	mux.HandleFunc("/xrpc/network.bsky.jetstream.subscribeEvents", func(w http.ResponseWriter, r *http.Request) {
-		upgrades.Add(1)
-		conn, err := websocket.Accept(w, r, nil)
-		if err == nil {
-			defer func() { _ = conn.CloseNow() }()
-			_, _, _ = conn.Read(r.Context())
-		}
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	client, err := Subscribe(srv.URL, WithZstdCompression(false))
-	require.NoError(t, err)
-	defer func() { _ = client.Close() }()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	var errorsSeen int
-	for batch, err := range client.Events(ctx) {
-		require.Nil(t, batch)
-		require.ErrorIs(t, err, ErrFatal)
-		require.ErrorContains(t, err, protocolVersionHeader)
-		errorsSeen++
-	}
-	require.Equal(t, 1, errorsSeen)
-	require.EqualValues(t, 1, upgrades.Load())
-}
-
 func TestLiveConnectedDoesNotRequireFirstEvent(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveLegacyCapabilities(w, r) {
-			return
-		}
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -335,10 +262,9 @@ func TestRawBlockHeaderAndBodyVersionFailuresSurfaceOnce(t *testing.T) {
 				_, _ = w.Write(frame)
 			}))
 			defer srv.Close()
-			p := negotiatedProtocol{version: 2, formats: (1 << 1) | (1 << 2)}
-			d := newDownloader(versionedXRPC(&xrpc.Client{Host: srv.URL}, p), 1, nil)
-			d.protocolVersion = 2
-			d.formats = p.formats
+			cfg := defaultConfig()
+			cfg.maxDownloadAttempts = 1
+			d := newDownloader(newSpacesProvider(srv.URL, cfg), 1, nil)
 			var failures int
 			err = d.Download(t.Context(), []planEntry{{SegmentName: "seg_0000000000.jss", FormatVersion: 2, Mode: modeBlocks, Blocks: []blockRange{{First: 0, Last: 0}}}}, func(result entryResult) bool {
 				require.Empty(t, result.Events)
@@ -350,17 +276,6 @@ func TestRawBlockHeaderAndBodyVersionFailuresSurfaceOnce(t *testing.T) {
 			require.Equal(t, 1, failures)
 			require.EqualValues(t, 1, requests.Load())
 		})
-	}
-}
-
-func TestSpacesRejectsLegacyLiveFallback(t *testing.T) {
-	t.Parallel()
-	for _, opts := range [][]Option{
-		{WithSpaces(), WithLegacyLiveFallback()},
-		{WithLegacyLiveFallback(), WithSpaces()},
-	} {
-		_, err := Subscribe("https://jetstream.example", opts...)
-		require.ErrorContains(t, err, "WithLegacyLiveFallback cannot be combined with WithSpaces")
 	}
 }
 

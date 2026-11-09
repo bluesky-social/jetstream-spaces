@@ -12,12 +12,6 @@ import (
 	"github.com/jcalabro/atmos/cbor"
 )
 
-// errSkipFrame signals a frame that is valid but carries no caller-visible
-// event: an #info advisory (logged by the caller), or an unknown message
-// $type from a newer server. The consumer advances past it without
-// emitting.
-var errSkipFrame = errors.New("jetstream: skip live frame")
-
 // liveEnvelope is the xrpc.v1.json frame envelope (atproto proposal 0015):
 // exactly one self-describing object per text frame, discriminated by
 // $type ("message" or "error").

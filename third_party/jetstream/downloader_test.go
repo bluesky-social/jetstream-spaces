@@ -140,7 +140,7 @@ func (as *archiveServer) addSegmentWithBlockSize(t *testing.T, name string, even
 }
 
 func (as *archiveServer) downloader(concurrency int) *downloader {
-	return newDownloader(&xrpc.Client{Host: as.srv.URL}, concurrency, nil)
+	return newDownloader(newPublicProvider(as.srv.URL, defaultConfig()), concurrency, nil)
 }
 
 // noKeepAliveDownloader builds a downloader whose HTTP transport disables
@@ -151,8 +151,9 @@ func (as *archiveServer) downloader(concurrency int) *downloader {
 // count reflects only pipeline goroutines.
 func (as *archiveServer) noKeepAliveDownloader(concurrency int) *downloader {
 	hc := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	xc := &xrpc.Client{Host: as.srv.URL, HTTPClient: gt.Some(hc)}
-	return newDownloader(xc, concurrency, nil)
+	cfg := defaultConfig()
+	cfg.httpClient = hc
+	return newDownloader(newPublicProvider(as.srv.URL, cfg), concurrency, nil)
 }
 
 // makeCreate builds a create-commit segment row carrying a minimal CBOR record.
@@ -945,7 +946,7 @@ func TestDownloadBlocksMaxUint32NoWraparound(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	d := newDownloader(&xrpc.Client{Host: srv.URL}, 1, nil)
+	d := newDownloader(newPublicProvider(srv.URL, defaultConfig()), 1, nil)
 	entries := []planEntry{{
 		SegmentName: "seg_max.jss", Index: 0, Mode: modeBlocks,
 		Blocks: []blockRange{{First: math.MaxUint32, Last: math.MaxUint32}},
@@ -1031,7 +1032,7 @@ func TestDownloadBlocksFetchInParallel(t *testing.T) {
 		close(gate.release)
 	}()
 
-	d := newDownloader(&xrpc.Client{Host: srv.URL}, conc, nil)
+	d := newDownloader(newPublicProvider(srv.URL, defaultConfig()), conc, nil)
 	done := make(chan []Event, 1)
 	go func() { done <- collectOrdered(t, d, entries) }()
 	select {
@@ -1079,7 +1080,7 @@ func TestDownloadBlocksParallelAcrossEntries(t *testing.T) {
 		close(gate.release)
 	}()
 
-	d := newDownloader(&xrpc.Client{Host: srv.URL}, 8, nil)
+	d := newDownloader(newPublicProvider(srv.URL, defaultConfig()), 8, nil)
 	done := make(chan []Event, 1)
 	go func() { done <- collectOrdered(t, d, entries) }()
 	select {
@@ -1128,15 +1129,11 @@ func TestDownloadBlocksErrorStopsEntryNotPlan(t *testing.T) {
 		{SegmentName: segName(0), Index: 0, Mode: modeBlocks, Blocks: []blockRange{{First: 0, Last: 2}}},
 		{SegmentName: segName(1), Index: 1, Mode: modeBlocks, Blocks: []blockRange{{First: 0, Last: 2}}},
 	}
-	d := newDownloader(&xrpc.Client{
-		Host: srv.URL,
-		Retry: gt.Some(xrpc.RetryPolicy{
-			MaxAttempts: gt.Some(3),
-			BaseDelay:   gt.Some(time.Millisecond),
-			MaxDelay:    gt.Some(10 * time.Millisecond),
-			Jitter:      gt.Some(0.0),
-		}),
-	}, 8, nil)
+	p, ok := newPublicProvider(srv.URL, defaultConfig()).(*publicProvider)
+	require.True(t, ok)
+	p.artifacts.xc.Retry = gt.Some(xrpc.RetryPolicy{MaxAttempts: gt.Some(3)})
+	p.artifacts.partRetryDelay = time.Millisecond
+	d := newDownloader(p, 8, nil)
 
 	var perEntry [2][]uint64
 	var entry0Err error

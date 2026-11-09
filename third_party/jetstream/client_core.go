@@ -5,13 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
-
-	"github.com/jcalabro/atmos/xrpc"
-
-	"github.com/bluesky-social/jetstream/internal/endpoint"
 )
 
 // maxRebackfillStalls bounds consecutive re-backfill cycles that make no
@@ -31,14 +26,9 @@ const defaultMaxBatchDelay = 20 * time.Millisecond
 
 // engineConfig is the resolved engine configuration the root package passes in.
 type engineConfig struct {
-	Host      string // normalized base URL
-	Endpoints endpoint.Family
-	Request   planRequest
-	// Public clients negotiate once before either archive or live consumption.
-	// Internal scripted transports may inject a fixed legacy contract instead.
-	NegotiateProtocol  bool
-	LegacyLiveFallback bool
-	Backfill           bool // run the historical backfill path before live
+	Provider dataProvider
+	Request  planRequest
+	Backfill bool // run the historical backfill path before live
 	// BackfillOnly downloads and emits the sealed archive, then returns without
 	// starting the live tail or cutover. A one-time dump of the matched range.
 	// Only meaningful when Backfill is true.
@@ -50,26 +40,6 @@ type engineConfig struct {
 	// the steady-state live tail. Zero uses defaultMaxBatchDelay.
 	MaxBatchDelay time.Duration
 	Concurrency   int
-	// SegmentStripes sets the per-segment range-request fan-out; 0 uses the
-	// library default (8). 1 = one resumable stream (see segmentfetch.go for
-	// when that is preferable).
-	SegmentStripes int
-	// XRPC drives the short archive negotiation calls (planSnapshot).
-	// BulkXRPC drives the large getSegment/getBlock downloads; it gets
-	// bulk-transfer HTTP tuning (no short wall-clock timeout). When BulkXRPC is
-	// nil the engine reuses XRPC. PublicXRPC drives unauthenticated public calls
-	// such as getZstdDictionary; when nil it falls back to XRPC for compatibility
-	// with internal callers that do not split access roles. See design note §5.1.
-	XRPC       *xrpc.Client
-	BulkXRPC   *xrpc.Client
-	PublicXRPC *xrpc.Client
-	Dial       dialFunc // optional; nil uses the production websocket dialer
-	// LiveHTTPClient, when non-nil, is the *http.Client the live-tail
-	// websocket dial uses for its HTTP/1.1 upgrade. nil uses the default
-	// dialer. Lets a caller route the live tail through a custom transport
-	// (e.g. an in-process pipe) without exposing the websocket types. Ignored
-	// when Dial is set.
-	LiveHTTPClient *http.Client
 	// LiveBackoffMin overrides the live-tail reconnect backoff floor. Zero uses
 	// the package default; tests set a tiny value to avoid real-time waits.
 	LiveBackoffMin time.Duration
@@ -109,34 +79,13 @@ func (c engineConfig) recordMode() recordDecodeMode {
 	return recordDecodeMode{raw: c.RawRecords, copyCBOR: c.RawRecordsCopied, wantCIDs: c.RawRecordCIDs}
 }
 
-// bulkClient returns the client for segment/block downloads, falling back to
-// the negotiation client.
-func (c engineConfig) bulkClient() *xrpc.Client {
-	if c.BulkXRPC != nil {
-		return c.BulkXRPC
-	}
-	return c.XRPC
-}
-
-// publicClient returns the auth-free client for public resources, falling back
-// to the negotiation client for existing internal callers and tests.
-func (c engineConfig) publicClient() *xrpc.Client {
-	if c.PublicXRPC != nil {
-		return c.PublicXRPC
-	}
-	return c.XRPC
-}
-
 // replayEngine orchestrates the whole stream: snapshot plan + download, the
 // backfill-to-live cutover, and the steady-state live tail. It emits batches
 // through Run.
 type replayEngine struct {
-	cfg        engineConfig
-	planner    *planner
-	matcher    *matcher
-	logger     *slog.Logger
-	protocol   negotiatedProtocol
-	negotiated bool
+	cfg     engineConfig
+	matcher *matcher
+	logger  *slog.Logger
 
 	// runMu owns the active-run cancellation handshake. Close does not wait for
 	// the run because callers may invoke it from inside their Events loop.
@@ -215,11 +164,8 @@ func newReplayEngine(cfg engineConfig) *replayEngine {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
 	}
-	planner := newPlanner(cfg.XRPC)
-	planner.endpoints = cfg.Endpoints
 	return &replayEngine{
 		cfg:     cfg,
-		planner: planner,
 		matcher: newMatcher(cfg.Request),
 		logger:  logger,
 	}
@@ -263,14 +209,6 @@ func (e *replayEngine) Run(ctx context.Context, emitBatch func([]Event) bool, em
 // A zero backfillSink (nil transform) is exactly equivalent to Run.
 func (e *replayEngine) runWithBackfill(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	e.resetStats()
-	if e.cfg.NegotiateProtocol || e.cfg.Endpoints == endpoint.Spaces {
-		if err := e.negotiate(ctx); err != nil {
-			if ctx.Err() == nil {
-				emitErr(fatal(err))
-			}
-			return
-		}
-	}
 	// Reset the row matcher to the configured request at the START of every run.
 	// A §14 re-backfill mutates the matcher's seq floor (setAfterSeq below), and
 	// the matcher is long-lived engine state (built once in newReplayEngine, reused for
@@ -322,13 +260,11 @@ func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) 
 	// tip" (the documented WithLiveCursor contract): 0 -> fromTip (omit the wire
 	// cursor), a non-zero cursor -> resume from it.
 	consumer := newLiveConsumer(liveConfig{
-		host:            e.cfg.Host,
-		endpoints:       e.cfg.Endpoints,
-		protocolVersion: e.protocol.version,
-		zstdDict:        e.fetchZstdDict(liveCtx),
-		refetchDict:     e.fetchZstdDict,
-		cursor:          e.cfg.LiveCursor,
-		fromTip:         e.cfg.LiveCursor == 0,
+		provider:    e.cfg.Provider,
+		zstdDict:    e.fetchZstdDict(liveCtx),
+		refetchDict: e.fetchZstdDict,
+		cursor:      e.cfg.LiveCursor,
+		fromTip:     e.cfg.LiveCursor == 0,
 		// Pure-live resume: a saved LiveCursor means the caller already holds
 		// events through it, so it is also the dedup floor. From-tip (0) leaves
 		// the floor 0 so the first event delivered passes.
@@ -338,11 +274,8 @@ func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) 
 		collections:     e.cfg.Request.Collections,
 		kinds:           e.cfg.Request.Kinds,
 		dids:            e.cfg.Request.DIDs,
-		dial:            e.cfg.Dial,
-		httpClient:      e.cfg.LiveHTTPClient,
 		logger:          e.logger,
 		backoffMin:      e.cfg.LiveBackoffMin,
-		mode:            e.cfg.recordMode(),
 		connectionState: e.setLiveConnected,
 		progress:        e.cfg.Progress,
 		emitProgress:    b.coverage,
@@ -526,7 +459,7 @@ func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, e
 			req.HasBeforeSeq = true
 			req.BeforeSeq = sealedTip
 		}
-		plan, perr := e.planner.archivePlan(ctx, req)
+		plan, perr := e.cfg.Provider.PlanSnapshot(ctx, req)
 		if perr != nil {
 			return sealedTip, false, perr
 		}
@@ -585,12 +518,8 @@ func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, e
 func (e *replayEngine) runBackfillOnly(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
 	b.emitProgress = bf.progress
-	dl := newDownloader(e.cfg.bulkClient(), e.cfg.Concurrency, e.matcher.wantsSegment)
-	dl.endpoints = e.cfg.Endpoints
-	dl.protocolVersion = e.protocol.version
-	dl.formats = e.protocol.formats
+	dl := newDownloader(e.cfg.Provider, e.cfg.Concurrency, e.matcher.wantsSegment)
 	dl.setRecordMode(e.cfg.recordMode())
-	dl.setSegmentStripes(e.cfg.SegmentStripes)
 	emit, backfillStopped := e.backfillEmitFunc(b, bf, dl)
 
 	_, _, err := e.sweepSealedArchive(ctx, dl, emit, backfillStopped, e.cfg.Request.AfterSeq, b)
@@ -629,12 +558,8 @@ func (e *replayEngine) runBackfillOnly(ctx context.Context, emitBatch func([]Eve
 func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
 	b.emitProgress = bf.progress
-	dl := newDownloader(e.cfg.bulkClient(), e.cfg.Concurrency, e.matcher.wantsSegment)
-	dl.endpoints = e.cfg.Endpoints
-	dl.protocolVersion = e.protocol.version
-	dl.formats = e.protocol.formats
+	dl := newDownloader(e.cfg.Provider, e.cfg.Concurrency, e.matcher.wantsSegment)
 	dl.setRecordMode(e.cfg.recordMode())
-	dl.setSegmentStripes(e.cfg.SegmentStripes)
 	emit, backfillStopped := e.backfillEmitFunc(b, bf, dl)
 
 	// loopCtx unwinds the whole engine when the consumer breaks the iterator. The
@@ -771,9 +696,7 @@ func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([
 // the consumer's seq dedup makes the seam at-least-once with no gap (design §13).
 func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cutover uint64) (resume uint64, err error) {
 	consumer := newLiveConsumer(liveConfig{
-		host:            e.cfg.Host,
-		endpoints:       e.cfg.Endpoints,
-		protocolVersion: e.protocol.version,
+		provider:        e.cfg.Provider,
 		zstdDict:        e.fetchZstdDict(ctx),
 		refetchDict:     e.fetchZstdDict,
 		cursor:          cutover,
@@ -781,11 +704,8 @@ func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cuto
 		collections:     e.cfg.Request.Collections,
 		kinds:           e.cfg.Request.Kinds,
 		dids:            e.cfg.Request.DIDs,
-		dial:            e.cfg.Dial,
-		httpClient:      e.cfg.LiveHTTPClient,
 		logger:          e.logger,
 		backoffMin:      e.cfg.LiveBackoffMin,
-		mode:            e.cfg.recordMode(),
 		connectionState: e.setLiveConnected,
 		progress:        e.cfg.Progress,
 		emitProgress:    b.coverage,
@@ -814,7 +734,7 @@ func (e *replayEngine) fetchZstdDict(ctx context.Context) []byte {
 	if !e.cfg.ZstdCompression {
 		return nil
 	}
-	dict, err := e.cfg.publicClient().QueryRaw(ctx, e.cfg.Endpoints.NSID(endpoint.GetZstdDictionary), map[string]any{})
+	dict, err := e.cfg.Provider.GetZstdDictionary(ctx)
 	if err != nil {
 		e.logger.Warn("getZstdDictionary failed; live tail will be uncompressed", "err", err)
 		return nil

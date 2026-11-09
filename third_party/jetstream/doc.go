@@ -42,12 +42,13 @@
 // dictionary-zstd compression by default; use WithZstdCompression(false) to opt
 // out. Dictionary fetch or rotation failure degrades to an uncompressed tail
 // rather than failing delivery.
-// Public subscriptions discover capabilities before data requests. A definitive
-// method-not-implemented response permits legacy protocol 1. Other discovery
-// failures surface to Events.
-// WithSpaces selects network.bsky.jetstream.spaces methods and fixed protocol 2.
-// Spaces subscriptions do not discover capabilities or fall back to public
-// Jetstream. Archive format checks and compression dictionary lookup still apply.
+// Subscribe constructs one private provider and uses one shared replay engine.
+// The default public provider uses network.bsky.jetstream methods and the fixed
+// public wire contract, without capability discovery or protocolVersion fields.
+// WithSpaces selects the provider factory during construction. Its provider uses
+// network.bsky.jetstream.spaces methods and sends the required protocolVersion=2.
+// Neither provider discovers capabilities or falls back to another contract.
+// Archive format checks and compression dictionary lookup still apply.
 // All managed spaces are included, with no space selector. Include Event.Space
 // in record keys while retaining the original DID, collection, and record key.
 //
@@ -75,6 +76,14 @@
 // the server's lookback window during a slow handoff, the client transparently
 // replays the missing archive range from its last processed seq rather than
 // silently skipping the gap.
+//
+// Public error checks remain stable: errors.Is matches ErrFatal and
+// ErrLiveCursorTooOld, and errors.As finds *CursorTooOldError and underlying
+// *xrpc.Error values. HTTP status, error name, and host attribution remain
+// available. Network and WebSocket errors retain their causes. A malformed live
+// message reports its original decode error and blocks later coverage, but does
+// not reconnect or end the stream. Typed record DecodeErr stays separate from
+// stream errors.
 //
 // Sequence values are monotonic but need not be contiguous: an unclean server
 // restart can leave a durable registered vacancy so a seq observed before the

@@ -156,24 +156,6 @@ func TestOptionsCopySlices(t *testing.T) {
 	require.Equal(t, []string{"did:plc:a", "did:plc:b"}, cfg.dids, "WithDIDs must defensively copy its slice")
 }
 
-func TestSubscribeCanonicalizesFiltersOnce(t *testing.T) {
-	t.Parallel()
-
-	c, err := Subscribe("host",
-		WithKinds([]Kind{KindCommit, KindAccount, KindCommit}),
-		WithDIDs([]string{"did:plc:a", "did:plc:b", "did:plc:a"}),
-		WithCollections([]string{"app.bsky.feed.post", "app.bsky.feed.*", "app.bsky.feed.post"}),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, c.Close()) })
-
-	e, ok := c.engine.(*replayEngine)
-	require.True(t, ok)
-	require.Equal(t, []Kind{KindCommit, KindAccount}, e.cfg.Request.Kinds)
-	require.Equal(t, []string{"did:plc:a", "did:plc:b"}, e.cfg.Request.DIDs)
-	require.Equal(t, []string{"app.bsky.feed.post", "app.bsky.feed.*"}, e.cfg.Request.Collections)
-}
-
 func TestWithAPIKeyValidation(t *testing.T) {
 	t.Parallel()
 
@@ -539,9 +521,6 @@ func TestSubscribeAPIKeyAuthenticatesAllArchiveRequests(t *testing.T) {
 	var planCalls, segmentCalls, blockCalls atomic.Int64
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveLegacyCapabilities(w, r) {
-			return
-		}
 		if !requireExactBearer(t, w, r, apiKey) {
 			return
 		}
@@ -595,9 +574,6 @@ func TestSubscribeAPIKeyDoesNotAuthenticatePublicResources(t *testing.T) {
 	var dictionaryCalls, liveCalls atomic.Int64
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveLegacyCapabilities(w, r) {
-			return
-		}
 		switch r.URL.Path {
 		case "/xrpc/network.bsky.jetstream.planSnapshot":
 			require.True(t, requireExactBearer(t, w, r, apiKey))
@@ -663,9 +639,6 @@ func TestSubscribeLiveTailEndToEnd(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveLegacyCapabilities(w, r) {
-			return
-		}
 		require.Equal(t, "/xrpc/network.bsky.jetstream.subscribeEvents", r.URL.Path)
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -723,9 +696,6 @@ func TestCloseStopsRunningEventsWithoutCtxCancel(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if serveLegacyCapabilities(w, r) {
-			return
-		}
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -782,12 +752,4 @@ func liveCommitFrameJSON(seq uint64, did, coll, rkey string) string {
 		`,"seq":` + s + `,"did":"` + did + `","time":"1970-01-01T00:00:00.000001Z"` +
 		`,"rev":"r","operation":"create","collection":"` + coll +
 		`","rkey":"` + rkey + `","cid":"bafytest","record":{"$type":"` + coll + `","text":"hi ` + rkey + `"}}}`
-}
-
-func serveLegacyCapabilities(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Path != "/xrpc/network.bsky.jetstream.getCapabilities" {
-		return false
-	}
-	writeXRPCError(w, http.StatusNotFound, "MethodNotFound")
-	return true
 }

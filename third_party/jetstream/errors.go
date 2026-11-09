@@ -22,3 +22,34 @@ func fatal(err error) error {
 	}
 	return fmt.Errorf("%w: %w", ErrFatal, err)
 }
+
+var (
+	errSkipFrame          = errors.New("jetstream: skip live frame")
+	errLiveDictRejected   = errors.New("jetstream: live zstd dictionary rejected")
+	errInvalidDictionary  = errors.New("jetstream: unusable zstd dictionary")
+	errLiveInvalidRequest = errors.New("jetstream: live request rejected")
+)
+
+// CursorTooOldError means the saved live cursor is outside the retention window.
+type CursorTooOldError struct{}
+
+func (*CursorTooOldError) Error() string { return "jetstream: live cursor too old" }
+
+// ErrLiveCursorTooOld signals that archive recovery or a fresh capture is required.
+var ErrLiveCursorTooOld = &CursorTooOldError{}
+
+// frameError marks a consumed bad message that leaves the connection usable.
+type frameError struct {
+	err error
+}
+
+func (e *frameError) Error() string { return e.err.Error() }
+func (e *frameError) Unwrap() error { return e.err }
+
+// permanentError preserves the cause of a request that must not be retried.
+type permanentError struct {
+	err error
+}
+
+func (e *permanentError) Error() string { return e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }

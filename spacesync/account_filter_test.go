@@ -27,7 +27,7 @@ func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
 	tracked := syntax.DID("did:web:tracked.example")
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			http.NotFound(w, r)
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
@@ -137,7 +137,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			publicDeletion := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:00Z"}
 			public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+				case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 					http.NotFound(w, r)
 				case "/xrpc/network.bsky.jetstream.subscribeEvents":
 					conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})

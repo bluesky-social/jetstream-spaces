@@ -2,9 +2,10 @@ package jetstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
-	"strings"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -73,6 +74,21 @@ func scriptedDialer(conns ...*scriptedConn) (dialFunc, *int) {
 		}
 		return conns[i], nil
 	}, &dials
+}
+
+type liveTestProvider struct {
+	dataProvider
+	transport liveTransport
+}
+
+func (p liveTestProvider) SubscribeEvents(ctx context.Context, request subscribeRequest) (eventStream, error) {
+	return p.transport.SubscribeEvents(ctx, request)
+}
+
+func testLiveProvider(dial dialFunc) dataProvider {
+	return liveTestProvider{transport: liveTransport{
+		host: "https://h", path: "/xrpc/network.bsky.jetstream.subscribeEvents", dial: dial,
+	}}
 }
 
 // runConsumer runs a consumer until it has emitted wantEvents events, then
@@ -154,7 +170,7 @@ func TestLiveConsumerDeliversInOrder(t *testing.T) {
 	}}
 	dial, _ := scriptedDialer(conn)
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial}, 3)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial)}, 3)
 	require.Equal(t, []uint64{1, 2, 3}, seqs(events))
 }
 
@@ -170,7 +186,7 @@ func TestLiveConsumerDeliversFirstEvent(t *testing.T) {
 	dial, _ := scriptedDialer(conn)
 
 	// fromTip: pure live-from-tip start.
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true}, 2)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true}, 2)
 	require.Equal(t, []uint64{1, 2}, seqs(events), "the first real event (seq 1) must not be swallowed by the zero-initialized dedup floor")
 }
 
@@ -193,7 +209,7 @@ func TestLiveConsumerReconnectResumesFromFirstSeq(t *testing.T) {
 	)
 	dial := capturingDialer(&urls, &mu, first, second)
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true}, 2)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true}, 2)
 	require.Equal(t, []uint64{1, 2}, seqs(events))
 
 	mu.Lock()
@@ -221,7 +237,7 @@ func TestLiveConsumerDedupsReconnectOverlap(t *testing.T) {
 	}}
 	dial, dials := scriptedDialer(first, second)
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial}, 5)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial)}, 5)
 	require.Equal(t, []uint64{1, 2, 3, 4, 5}, seqs(events), "reconnect overlap must be deduped")
 	require.GreaterOrEqual(t, *dials, 2, "must have reconnected")
 }
@@ -234,93 +250,19 @@ func TestLiveConsumerSkipsControlAndMalformed(t *testing.T) {
 		{data: []byte(`{not valid json`)},                                     // malformed -> error, keep going
 		{data: liveCommitFrame(t, 2, "did:plc:a", "create", "c", "r2", true)}, // emit
 	}}
-	dial, _ := scriptedDialer(conn)
+	dial, dials := scriptedDialer(conn)
 
-	events, errs := runConsumer(t, liveConfig{host: "https://h", dial: dial}, 2)
+	events, errs := runConsumer(t, liveConfig{provider: testLiveProvider(dial)}, 2)
 	require.Equal(t, []uint64{1, 2}, seqs(events))
 	require.NotEmpty(t, errs, "malformed frame must surface an error")
 	for _, e := range errs {
 		require.NotContains(t, e.Error(), "reconnecting", "malformed frame must not drop the connection")
+		var classified *frameError
+		require.False(t, errors.As(e, &classified), "callers receive the original frame cause")
 	}
-}
-
-func TestLiveConsumerSubscribeURL(t *testing.T) {
-	t.Parallel()
-	c := newLiveConsumer(liveConfig{host: "https://jetstream.example", cursor: 123})
-	u := c.subscribeURL()
-	require.True(t, strings.HasPrefix(u, "wss://jetstream.example/xrpc/network.bsky.jetstream.subscribeEvents?"), "got %s", u)
-	require.NotContains(t, u, "extended=", "the removed extended param must not be sent")
-	require.Contains(t, u, "cursor=123")
-
-	c2 := newLiveConsumer(liveConfig{host: "http://localhost:8080", fromTip: true})
-	u2 := c2.subscribeURL()
-	require.True(t, strings.HasPrefix(u2, "ws://localhost:8080/xrpc/network.bsky.jetstream.subscribeEvents"), "got %s", u2)
-	require.NotContains(t, u2, "cursor=", "no cursor when fromTip (live from tip)")
-}
-
-// TestLiveConsumerSubscribeURLForwardsFilters verifies the live tail forwards
-// the caller's collection/DID filters on the wire as repeated collections/
-// dids params. The server filters server-side (ParseQueryV2), so forwarding
-// them avoids pulling the full firehose over the socket and discarding most of
-// it client-side. Each value is sent as its own repeated query param (the v1
-// wire shape ParseQuery expects). The client-side matcher remains a backstop.
-func TestLiveConsumerSubscribeURLForwardsFilters(t *testing.T) {
-	t.Parallel()
-	c := newLiveConsumer(liveConfig{
-		host:        "https://h",
-		kinds:       []Kind{KindCommit, KindAccount},
-		collections: []string{"app.bsky.feed.post", "app.bsky.feed.like"},
-		dids:        []string{"did:plc:a", "did:plc:b"},
-	})
-	u := c.subscribeURL()
-	parsed, err := url.Parse(u)
-	require.NoError(t, err)
-	q := parsed.Query()
-	require.Equal(t, []string{"commit", "account"}, q["kinds"],
-		"each kind must be a repeated kinds param; got %s", u)
-	require.Equal(t, []string{"app.bsky.feed.post", "app.bsky.feed.like"}, q["collections"],
-		"each collection must be a repeated collections param; got %s", u)
-	require.Equal(t, []string{"did:plc:a", "did:plc:b"}, q["dids"],
-		"each DID must be a repeated dids param; got %s", u)
-
-	// No filters -> no params (unfiltered tail unaffected).
-	c2 := newLiveConsumer(liveConfig{host: "https://h"})
-	u2 := c2.subscribeURL()
-	require.NotContains(t, u2, "collections", "no collection filter -> no param")
-	require.NotContains(t, u2, "dids", "no DID filter -> no param")
-	require.NotContains(t, u2, "kinds", "no kind filter -> no param")
-}
-
-// TestLiveConsumerSubscribeURLCursorZero guards the bufferless cutover's
-// empty-archive case: when the sealed archive is empty the cutover seq is 0, so
-// the live consumer connects with cursor=0, which must REPLAY from the first
-// event, not live-tail from the tip. A cursor of 0 with fromTip unset sends
-// cursor=0 onto the wire (the server resolves it as a replay from the start);
-// fromTip is the distinct WithLiveCursor(0) "live from tip" contract that omits
-// the param. Without sending cursor=0 the first events on a from-empty archive
-// would be skipped.
-func TestLiveConsumerSubscribeURLCursorZero(t *testing.T) {
-	t.Parallel()
-	c := newLiveConsumer(liveConfig{host: "https://h", cursor: 0})
-	u := c.subscribeURL()
-	require.Contains(t, u, "cursor=0", "cursor=0 (not fromTip) must replay from the start; got %s", u)
-
-	// fromTip keeps the "live from tip" sentinel (no cursor param).
-	c2 := newLiveConsumer(liveConfig{host: "https://h", fromTip: true})
-	require.NotContains(t, c2.subscribeURL(), "cursor=", "fromTip must remain live-from-tip")
-}
-
-// TestLiveDialOptionsDoNotOfferDeflate pins the #294 contract: the v2
-// dialer must NOT offer RFC 7692 permessage-deflate — the server never
-// negotiates it on /subscribe-v2 (per-connection deflate is the dominant
-// server cost at fanout scale). Compression on v2 is the dict-zstd
-// scheme, negotiated via ?zstdDictionary=<id>, not a websocket extension.
-func TestLiveDialOptionsDoNotOfferDeflate(t *testing.T) {
-	t.Parallel()
-	opts := liveDialOptions(nil)
-	require.NotNil(t, opts)
-	require.Equal(t, websocket.CompressionDisabled, opts.CompressionMode,
-		"v2 live dial must not offer permessage-deflate")
+	require.Equal(t, 1, *dials, "bad frames must recover on the same connection")
+	var syntax *json.SyntaxError
+	require.ErrorAs(t, errs[1], &syntax)
 }
 
 // capturingDialer wraps scriptedDialer to record the URL requested on each
@@ -359,7 +301,7 @@ func TestLiveConsumerReconnectResumesFromLastSeq(t *testing.T) {
 	)
 	dial := capturingDialer(&urls, &mu, first, second)
 
-	events, _ := runConsumer(t, liveConfig{host: "https://h", dial: dial, fromTip: true}, 4)
+	events, _ := runConsumer(t, liveConfig{provider: testLiveProvider(dial), fromTip: true}, 4)
 	require.Equal(t, []uint64{1, 2, 3, 4}, seqs(events))
 
 	mu.Lock()
@@ -385,7 +327,7 @@ func TestLiveConsumerCursorTooOldIsTerminal(t *testing.T) {
 		dials.Add(1)
 		return nil, ErrLiveCursorTooOld
 	}
-	c := newLiveConsumer(liveConfig{host: "https://h", dial: dial, backoffMin: time.Millisecond})
+	c := newLiveConsumer(liveConfig{provider: testLiveProvider(dial), backoffMin: time.Millisecond})
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -407,7 +349,7 @@ func TestLiveConsumerInvalidRequestIsTerminal(t *testing.T) {
 		dials.Add(1)
 		return nil, errLiveInvalidRequest
 	}
-	c := newLiveConsumer(liveConfig{host: "https://h", dial: dial, backoffMin: time.Millisecond})
+	c := newLiveConsumer(liveConfig{provider: testLiveProvider(dial), backoffMin: time.Millisecond})
 
 	err := c.Run(context.Background(), func(*Event, error) bool { return true })
 	require.ErrorIs(t, err, errLiveInvalidRequest)
@@ -422,7 +364,7 @@ func TestLiveConsumerContextCancelCleanStop(t *testing.T) {
 	dial, _ := scriptedDialer(conn)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	c := newLiveConsumer(liveConfig{host: "https://h", dial: dial})
+	c := newLiveConsumer(liveConfig{provider: testLiveProvider(dial)})
 	var got int
 	errCh := make(chan error, 1)
 	go func() {
@@ -444,7 +386,7 @@ func TestLiveProgressResumesFilteredAndEmptyPrefixes(t *testing.T) {
 		conn := &scriptedConn{steps: []readStep{{data: []byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":` + through + `,"caughtUp":true}}`)}}}
 		dial, _ := scriptedDialer(conn)
 		var controls int
-		c := newLiveConsumer(liveConfig{host: "https://h", fromTip: true, dial: dial, progress: true,
+		c := newLiveConsumer(liveConfig{provider: testLiveProvider(dial), fromTip: true, progress: true,
 			emitProgress: func(uint64, bool) bool { controls++; return true }})
 		require.ErrorIs(t, c.session(context.Background(), func(*Event, error) bool {
 			t.Fatal("progress must not enter the event/error callback")
@@ -452,10 +394,10 @@ func TestLiveProgressResumesFilteredAndEmptyPrefixes(t *testing.T) {
 		}), errScriptEOF)
 		require.Equal(t, 1, controls)
 		require.Zero(t, c.LastSeq(), "progress must not change the last matching event")
-		u, err := url.Parse(c.subscribeURL())
-		require.NoError(t, err)
-		require.Equal(t, through, u.Query().Get("cursor"), "reconnect cannot re-anchor at a newer tip")
-		require.Equal(t, "true", u.Query().Get("progress"))
+		request := c.request()
+		require.False(t, request.FromTip, "reconnect cannot re-anchor at a newer tip")
+		require.Equal(t, through, strconv.FormatUint(request.Cursor, 10))
+		require.True(t, request.Progress)
 	}
 }
 
@@ -468,12 +410,71 @@ func TestLiveMalformedDataCannotBeCovered(t *testing.T) {
 		}}
 		dial, _ := scriptedDialer(conn)
 		var controls, blocked int
-		c := newLiveConsumer(liveConfig{host: "https://h", dial: dial, progress: true,
+		c := newLiveConsumer(liveConfig{provider: testLiveProvider(dial), progress: true,
 			emitProgress:  func(uint64, bool) bool { controls++; return true },
 			blockProgress: func() { blocked++ }})
 		require.ErrorIs(t, c.session(context.Background(), func(*Event, error) bool { return true }), errScriptEOF)
 		require.Equal(t, 1, blocked)
 		require.Zero(t, controls)
 		require.False(t, c.hasCoverage)
+	}
+}
+
+func TestLiveSubscriptionForwardsCursorAndFilters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		host     string
+		cursor   uint64
+		fromTip  bool
+		filtered bool
+	}{
+		{name: "resume", host: "https://jetstream.example", cursor: 123, filtered: true},
+		{name: "replay from beginning", host: "https://jetstream.example"},
+		{name: "live tip", host: "http://localhost:8080", fromTip: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requested string
+			conn := &scriptedConn{}
+			provider := liveTestProvider{transport: liveTransport{
+				host: tc.host, path: "/xrpc/network.bsky.jetstream.subscribeEvents",
+				dial: func(_ context.Context, rawURL string) (wsConn, error) {
+					requested = rawURL
+					return conn, nil
+				},
+			}}
+			cfg := liveConfig{provider: provider, cursor: tc.cursor, fromTip: tc.fromTip}
+			if tc.filtered {
+				cfg.kinds = []Kind{KindCommit, KindAccount}
+				cfg.collections = []string{"app.bsky.feed.post", "app.bsky.feed.like"}
+				cfg.dids = []string{"did:plc:a", "did:plc:b"}
+			}
+			consumer := newLiveConsumer(cfg)
+			require.ErrorIs(t, consumer.session(context.Background(), func(*Event, error) bool { return true }), errScriptEOF)
+			parsed, err := url.Parse(requested)
+			require.NoError(t, err)
+			if tc.host == "http://localhost:8080" {
+				require.Equal(t, "ws", parsed.Scheme)
+			} else {
+				require.Equal(t, "wss", parsed.Scheme)
+			}
+			require.Equal(t, "/xrpc/network.bsky.jetstream.subscribeEvents", parsed.Path)
+			q := parsed.Query()
+			if tc.fromTip {
+				require.NotContains(t, q, "cursor")
+			} else {
+				require.Equal(t, strconv.FormatUint(tc.cursor, 10), q.Get("cursor"))
+			}
+			if tc.filtered {
+				require.Equal(t, []string{"commit", "account"}, q["kinds"])
+				require.Equal(t, cfg.collections, q["collections"])
+				require.Equal(t, cfg.dids, q["dids"])
+			} else {
+				require.NotContains(t, q, "kinds")
+				require.NotContains(t, q, "collections")
+				require.NotContains(t, q, "dids")
+			}
+			require.NotContains(t, q, "protocolVersion", "public requests are unversioned")
+		})
 	}
 }

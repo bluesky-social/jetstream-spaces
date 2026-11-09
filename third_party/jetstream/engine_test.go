@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/bluesky-social/jetstream/segment"
-	"github.com/jcalabro/atmos/xrpc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,19 +90,14 @@ func (h *engineHarness) cfg() engineConfig {
 	conn := &scriptedConn{steps: h.liveSteps}
 	dial, dials := scriptedDialer(conn)
 	h.liveDials = dials
-	return engineConfig{
-		Host:        h.as.srv.URL,
-		Request:     planRequest{AfterSeq: 0},
+	return engineConfig{Provider: newEngineTestProvider(h.as.srv.URL, dial), Request: planRequest{AfterSeq: 0},
 		Backfill:    true,
 		BatchSize:   1,
 		Concurrency: 4,
-		XRPC:        &xrpc.Client{Host: h.as.srv.URL},
-		Dial:        dial,
 		// Tiny reconnect backoff: the scripted transport EOFs after its frames,
 		// and the engine reconnect-loops until the test cancels. A short floor
 		// keeps the test fast without real-time waits.
-		LiveBackoffMin: time.Millisecond,
-	}
+		LiveBackoffMin: time.Millisecond}
 }
 
 // runUntilDone drives the engine until done(seenSeqs) is true, then cancels and
@@ -315,7 +309,7 @@ func TestEngineBackfillOnly(t *testing.T) {
 	dial, dials := scriptedDialer(conn)
 	cfg := h.cfg()
 	cfg.BackfillOnly = true
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 
 	// Background ctx: NOT cancelled by the test. A backfill-only run must end on
 	// its own when the download finishes, not block on a live tail.
@@ -603,14 +597,10 @@ func TestEngineLiveOnly(t *testing.T) {
 		{data: liveCommitFrame(t, 2, "did:plc:a", "create", "app.bsky.feed.post", "r2", true)},
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Backfill:       false,
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Backfill: false,
 		BatchSize:      64, // larger than the stream: only the flusher delivers
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -711,15 +701,11 @@ func TestEngineLiveOnlyAppliesCollectionFilter(t *testing.T) {
 		{data: liveCommitFrame(t, 5, "did:plc:a", "create", "app.bsky.feed.post", "r5", true)},
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Request:        planRequest{Collections: []string{"app.bsky.feed.post"}},
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Request: planRequest{Collections: []string{"app.bsky.feed.post"}},
 		Backfill:       false,
 		BatchSize:      1,
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -787,15 +773,11 @@ func TestEngineLiveOnlyCollectionFilterDeliversAccountIdentity(t *testing.T) {
 		{data: liveCommitFrame(t, 5, "did:plc:a", "create", "app.bsky.feed.post", "r5", true)},
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Request:        planRequest{Collections: []string{"app.bsky.feed.post"}},
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Request: planRequest{Collections: []string{"app.bsky.feed.post"}},
 		Backfill:       false,
 		BatchSize:      1,
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -859,15 +841,11 @@ func TestEngineLiveOnlyNoFilterDeliversAccountIdentity(t *testing.T) {
 		{data: liveAccountFrame(3, "did:plc:a", true, "")},
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Request:        planRequest{}, // no filters
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Request: planRequest{}, // no filters
 		Backfill:       false,
 		BatchSize:      1,
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -932,14 +910,10 @@ func TestEngineLiveOnlyBreakOnQuietTail(t *testing.T) {
 		{data: liveCommitFrame(t, 1, "did:plc:a", "create", "app.bsky.feed.post", "r1", true)},
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Backfill:       false,
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Backfill: false,
 		BatchSize:      1,
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	eng := newReplayEngine(cfg)
 	done := make(chan struct{})
@@ -974,14 +948,10 @@ func TestEngineLiveOnlyErrorRejectStopsBatching(t *testing.T) {
 		{data: []byte(`{"seq":2,"kind":"commit","commit":{"operation":"create","collection":"c","rkey":"r2"}}`)}, // malformed: missing record_cbor -> error frame
 	}}
 	dial, _ := scriptedDialer(conn)
-	cfg := engineConfig{
-		Host:           "https://h",
-		Backfill:       false,
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Backfill: false,
 		BatchSize:      64, // large: events stay buffered until flush/stop
 		MaxBatchDelay:  time.Hour,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	var (
 		mu          sync.Mutex
@@ -1439,7 +1409,7 @@ func TestEngineTooOldHandoffReBackfills(t *testing.T) {
 		DIDs:        []string{"did:plc:a"},
 		Collections: []string{"app.bsky.feed.post"},
 	}
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 
 	events := h.runUntilSeq(t, cfg, 6)
 
@@ -1528,7 +1498,7 @@ func TestEngineReBackfillDropsAlreadyDeliveredStraddlingRows(t *testing.T) {
 	h.installHandlers()
 
 	cfg := h.cfg()
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 
 	events := h.runUntilSeq(t, cfg, 9)
 
@@ -1559,15 +1529,11 @@ func TestEngineRunResetsAdvancedMatcherFloor(t *testing.T) {
 	}
 	h.installHandlers()
 
-	cfg := engineConfig{
-		Host:         as.srv.URL,
-		Request:      planRequest{AfterSeq: 0},
+	cfg := engineConfig{Provider: newEngineTestProvider(as.srv.URL, nil), Request: planRequest{AfterSeq: 0},
 		Backfill:     true,
 		BackfillOnly: true, // no live tail needed to exercise the matcher reset
 		BatchSize:    1,
-		Concurrency:  4,
-		XRPC:         &xrpc.Client{Host: as.srv.URL},
-	}
+		Concurrency:  4}
 
 	eng := newReplayEngine(cfg)
 	// Simulate the residue of a prior run's §14 re-backfill: the matcher floor
@@ -1667,7 +1633,7 @@ func TestEngineReBackfillCutoverDoesNotRewindBelowDelivered(t *testing.T) {
 	h.installHandlers()
 
 	cfg := h.cfg()
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 
 	events := h.runUntilSeq(t, cfg, 6)
 
@@ -1694,15 +1660,11 @@ func TestEngineRunResetsRebackfillStalls(t *testing.T) {
 	}
 	h.installHandlers()
 
-	cfg := engineConfig{
-		Host:         as.srv.URL,
-		Request:      planRequest{AfterSeq: 0},
+	cfg := engineConfig{Provider: newEngineTestProvider(as.srv.URL, nil), Request: planRequest{AfterSeq: 0},
 		Backfill:     true,
 		BackfillOnly: true,
 		BatchSize:    1,
-		Concurrency:  4,
-		XRPC:         &xrpc.Client{Host: as.srv.URL},
-	}
+		Concurrency:  4}
 	eng := newReplayEngine(cfg)
 	// Residue of a prior run that stalled but did not trip the fatal guard.
 	eng.rebackfillStalls = maxRebackfillStalls - 1
@@ -1783,7 +1745,7 @@ func TestEngineReBackfillFlushesBufferedLiveRowsBeforeSweep(t *testing.T) {
 	h.installHandlers()
 
 	cfg := h.cfg()
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 	cfg.BatchSize = 10            // keep live 5,6 buffered (no size auto-flush)
 	cfg.MaxBatchDelay = time.Hour // disable the periodic flusher's masking
 
@@ -1832,7 +1794,7 @@ func TestEngineTooOldPingPongIsFatal(t *testing.T) {
 	h.installHandlers()
 
 	cfg := h.cfg()
-	cfg.Dial = dial
+	engineTestTransport(t, cfg).dial = dial
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1893,15 +1855,11 @@ func TestEngineLiveOnlyCursorTooOldIsFatal(t *testing.T) {
 		dials.Add(1)
 		return nil, ErrLiveCursorTooOld
 	}
-	cfg := engineConfig{
-		Host:           "https://h",
-		Backfill:       false,
+	cfg := engineConfig{Provider: newEngineTestProvider("https://h", dial), Backfill: false,
 		LiveCursor:     42, // a non-zero saved resume cursor (not from-tip)
 		BatchSize:      1,
 		MaxBatchDelay:  time.Millisecond,
-		LiveBackoffMin: time.Millisecond,
-		Dial:           dial,
-	}
+		LiveBackoffMin: time.Millisecond}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1954,7 +1912,7 @@ func TestEngineCutoverInvalidRequestIsFatal(t *testing.T) {
 	h.installHandlers()
 	cfg := h.cfg()
 	var dials atomic.Int64
-	cfg.Dial = func(context.Context, string) (wsConn, error) {
+	engineTestTransport(t, cfg).dial = func(context.Context, string) (wsConn, error) {
 		dials.Add(1)
 		return nil, errLiveInvalidRequest
 	}

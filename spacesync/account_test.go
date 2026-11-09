@@ -33,12 +33,11 @@ func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
 	publicProxy := httputil.NewSingleHostReverseProxy(publicTarget)
 	publicFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"protocolVersions":[2],"formatVersions":[1,2],"requiredProtocolVersion":2,"eventKinds":["commit","identity","account","sync","scope"]}`)
-			return
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.subscribeEvents"
+			query := r.URL.Query()
+			query.Set("protocolVersion", "2")
+			r.URL.RawQuery = query.Encode()
 		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.getZstdDictionary"
 		default:
@@ -53,7 +52,7 @@ func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
 
 // Controlled seams are upstream production, current-PDS status, and a public
 // feed facade over the Spaces archive fixture. The facade preserves the public
-// client's negotiated URLs while the backing archive uses the Spaces contract.
+// client's unversioned URLs while the fixture proxy adapts the Spaces backend.
 // Both account streams retain inclusive websocket resume after admission closes.
 func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

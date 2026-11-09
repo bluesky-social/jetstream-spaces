@@ -286,6 +286,8 @@ The event consumer needs a client that supports Spaces protocol 2, format 2, and
 
 Use a compatible revision rather than assuming that every release with the same package name has Spaces support. Spaces clients use fixed logical `protocolVersion=2` without capability discovery. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients still validate protocol headers and artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
 
+In the Go client, `WithSpaces()` selects the private provider factory during `Subscribe`. It does not switch modes inside the replay engine. The default factory keeps the fixed public Jetstream contract without discovery. Both providers share replay, downloads, decoding, batching, and recovery. Existing `errors.Is` checks for `ErrFatal` and `ErrLiveCursorTooOld` still work. `errors.As` still finds `*CursorTooOldError` and underlying `*xrpc.Error` values, including HTTP status and host attribution.
+
 The private listener serves these Spaces endpoints:
 
 | Method | Path | Purpose |

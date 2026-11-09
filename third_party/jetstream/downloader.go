@@ -5,17 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
-	"time"
 
-	"github.com/bluesky-social/jetstream/internal/endpoint"
 	"github.com/bluesky-social/jetstream/segment"
-	"github.com/jcalabro/atmos/xrpc"
 )
 
 // rowSelector decides whether a decoded segment row should be emitted. It runs
@@ -37,12 +30,9 @@ const prefetchDepth = 2
 // reassembler emits results in strict plan order, so decode scales across cores
 // without violating the archive's per-DID ordering invariant.
 type downloader struct {
-	xc              *xrpc.Client
-	endpoints       endpoint.Family
-	concurrency     int
-	selector        rowSelector
-	protocolVersion int
-	formats         uint8
+	provider    dataProvider
+	concurrency int
+	selector    rowSelector
 	// transform, when non-nil, runs ON the decode-pool workers (in parallel)
 	// immediately after a block is decoded, turning that block's []Event into an
 	// opaque, ready-to-deliver payload that the reassembler forwards in seq order
@@ -58,12 +48,6 @@ type downloader struct {
 	// Zero value = the default map-building path, so existing callers/tests are
 	// unaffected. Set via setRecordMode.
 	mode recordDecodeMode
-	// Striped whole-segment fetch tuning (#296). Set to the segment* defaults
-	// by newDownloader; tests shrink them to exercise multi-part behavior on
-	// small fixtures without megabyte inputs.
-	segPartSize    int64
-	segStripes     int
-	partRetryDelay time.Duration
 }
 
 // setTransform installs the per-block worker-side transform (see downloader.transform).
@@ -76,30 +60,9 @@ func (d *downloader) setTransform(fn func(entryIdx int, evs []Event) any) { d.tr
 // unchanged.
 func (d *downloader) setRecordMode(m recordDecodeMode) { d.mode = m }
 
-// newDownloader returns a downloader using xc for getSegment/getBlock calls.
-// concurrency bounds in-flight downloads; values < 1 are clamped to 1.
-// selector (may be nil) filters rows before decode.
-func newDownloader(xc *xrpc.Client, concurrency int, selector rowSelector) *downloader {
-	if concurrency < 1 {
-		concurrency = 1
-	}
-	return &downloader{
-		xc:             xc,
-		concurrency:    concurrency,
-		selector:       selector,
-		segPartSize:    segmentPartSize,
-		segStripes:     defaultSegmentStripes,
-		partRetryDelay: 500 * time.Millisecond,
-	}
-}
-
-// setSegmentStripes overrides how many parallel range requests fetch each
-// whole segment (default 8). 1 selects the single resumable stream; see the
-// segmentfetch.go doc comment for when that is the better choice.
-func (d *downloader) setSegmentStripes(n int) {
-	if n > 0 {
-		d.segStripes = n
-	}
+// newDownloader shares archive decoding and scheduling across providers.
+func newDownloader(provider dataProvider, concurrency int, selector rowSelector) *downloader {
+	return &downloader{provider: provider, concurrency: max(concurrency, 1), selector: selector}
 }
 
 // entryResult is one unit of decoded output, tagged with its plan position so
@@ -321,10 +284,6 @@ func (d *downloader) frameWholeSegment(entryIdx int, entry planEntry, raw []byte
 	if entry.FormatVersion != 0 && hdr.Version != entry.FormatVersion {
 		return dispatch(entryIdx, 0, nil, fmt.Errorf("jetstream: segment %q formatVersion %d does not match plan %d", entry.SegmentName, hdr.Version, entry.FormatVersion))
 	}
-	// A zero protocolVersion is the legacy v1 contract with no version query.
-	if d.formats != 0 && (d.formats&(1<<hdr.Version) == 0 || d.protocolVersion < 2 && hdr.Version > 1) {
-		return dispatch(entryIdx, 0, nil, fmt.Errorf("jetstream: segment %q uses unnegotiated formatVersion %d", entry.SegmentName, hdr.Version))
-	}
 	for idx := 0; idx < int(hdr.BlockCount); idx++ {
 		frame, err := segment.ReadBlockFrame(r, hdr, idx)
 		if err != nil {
@@ -457,7 +416,7 @@ func (d *downloader) startBlockFetches(ctx context.Context, entries []planEntry)
 	for range size {
 		go func() {
 			for j := range jobs {
-				frame, err := d.fetchBlock(withExpectedFormat(ctx, j.formatVersion), j.segmentName, j.future.blockIdx)
+				frame, err := d.provider.DownloadBlock(ctx, j.segmentName, j.future.blockIdx, j.formatVersion)
 				if err != nil {
 					err = fmt.Errorf("jetstream: getBlock %d of %q: %w", j.future.blockIdx, j.segmentName, err)
 				}
@@ -550,7 +509,7 @@ func (d *downloader) startPrefetch(ctx context.Context, entries []planEntry) <-c
 			}
 			f := fetchedEntry{idx: i, entry: entries[i]}
 			if entries[i].Mode == modeWholeSegment {
-				f.raw, f.err = d.fetchSegment(withExpectedFormat(ctx, entries[i].FormatVersion), entries[i].SegmentName)
+				f.raw, f.err = d.provider.DownloadSegment(ctx, entries[i].SegmentName, entries[i].FormatVersion)
 				if f.err != nil {
 					f.err = fmt.Errorf("jetstream: getSegment %q: %w", entries[i].SegmentName, f.err)
 				}
@@ -730,45 +689,4 @@ func isCommitKind(k segment.Kind) bool {
 	default:
 		return false
 	}
-}
-
-func (d *downloader) fetchBlock(ctx context.Context, name string, block uint64) ([]byte, error) {
-	q := url.Values{"segment": {name}, "blockIndex": {strconv.FormatUint(block, 10)}}
-	if d.protocolVersion > 0 {
-		q.Set("protocolVersion", strconv.Itoa(d.protocolVersion))
-	}
-	u := strings.TrimSuffix(d.xc.Host, "/") + d.endpoints.Path(endpoint.GetBlock) + "?" + q.Encode()
-	var lastErr error
-	for attempt := range d.partAttempts() {
-		if attempt > 0 && !sleep(ctx, retryBackoff(d.partRetryDelay, attempt, lastErr)) {
-			return nil, ctx.Err()
-		}
-		req, err := d.newSegmentRequest(ctx, u)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := d.httpClient().Do(req)
-		if err == nil {
-			if resp.StatusCode == http.StatusOK {
-				data, readErr := readFullBody(resp, 512<<20)
-				_ = resp.Body.Close()
-				if readErr == nil {
-					return data, nil
-				}
-				err = readErr
-			} else {
-				err = httpStatusError(resp)
-				_ = resp.Body.Close()
-				if !retryableStatus(resp.StatusCode) {
-					return nil, err
-				}
-			}
-		}
-		var permanent *permanentError
-		if errors.As(err, &permanent) || ctx.Err() != nil {
-			return nil, err
-		}
-		lastErr = err
-	}
-	return nil, lastErr
 }

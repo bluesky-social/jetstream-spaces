@@ -41,10 +41,10 @@ func newPlanServer(t *testing.T, status int, respBody string) *planServer {
 func (ps *planServer) planner() *planner {
 	// Disable retry backoff so the error-path tests don't wait real seconds on
 	// 5xx responses; one attempt is enough to assert mapping behavior.
-	return newPlanner(&xrpc.Client{
+	return &planner{xc: &xrpc.Client{
 		Host:  ps.srv.URL,
 		Retry: gt.Some(xrpc.RetryPolicy{MaxAttempts: gt.Some(1)}),
-	})
+	}, nsid: "network.bsky.jetstream.planSnapshot"}
 }
 
 func (ps *planServer) decodeInput(t *testing.T) map[string]any {
@@ -269,4 +269,54 @@ func TestPlanMissingRequiredFieldsNeverLooksLikeEmptyArchive(t *testing.T) {
 		_, err := server.planner().archivePlan(t.Context(), planRequest{})
 		require.Error(t, err, body)
 	}
+}
+
+func TestProviderSnapshotFixedContracts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		factory providerFactory
+		path    string
+		scoped  bool
+	}{
+		{"public", newPublicProvider, "/xrpc/network.bsky.jetstream.planSnapshot", false},
+		{"spaces", newSpacesProvider, "/xrpc/network.bsky.jetstream.spaces.planSnapshot", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, tc.path, r.URL.Path)
+				require.Equal(t, "Bearer archive-key", r.Header.Get("Authorization"))
+				var input map[string]any
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&input))
+				if tc.scoped {
+					require.Equal(t, float64(2), input["protocolVersion"])
+					w.Header().Set(protocolVersionHeader, "2")
+				} else {
+					require.NotContains(t, input, "protocolVersion")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"plannedThroughSeq":0,"sealedTipSeq":0,"segments":[],"stats":{}}`)
+			}))
+			t.Cleanup(srv.Close)
+			cfg := defaultConfig()
+			cfg.apiKey, cfg.hasAPIKey = "archive-key", true
+			plan, err := tc.factory(srv.URL, cfg).PlanSnapshot(t.Context(), planRequest{})
+			require.NoError(t, err)
+			require.Empty(t, plan.Entries)
+		})
+	}
+}
+
+func TestSpacesSnapshotRequiresProtocolHeader(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"plannedThroughSeq":0,"sealedTipSeq":0,"segments":[],"stats":{}}`)
+	}))
+	t.Cleanup(srv.Close)
+	_, err := newSpacesProvider(srv.URL, defaultConfig()).PlanSnapshot(t.Context(), planRequest{})
+	require.ErrorContains(t, err, protocolVersionHeader)
+	var permanent *permanentError
+	require.ErrorAs(t, err, &permanent)
 }

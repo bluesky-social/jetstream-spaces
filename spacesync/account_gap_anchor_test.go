@@ -37,7 +37,7 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 	var connections atomic.Int32
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			http.NotFound(w, r)
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
@@ -128,7 +128,7 @@ func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
 	directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: pds.URL}}})
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			http.NotFound(w, r)
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			if r.URL.Query().Get("cursor") == "5" {
@@ -232,7 +232,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 	}
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/network.bsky.jetstream.getCapabilities", "/xrpc/network.bsky.jetstream.getZstdDictionary":
+		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			http.NotFound(w, r)
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			if r.URL.Query().Get("cursor") == "5" {
