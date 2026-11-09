@@ -91,7 +91,7 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
-	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin)
+	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin, manager.opts.AllowLoopback)
 	if err != nil {
 		t.Fatal(err)
 	}

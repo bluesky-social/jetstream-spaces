@@ -135,6 +135,8 @@ Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_O
 
 From that origin, the daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. You do not need a static DID document or separate notification service configuration.
 
+For local development against loopback fixtures, `--allow-loopback-upstreams` also accepts `--public-origin http://localhost:<port>`. The daemon then derives `did:web:localhost%3A<port>#space-sync`, which atproto resolvers fetch over HTTP from `http://localhost:<port>/.well-known/did.json`. Point the port at the notification listener. Never use this in production.
+
 If the daemon has its own public origin, route that origin's root to `--notification-listen` through an HTTPS reverse proxy. The app can keep its existing public URL. If they share an origin, set the daemon's public origin to the app's URL and route `/.well-known/did.json` and both notification paths to the daemon, with UI paths going to the app. Because the daemon serves its own DID document, do not choose a hostname whose DID document also needs to advertise other app services.
 
 Only DID discovery and signed callbacks belong on this public route. Do not expose the shared private listener for app control and archive access. The authority must be able to read the DID document and send signed callbacks without an interactive login.
