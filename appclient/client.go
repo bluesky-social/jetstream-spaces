@@ -67,15 +67,22 @@ type Config struct {
 }
 
 // Client opens an authenticated local WebSocket and serves app requests.
-// Construct with New, then call Run once. Backend must support concurrent use.
+// Construct with New, then call Run once, usually in a background goroutine.
+// NotifySpaceAvailable can run concurrently with Run and other notifications.
+// The transport serves incoming requests concurrently, so Backend must support
+// concurrent calls too.
 type Client struct {
 	syncURL      string
 	brokerSecret string
 	backend      Backend
-	mu           sync.Mutex
-	running      bool
-	caller       appwire.Caller
-	catalogue    cataloguePages
+
+	// mu protects running and caller across Run and notification goroutines.
+	// Never hold it during network or backend calls. catalogue has its own lock.
+	mu      sync.Mutex
+	running bool
+	caller  appwire.Caller
+
+	catalogue cataloguePages
 }
 
 // New validates configuration without making network requests.
@@ -96,7 +103,7 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// Run reconnects until ctx ends. Requests are never replayed across sessions.
+// Run reconnects until ctx ends. Concurrent Run calls are rejected.
 func (s *Client) Run(ctx context.Context) error {
 	s.mu.Lock()
 	if s.running {
@@ -126,6 +133,8 @@ func (s *Client) NotifySpaceAvailable(ctx context.Context, ref syntax.SpaceRef) 
 	if _, err := syntax.ParseSpaceRef(ref.String()); err != nil {
 		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
+	// Copy the connection under mu, then release it before the network call.
+	// The connection can close after this point. Call handles that case.
 	s.mu.Lock()
 	caller := s.caller
 	s.mu.Unlock()
