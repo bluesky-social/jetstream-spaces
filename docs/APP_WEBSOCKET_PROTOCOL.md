@@ -149,6 +149,14 @@ The encoded hint `params` object cannot exceed 32 KiB.
 
 The daemon returns success after durable hint acceptance. The hint schedules work but does not prove membership, grant access, or replace the catalogue. It is not a signed authority write or deletion. Hint failure does not undo the app's catalogue commit. Periodic reconciliation recovers missed hints.
 
+## Removing a space
+
+To stop syncing a space, omit it from `listManagedSpaces` and change the catalogue `revision`. The daemon applies the withdrawal during its next full catalogue reconciliation. There is no removal method, and no hint is needed. Do not send `notifySpaceAvailable` for the removed space.
+
+Reconciliation runs at startup, after each app connection, and every `--reconcile-interval`, which defaults to one minute. A long reconciliation pass can delay withdrawal beyond that interval. Until withdrawal takes effect, `getAuthorization` requests can still arrive. Return `SpaceNotManaged` for a space outside your current catalogue.
+
+Withdrawal emits per-author `repoRemoved` events with `cause: "catalogueWithdrawn"`. It does not delete the space at its authority. See the [app guide](SPACE_SYNC_APP_GUIDE.md#removing-and-re-adding-a-space) for retained state, empty spaces, and re-import behavior.
+
 ## Errors and connection closure
 
 Application errors use these strings only. Never include backend messages, stack traces, token values, or other secrets.
