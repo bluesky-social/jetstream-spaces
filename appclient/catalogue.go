@@ -33,9 +33,12 @@ type catalogueSnapshot struct {
 	spaces   []string
 }
 
-// cataloguePages retains at most one traversal. The gate bounds expensive
-// catalogue loads without queuing handlers behind another catalogue operation.
+// cataloguePages serves managed-space listings and owns all pagination state.
+// gate admits one catalogue operation at a time without queuing other handlers.
+// mu protects the snapshot and expiry timer. Never hold it during backend calls
+// or response writes.
 type cataloguePages struct {
+	list func(context.Context) ([]syntax.SpaceRef, error)
 	gate chan struct{}
 	mu   sync.Mutex
 
@@ -43,6 +46,10 @@ type cataloguePages struct {
 	generation uint64
 	expires    time.Time
 	timer      *time.Timer
+}
+
+func newCataloguePages(list func(context.Context) ([]syntax.SpaceRef, error)) cataloguePages {
+	return cataloguePages{list: list, gate: make(chan struct{}, 1)}
 }
 
 func (c *cataloguePages) clear() {
@@ -108,7 +115,7 @@ func (c *cataloguePages) resume(cursor catalogueCursor) (*catalogueSnapshot, int
 	return snapshot, index + 1, c.retainLocked(snapshot)
 }
 
-func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, respond func(any) error) error {
+func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMessage, respond func(any) error) error {
 	var input struct {
 		Limit  *int    `json:"limit,omitempty"`
 		Cursor *string `json:"cursor,omitempty"`
@@ -135,11 +142,11 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 		return invalid
 	}
 	select {
-	case s.catalogue.gate <- struct{}{}:
+	case c.gate <- struct{}{}:
 	default:
 		return &protocol.Error{Code: protocol.CodeUnavailable}
 	}
-	release := sync.OnceFunc(func() { <-s.catalogue.gate })
+	release := sync.OnceFunc(func() { <-c.gate })
 	defer release()
 	if ctx.Err() != nil {
 		return &protocol.Error{Code: protocol.CodeUnavailable}
@@ -150,9 +157,9 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 	if input.Cursor == nil {
 		// Starting a new traversal retires the previous one, even when its
 		// membership hash is unchanged. Cursors belong to one traversal only.
-		s.catalogue.clear()
+		c.clear()
 		var err error
-		snapshot, err = s.loadCatalogue(ctx)
+		snapshot, err = c.loadSnapshot(ctx)
 		if err != nil {
 			return err
 		}
@@ -165,7 +172,7 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 		if err != nil || appwire.Decode(decoded, &cursor) != nil || cursor.Snapshot == "" || cursor.After == "" {
 			return invalid
 		}
-		snapshot, start, generation = s.catalogue.resume(cursor)
+		snapshot, start, generation = c.resume(cursor)
 		if snapshot == nil {
 			return invalid
 		}
@@ -179,19 +186,19 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 	}
 	body, err := json.Marshal(out)
 	if err != nil || len(body) > catalogueResponseLimit {
-		s.catalogue.clear()
+		c.clear()
 		return internal
 	}
 	if ctx.Err() != nil {
-		s.catalogue.clear()
+		c.clear()
 		return &protocol.Error{Code: protocol.CodeUnavailable}
 	}
 	if out.Cursor == nil {
-		s.catalogue.clear()
+		c.clear()
 	} else if input.Cursor == nil {
-		s.catalogue.mu.Lock()
-		generation = s.catalogue.retainLocked(snapshot)
-		s.catalogue.mu.Unlock()
+		c.mu.Lock()
+		generation = c.retainLocked(snapshot)
+		c.mu.Unlock()
 	}
 	// The daemon can request its next page as soon as it reads this reply,
 	// before respond returns. Publish the page state and admit that next call.
@@ -199,15 +206,15 @@ func (s *Client) listManagedSpaces(ctx context.Context, raw json.RawMessage, res
 	snapshotID := snapshot.id
 	release()
 	if err := respond(json.RawMessage(body)); err != nil {
-		s.catalogue.discard(snapshotID, generation)
+		c.discard(snapshotID, generation)
 		return err
 	}
 	return nil
 }
 
-func (s *Client) loadCatalogue(ctx context.Context) (*catalogueSnapshot, error) {
+func (c *cataloguePages) loadSnapshot(ctx context.Context) (*catalogueSnapshot, error) {
 	internal := &protocol.Error{Code: protocol.CodeInternalServerError}
-	managed, err := s.backend.ListManagedSpaces(ctx)
+	managed, err := c.list(ctx)
 	if err != nil {
 		return nil, internal
 	}

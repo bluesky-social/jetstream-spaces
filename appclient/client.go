@@ -99,7 +99,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	return &Client{
 		syncURL: root.String(), brokerSecret: cfg.BrokerSecret, backend: cfg.Backend,
-		catalogue: cataloguePages{gate: make(chan struct{}, 1)},
+		catalogue: newCataloguePages(cfg.Backend.ListManagedSpaces),
 	}, nil
 }
 
@@ -150,7 +150,7 @@ func (s *Client) handleRequest(ctx context.Context, method string, raw json.RawM
 	defer cancel()
 	switch method {
 	case protocol.MethodListManagedSpaces:
-		return s.listManagedSpaces(ctx, raw, respond)
+		return s.catalogue.listManagedSpaces(ctx, raw, respond)
 	case protocol.MethodGetAuthorization:
 		return s.getAuthorization(ctx, raw, respond)
 	default:
