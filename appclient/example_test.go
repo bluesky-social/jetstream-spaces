@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/appclient"
@@ -14,10 +15,8 @@ type exampleBackend []syntax.SpaceRef
 
 func (b exampleBackend) ListManagedSpaces(context.Context) ([]syntax.SpaceRef, error) { return b, nil }
 func (b exampleBackend) Authorize(_ context.Context, request appclient.AuthorizationRequest, _ func(appclient.Authorization) error) error {
-	for _, ref := range b {
-		if ref == request.Space {
-			return appclient.ErrNoEligibleGrant
-		}
+	if slices.Contains(b, request.Space) {
+		return appclient.ErrNoEligibleGrant
 	}
 	return appclient.ErrSpaceNotManaged
 }
