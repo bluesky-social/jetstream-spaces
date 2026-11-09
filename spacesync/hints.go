@@ -19,9 +19,7 @@ func (m *Manager) signalHints() {
 // Catalogue pagination and enrollment never occupy the live receipt drain.
 // There is one dispatcher, not a goroutine for each hint or selected space.
 func (m *Manager) startHints() {
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		timer := time.NewTicker(5 * time.Second)
 		defer timer.Stop()
 		for {
@@ -46,7 +44,7 @@ func (m *Manager) startHints() {
 				m.sourceError("", nil)
 			}
 		}
-	}()
+	})
 }
 
 func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {

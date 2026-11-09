@@ -614,9 +614,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 			err := worker.refresh(ctx, sink, id.author, consume)
 			if err != nil && !authorizationStop(err) && retryableSourceFailure(err) {
@@ -659,7 +657,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 				failures = append(failures, fmt.Errorf("space %s author %s: %w", id.space, id.author, err))
 				failureMu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return errors.Join(failures...)

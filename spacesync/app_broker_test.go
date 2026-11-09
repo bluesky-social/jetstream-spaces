@@ -343,9 +343,7 @@ func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testi
 	var calls sync.WaitGroup
 	errors := make(chan error, 2)
 	for i := range 2 {
-		calls.Add(1)
-		go func() {
-			defer calls.Done()
+		calls.Go(func() {
 			var result struct {
 				Value int `json:"value"`
 			}
@@ -354,7 +352,7 @@ func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testi
 				err = fmt.Errorf("result = %d, want %d", result.Value, i)
 			}
 			errors <- err
-		}()
+		})
 	}
 	a := appBrokerTestReadMessage(t, ctx, conn)
 	b := appBrokerTestReadMessage(t, ctx, conn)

@@ -48,13 +48,11 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	var wg sync.WaitGroup
 	failures := make(chan error, concurrent)
 	for i := range concurrent {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := m.receipt(sourceReceipt{Space: live, Repo: writer(100 + i)}); err != nil {
 				failures <- err
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(failures)

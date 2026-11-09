@@ -56,9 +56,7 @@ func (m *Manager) startScheduler() {
 	m.log.Debug("maintenance scheduler started", "workers", m.opts.MaxConcurrentSpaces)
 	jobs := make(chan syntax.SpaceRef)
 	for range m.opts.MaxConcurrentSpaces {
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		m.wg.Go(func() {
 			for {
 				select {
 				case <-m.ctx.Done():
@@ -121,11 +119,9 @@ func (m *Manager) startScheduler() {
 					}
 				}
 			}
-		}()
+		})
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		timer := time.NewTimer(time.Hour)
 		defer timer.Stop()
 		for {
@@ -164,7 +160,7 @@ func (m *Manager) startScheduler() {
 			case <-timer.C:
 			}
 		}
-	}()
+	})
 }
 func (m *Manager) schedule(ref syntax.SpaceRef, due time.Time) {
 	if due.IsZero() {

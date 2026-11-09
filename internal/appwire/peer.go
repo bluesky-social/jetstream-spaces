@@ -330,8 +330,7 @@ func (p *Peer) readLoop() {
 		p.lastInbound = message.id
 		select {
 		case p.incoming <- struct{}{}:
-			p.handlers.Add(1)
-			go p.handle(message)
+			p.handlers.Go(func() { p.handle(message) })
 		default:
 			// Do not block the reader or launch a goroutine for a rejected call.
 			data, _ := json.Marshal(protocol.ErrorResponse{ID: strconv.FormatUint(message.id, 10), Error: "Unavailable"})
@@ -349,7 +348,6 @@ func (p *Peer) readLoop() {
 }
 
 func (p *Peer) handle(message envelope) {
-	defer p.handlers.Done()
 	defer func() { <-p.incoming }()
 	ctx, cancel := context.WithTimeout(p.ctx, protocol.RequestTimeout)
 	defer cancel()

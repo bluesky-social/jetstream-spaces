@@ -431,8 +431,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 		m.pendingHints[syntax.SpaceRef(string(hint.Value))] = true
 	}
 	m.mu.Unlock()
-	m.wg.Add(1)
-	go func() { defer m.wg.Done(); m.consumeAccounts(m.ctx) }()
+	m.wg.Go(func() { m.consumeAccounts(m.ctx) })
 	// One heap and a fixed pool maintain registration leases for all spaces.
 	m.startScheduler()
 	m.startHints()
@@ -498,9 +497,7 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 	defer cancel()
 	fatal := make(chan error, 1)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		timer := time.NewTicker(m.opts.ReconcileInterval)
 		defer timer.Stop()
 		for {
@@ -518,7 +515,7 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 				return
 			}
 		}
-	}()
+	})
 	defer func() { cancel(); wg.Wait() }()
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
@@ -865,9 +862,7 @@ func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 			err := w.reconcile(ctx, sink)
 			m.mu.Lock()
@@ -887,7 +882,7 @@ func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr err
 				failures = append(failures, fmt.Errorf("space %s: %w", ref, err))
 				errorMu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return errors.Join(failures...)

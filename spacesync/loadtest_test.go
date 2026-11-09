@@ -1324,16 +1324,14 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	jobs := make(chan *loadUpdate, senderCount)
 	var senders sync.WaitGroup
 	for range senderCount {
-		senders.Add(1)
-		go func() {
-			defer senders.Done()
+		senders.Go(func() {
 			for u := range jobs {
 				if err := loadPostNotification(ctx, client, r.Addr(), loadRef(u.repo/loadWriters), loadDID(u.repo), u.rev, u.hash, tokens[(u.repo/loadWriters)%loadHosts]); err != nil {
 					report(err)
 					return
 				}
 			}
-		}()
+		})
 	}
 	start := time.Now()
 	for number := range loadWrites {

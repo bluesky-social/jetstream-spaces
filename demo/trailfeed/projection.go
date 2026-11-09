@@ -142,15 +142,12 @@ func (a *App) runProjection(ctx context.Context) error {
 	wake := make(chan struct{}, 1)
 	errorsCh := make(chan error, 2)
 	var workers sync.WaitGroup
-	workers.Add(2)
-	go func() {
-		defer workers.Done()
+	workers.Go(func() {
 		errorsCh <- a.projectionStream(ctx, wake)
-	}()
-	go func() {
-		defer workers.Done()
+	})
+	workers.Go(func() {
 		errorsCh <- a.projectionRebuilds(ctx, wake)
-	}()
+	})
 	err = <-errorsCh
 	cancel()
 	workers.Wait()

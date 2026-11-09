@@ -187,9 +187,7 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 	failures := make(chan error, 128)
 	for i := range 64 {
 		for _, caller := range []appwire.Caller{broker, app} {
-			calls.Add(1)
-			go func() {
-				defer calls.Done()
+			calls.Go(func() {
 				var result struct {
 					Value int `json:"value"`
 				}
@@ -198,7 +196,7 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 					err = fmt.Errorf("result = %d, want %d", result.Value, i)
 				}
 				failures <- err
-			}()
+			})
 		}
 	}
 	calls.Wait()
