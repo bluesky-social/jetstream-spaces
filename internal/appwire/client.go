@@ -37,13 +37,13 @@ func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dialCtx, cancel := context.WithTimeout(ctx, protocol.RequestTimeout)
+		dialCtx, cancelDial := context.WithTimeout(ctx, protocol.RequestTimeout)
 		conn, _, dialErr := websocket.Dial(dialCtx, root.String(), &websocket.DialOptions{
 			HTTPClient:   client,
 			HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + secret}},
 			Subprotocols: []string{protocol.Subprotocol},
 		})
-		cancel()
+		cancelDial()
 		if dialErr == nil {
 			if conn.Subprotocol() != protocol.Subprotocol {
 				_ = conn.CloseNow()
