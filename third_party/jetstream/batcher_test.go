@@ -108,39 +108,3 @@ func TestBatcherHugeSizeDoesNotPanic(t *testing.T) {
 	require.True(t, b.flush())
 	require.Equal(t, [][]Event{{{Seq: 1}}, {{Seq: 2}}}, emitted)
 }
-
-func TestBatcherProgressFlushesAndStopsInOrder(t *testing.T) {
-	t.Parallel()
-	var order []string
-	b := newBatcher(64, func(evs []Event) bool {
-		require.Equal(t, []Event{{Seq: 3}}, evs)
-		order = append(order, "events")
-		return true
-	}, nil)
-	b.emitProgress = func(through uint64, caughtUp bool) bool {
-		require.EqualValues(t, 7, through)
-		require.True(t, caughtUp)
-		order = append(order, "progress")
-		return false
-	}
-	require.True(t, b.add(Event{Seq: 3}))
-	require.False(t, b.coverage(7, true))
-	require.Equal(t, []string{"events", "progress"}, order)
-	require.True(t, b.stopped())
-	require.False(t, b.coverage(8, true))
-}
-
-func TestBatcherDataErrorPermanentlyBlocksCoverage(t *testing.T) {
-	t.Parallel()
-	var events int
-	var progress int
-	b := newBatcher(64, func(evs []Event) bool { events += len(evs); return true }, func(error) bool { return true })
-	b.emitProgress = func(uint64, bool) bool { progress++; return true }
-	require.True(t, b.coverage(0, false), "zero coverage is explicitly deliverable")
-	b.blockProgress()
-	require.True(t, b.emitError(errors.New("unreadable block")))
-	require.True(t, b.add(Event{Seq: 10}))
-	require.True(t, b.coverage(10, true), "events continue even though coverage is blocked")
-	require.Equal(t, 1, events)
-	require.Equal(t, 1, progress, "continuing after skipped data cannot certify a later prefix")
-}

@@ -42,7 +42,7 @@ func TestProviderArtifactFailureIsNotTerminal(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			options := append([]Option{WithAfterSeq(0), WithSnapshotOnly(), WithProgress(), WithBatchSize(1), WithMaxDownloadAttempts(1)}, provider.options...)
+			options := append([]Option{WithAfterSeq(0), WithSnapshotOnly(), WithBatchSize(1), WithMaxDownloadAttempts(1)}, provider.options...)
 			client, err := Subscribe(srv.URL, options...)
 			require.NoError(t, err)
 			defer func() { _ = client.Close() }()
@@ -55,8 +55,6 @@ func TestProviderArtifactFailureIsNotTerminal(t *testing.T) {
 					failures = append(failures, err)
 					continue
 				}
-				_, covered := batch.Progress()
-				require.False(t, covered, "a missing artifact must block later coverage")
 				cursors = append(cursors, batch.LastCursor())
 			}
 			require.Equal(t, []uint64{2}, cursors)

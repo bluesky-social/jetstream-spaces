@@ -85,9 +85,6 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 		if source.Complete != (source.Space != stopped.String()) {
 			t.Fatalf("relay-only completion does not mean registration: %+v", source)
 		}
-		if source.InitialImportThrough != nil || source.InitialImportToken != nil {
-			t.Fatalf("relay-only registration claimed historical import: %+v", source)
-		}
 	}
 	if repoCalls, listCalls, registrations := f.counts(); repoCalls != 0 || listCalls != 0 || registrations != 2 {
 		t.Fatalf("relay-only background work: repo=%d list=%d registrations=%d", repoCalls, listCalls, registrations)
@@ -102,12 +99,6 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 	}
 	if status := authorizationStatus(t, ctx, runtime); status.CompletedSpaces != 2 {
 		t.Fatalf("reconcile changed relay-only completion: %+v", status)
-	} else {
-		for _, source := range status.Sources {
-			if source.InitialImportThrough != nil || source.InitialImportToken != nil {
-				t.Fatalf("relay-only reconcile claimed historical import: %+v", source)
-			}
-		}
 	}
 	for _, ref := range f.refs {
 		if head, err := manager.loadHead(ref, f.repos[ref].did); err != nil || head != nil {

@@ -86,7 +86,6 @@ type FilterV2 struct {
 	dids                map[string]struct{} // nil = match-all
 	collections         *wantedCollections  // nil = match-all
 	maxMessageSizeBytes uint32              // 0 = no cap
-	progress            bool
 }
 
 // MaxMessageSizeBytes returns the per-frame size cap, or 0 for "no cap".
@@ -163,7 +162,7 @@ func ParseQueryV2(q url.Values) (*FilterV2, error) {
 	for name, values := range q {
 		switch name {
 		case "kinds", "dids", "collections":
-		case "cursor", "maxMessageSizeBytes", "zstdDictionary", "protocolVersion", "progress":
+		case "cursor", "maxMessageSizeBytes", "zstdDictionary", "protocolVersion":
 			if len(values) != 1 || values[0] == "" {
 				return nil, fmt.Errorf("%w: %s must be one nonempty value", ErrInvalidOptions, name)
 			}
@@ -182,13 +181,6 @@ func ParseQueryV2(q url.Values) (*FilterV2, error) {
 		if err != nil || n < 0 {
 			return nil, fmt.Errorf("%w: cursor must be a nonnegative integer", ErrInvalidOptions)
 		}
-	}
-	progress := false
-	if raw := q.Get("progress"); raw != "" {
-		if raw != "true" && raw != "false" {
-			return nil, fmt.Errorf("%w: progress must be true or false", ErrInvalidOptions)
-		}
-		progress = raw == "true"
 	}
 
 	if n := len(q["kinds"]); n > 5 {
@@ -254,7 +246,6 @@ func ParseQueryV2(q url.Values) (*FilterV2, error) {
 		dids:                dids,
 		collections:         collections,
 		maxMessageSizeBytes: maxMessageSizeBytes,
-		progress:            progress,
 	}, nil
 }
 

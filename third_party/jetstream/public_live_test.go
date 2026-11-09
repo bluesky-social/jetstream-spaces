@@ -87,7 +87,7 @@ func TestProviderLiveRejectionsPreservePublicErrors(t *testing.T) {
 	}
 }
 
-func TestProviderBadFramesKeepConnectionAndBlockCoverage(t *testing.T) {
+func TestProviderBadFramesKeepConnection(t *testing.T) {
 	t.Parallel()
 	for _, provider := range providerCases() {
 		for _, bad := range []struct {
@@ -108,7 +108,6 @@ func TestProviderBadFramesKeepConnectionAndBlockCoverage(t *testing.T) {
 						return
 					}
 					connections.Add(1)
-					w.Header().Set("Jetstream-Progress", "true")
 					w.Header().Set(protocolVersionHeader, "2")
 					conn, err := websocket.Accept(w, r, nil)
 					if err != nil {
@@ -118,7 +117,6 @@ func TestProviderBadFramesKeepConnectionAndBlockCoverage(t *testing.T) {
 					for _, frame := range []string{
 						bad.frame,
 						liveCommitFrameJSON(1, "did:plc:a", "app.bsky.feed.post", "one"),
-						`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":2,"caughtUp":true}}`,
 						liveCommitFrameJSON(3, "did:plc:a", "app.bsky.feed.post", "three"),
 					} {
 						if err := conn.Write(r.Context(), websocket.MessageText, []byte(frame)); err != nil {
@@ -128,7 +126,7 @@ func TestProviderBadFramesKeepConnectionAndBlockCoverage(t *testing.T) {
 					_, _, _ = conn.Read(r.Context())
 				}))
 				defer srv.Close()
-				options := append([]Option{WithZstdCompression(false), WithProgress(), WithBatchSize(1)}, provider.options...)
+				options := append([]Option{WithZstdCompression(false), WithBatchSize(1)}, provider.options...)
 				client, err := Subscribe(srv.URL, options...)
 				require.NoError(t, err)
 				defer func() { _ = client.Close() }()
@@ -142,8 +140,6 @@ func TestProviderBadFramesKeepConnectionAndBlockCoverage(t *testing.T) {
 						failures = append(failures, err)
 						continue
 					}
-					_, hasCoverage := batch.Progress()
-					require.False(t, hasCoverage, "skipped data must not certify the later progress frame")
 					cursors = append(cursors, batch.LastCursor())
 					if batch.LastCursor() == 3 {
 						break

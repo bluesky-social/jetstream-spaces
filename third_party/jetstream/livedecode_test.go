@@ -249,39 +249,3 @@ func TestDecodeLiveFrameBoundsUntrustedDiagnostics(t *testing.T) {
 	require.True(t, utf8.ValidString(info.Name), "truncation must be rune-aligned")
 	require.True(t, utf8.ValidString(info.Message), "truncation must be rune-aligned")
 }
-
-func TestDecodeLiveProgressControl(t *testing.T) {
-	t.Parallel()
-	for _, fields := range []string{`"throughSeq":0,"caughtUp":true`, `"throughSeq":19,"caughtUp":false`} {
-		ev, control, err := decodeLiveFrame([]byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress",`+fields+`}}`), recordDecodeMode{})
-		require.ErrorIs(t, err, errSkipFrame)
-		require.Zero(t, ev.Seq, "a progress control never becomes a data event")
-		require.NotNil(t, control)
-		require.True(t, control.hasProgress)
-		if control.throughSeq == 0 {
-			require.True(t, control.caughtUp)
-		} else {
-			require.EqualValues(t, 19, control.throughSeq)
-			require.False(t, control.caughtUp)
-		}
-	}
-}
-
-func TestDecodeLiveProgressRequiresExplicitValidFields(t *testing.T) {
-	t.Parallel()
-	for _, fields := range []string{
-		`"caughtUp":true`,
-		`"throughSeq":0`,
-		`"throughSeq":null,"caughtUp":true`,
-		`"throughSeq":0,"caughtUp":null`,
-		`"throughSeq":-1,"caughtUp":true`,
-		`"throughSeq":9223372036854775808,"caughtUp":true`,
-		`"throughSeq":1.5,"caughtUp":true`,
-		`"throughSeq":0,"caughtUp":"true"`,
-	} {
-		_, control, err := decodeLiveFrame([]byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress",`+fields+`}}`), recordDecodeMode{})
-		require.Error(t, err, fields)
-		require.NotErrorIs(t, err, errSkipFrame, fields)
-		require.Nil(t, control, fields)
-	}
-}

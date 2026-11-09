@@ -65,26 +65,19 @@ func TestLiveConsumerZstd_MalformedFrameSurfacesAndContinues(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = enc.Close() }()
 	good := enc.EncodeAll(liveCommitFrame(t, 1, "did:plc:a", "create", "c", "r1", true), nil)
-	progress := enc.EncodeAll([]byte(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#progress","throughSeq":10,"caughtUp":true}}`), nil)
 
 	conn := &scriptedConn{steps: []readStep{
 		{data: []byte("not zstd at all"), msgType: websocket.MessageBinary},
-		{data: progress, msgType: websocket.MessageBinary},
 		{data: good, msgType: websocket.MessageBinary},
 	}}
 	dial, dials := scriptedDialer(conn)
-	var controls, blocked int
 	events, errs := runConsumer(t, liveConfig{
-		provider: testLiveProvider(dial), fromTip: true, zstdDict: dict, progress: true,
-		emitProgress:  func(uint64, bool) bool { controls++; return true },
-		blockProgress: func() { blocked++ },
+		provider: testLiveProvider(dial), fromTip: true, zstdDict: dict,
 	}, 1)
 	require.Equal(t, []uint64{1}, seqs(events), "the good frame after the bad one must still deliver")
 	require.NotEmpty(t, errs, "the malformed frame must surface as an error")
 	require.Contains(t, errs[0].Error(), "zstd frame decode")
 	require.Equal(t, 1, *dials)
-	require.Equal(t, 1, blocked)
-	require.Zero(t, controls, "a corrupt compressed frame must block later coverage")
 	var classified *frameError
 	require.False(t, errors.As(errs[0], &classified), "the consumer reports the underlying cause")
 }

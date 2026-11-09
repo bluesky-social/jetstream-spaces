@@ -300,7 +300,7 @@ The private listener serves these Spaces endpoints:
 | GET | `/xrpc/network.bsky.jetstream.spaces.getZstdDictionary` | Fetch the stream compression dictionary. |
 | GET | `/xrpc/network.bsky.jetstream.spaces.getStatus` | Read source synchronization status. |
 
-These routes do not alias the public `network.bsky.jetstream.*` routes. Event payloads keep their `network.bsky.jetstream.subscribeEvents#...` `$type` identifiers. Request and event fields, `xrpc.v1.json` framing, dictionary compression, ordered progress, and archive cursors retain their existing contracts. The `/app` control connection and public authority callbacks do not change.
+These routes do not alias the public `network.bsky.jetstream.*` routes. Event payloads keep their `network.bsky.jetstream.subscribeEvents#...` `$type` identifiers. Request and event fields, `xrpc.v1.json` framing, dictionary compression, and archive cursors retain their existing contracts. The `/app` control connection and public authority callbacks do not change.
 
 The `jetstream-print` command reads the Spaces archive by default. Pass `-public` to select public Jetstream endpoints. Pass `-snapshot-only` to print the sealed archive and exit without live updates.
 
@@ -455,41 +455,23 @@ Protect the broker file and saved OAuth sessions. Do not log secrets, delegation
 
 Read `GET /xrpc/network.bsky.jetstream.spaces.getStatus` on the private daemon. Paginate with `limit` and the returned opaque `cursor` to inspect all sources. `knownSpaces` and `completedSpaces` are totals across sources, not counts for the current page.
 
-Source import, authorization, account processing, and app consumption describe different kinds of progress. An import fence identifies the sequence through which the daemon durably imported a space's current state. Committed coverage is the app's saved proof that it processed events through a sequence, even when the range contained no matching records. Keep these signals separate:
+Source import, authorization, account processing, and app consumption describe different kinds of progress. Keep these signals separate:
 
 | Signal | Meaning |
 | --- | --- |
 | `archiveId` | Durable identity of this archive, available after source startup |
 | Source `complete` | Default: the daemon backfilled current state. Relay-only: it registered for notifications. Deleted spaces also count as complete. |
-| Source `initialImportThrough`, `initialImportToken` | The durable current-state import fence and the token identifying its daemon runtime and space enrollment; absent for relay-only registration |
 | Source `authorization` | Current credential acquisition state or refusal |
 | Source `credentialExpiresAt` | Expiry of a credential that is still held |
 | Account `connected`, `receivedCursor`, `appliedCursor` | Public account connection and processing progress |
 | Account `replayGapAt` | A gap whose recovery required checking accounts' present status |
-| App projection cursor, committed coverage, and error | The app consumer's local progress and failure state |
+| App projection cursor and error | The app consumer's local progress and failure state |
 
 Keep account cursors as strings when reading status. A completed backfill describes an import, not current access. Similarly, failed credential acquisition does not mean that every credential is already unusable: a credential still held by the daemon can remain usable until expiry.
 
-For a TypeScript consumer, pass `progress: true` to `live()`, `snapshot()`, `replay()`, or a Spaces runner. The stream yields `{ kind: "progress", throughSeq, caughtUp }` items in order, and raw batch streams carry them as `batch.progress`. Commit preceding record changes before saving `throughSeq` as the inclusive cursor. `JetstreamRunner` with `new LexIndexer({ mode: "spaces" })` does this for you.
+For a Go consumer, apply each batch and save `Batch.LastCursor()` in the same database transaction. Bind the saved cursor to `archiveId`. If the archive identity changes, rebuild the projection from the new archive. A saved event cursor records what the app applied. It does not prove that the app received all current source data.
 
-Only the live server sets `caughtUp`; sealed archive progress never does. It describes consumption progress, not complete source coverage or valid authorization. Keep those states separate rather than combining them into one healthy flag.
-
-For a Go consumer, request `jetstream.WithProgress()` and process `Batch.Progress()` in iterator order. A progress-only batch can contain no records, and its `LastCursor()` is zero. Use the progress cursor for coverage instead of that record cursor, and commit preceding record changes before saving it as an inclusive checkpoint. The typed client exposes the same methods.
-
-`Batch.CaughtUp()` identifies coverage through a finite live-edge target captured when that live subscription started. Sealed-page progress does not set it. A connected socket or sampled client statistic cannot prove that active records reached the app. If a download, decode, or delivery fails and is skipped, that iterator run can no longer certify further coverage.
-
-To unlock an initially empty view, the app needs both the daemon's import proof and its own committed coverage:
-
-1. Bind the app's checkpoint to `archiveId`, so the coverage belongs to the archive that supplied the records.
-2. Read the exact space's current `initialImportToken` and `initialImportThrough`. An old token is not proof for the current runtime and enrollment.
-3. Wait until the app commits coverage through that fence and commits a live caught-up statement.
-4. Accept a present cursor of `"0"` as valid proof for an empty archive, but do not treat an absent field as proof.
-5. Clear saved readiness after app restart and recheck the daemon's current generation before unlocking again.
-
-The first import of each space forces archive data to disk before reporting readiness. A shared lock delays other source updates during this flush, which orders the completion proof with deletion and enrollment. A slow disk can therefore delay updates for other spaces as well as the space being imported.
-
-Keep the editor locked during failed imports, unfinished replay recovery, or inactive account visibility. The import fence proves a completed import, not current viewer permission or delivery of every later write. Continue to authorize blob downloads with the signed-in user's credential, and keep the app-wide status response private rather than exposing it to browsers.
-
+Keep the app-wide status response private. Continue to authorize record access and blob downloads with the signed-in user's current permissions.
 
 Before deployment, exercise the following cases to test the boundaries that normal startup and a successful write do not cover:
 

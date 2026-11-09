@@ -109,9 +109,6 @@ func (t liveTransport) subscribeURL(request subscribeRequest, dictID uint32) str
 	if t.scoped {
 		q.Set("protocolVersion", "2")
 	}
-	if request.Progress {
-		q.Set("progress", "true")
-	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -288,11 +285,6 @@ func dialWebsocket(ctx context.Context, rawURL string, hc *http.Client, scoped b
 	if echoed := conn.Subprotocol(); echoed != "" && echoed != subscribeSubprotocol {
 		_ = conn.CloseNow()
 		return nil, fmt.Errorf("%w: server selected unoffered subprotocol %q", errLiveInvalidRequest, echoed)
-	}
-	requested, parseErr := url.Parse(rawURL)
-	if parseErr == nil && requested.Query().Get("progress") == "true" && (resp == nil || resp.Header.Get("Jetstream-Progress") != "true") {
-		_ = conn.CloseNow()
-		return nil, fmt.Errorf("%w: source did not acknowledge ordered progress", errLiveInvalidRequest)
 	}
 	if scoped && (resp == nil || resp.Header.Get(protocolVersionHeader) != "2") {
 		_ = conn.CloseNow()

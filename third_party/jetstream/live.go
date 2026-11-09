@@ -21,7 +21,7 @@ const (
 type liveConfig struct {
 	provider dataProvider
 	// cursor is inclusive on the wire; dedupFloor is the highest delivered seq.
-	// fromTip omits the cursor until an event or certified prefix is received.
+	// fromTip omits the cursor until an event is received.
 	cursor          uint64
 	fromTip         bool
 	kinds           []Kind
@@ -34,9 +34,6 @@ type liveConfig struct {
 	zstdDict        []byte
 	refetchDict     func(context.Context) []byte
 	connectionState func(bool)
-	progress        bool
-	emitProgress    func(uint64, bool) bool
-	blockProgress   func()
 }
 
 func (c liveConfig) minBackoff() time.Duration {
@@ -53,31 +50,16 @@ func (c liveConfig) maxBackoff() time.Duration {
 	return liveBackoffMax
 }
 
-// liveConsumer owns reconnects, duplicate removal, and coverage certification.
+// liveConsumer owns reconnects and duplicate removal.
 // Each provider stream owns its connection and decoding resources.
 type liveConsumer struct {
-	cfg             liveConfig
-	lastSeq         uint64
-	seenAny         bool
-	coveredSeq      uint64
-	hasCoverage     bool
-	progressBlocked bool
+	cfg     liveConfig
+	lastSeq uint64
+	seenAny bool
 }
 
-// LastSeq reports delivered events, not scan coverage. Read it after Run returns.
+// LastSeq reports the highest delivered seq or the initial dedup floor. Read it after Run returns.
 func (c *liveConsumer) LastSeq() uint64 { return c.lastSeq }
-
-func (c *liveConsumer) resumeSeq() uint64 { return max(c.lastSeq, c.coveredSeq) }
-
-func (c *liveConsumer) blockCoverage() {
-	if !c.cfg.progress || c.progressBlocked {
-		return
-	}
-	c.progressBlocked = true
-	if c.cfg.blockProgress != nil {
-		c.cfg.blockProgress()
-	}
-}
 
 func newLiveConsumer(cfg liveConfig) *liveConsumer {
 	if cfg.logger == nil {
@@ -133,10 +115,10 @@ func (c *liveConsumer) request() subscribeRequest {
 	request := subscribeRequest{
 		Cursor: c.cfg.cursor, FromTip: c.cfg.fromTip,
 		Kinds: c.cfg.kinds, DIDs: c.cfg.dids, Collections: c.cfg.collections,
-		Progress: c.cfg.progress, ZstdDictionary: c.cfg.zstdDict,
+		ZstdDictionary: c.cfg.zstdDict,
 	}
-	if c.seenAny || c.hasCoverage {
-		request.Cursor = c.resumeSeq()
+	if c.seenAny {
+		request.Cursor = c.LastSeq()
 		request.FromTip = false
 	}
 	return request
@@ -155,24 +137,13 @@ func (c *liveConsumer) session(ctx context.Context, emit func(*Event, error) boo
 	for {
 		ev, info, err := stream.Read(ctx)
 		if errors.Is(err, errSkipFrame) {
-			if info != nil && info.hasProgress {
-				if c.cfg.progress && !c.progressBlocked {
-					if c.cfg.emitProgress != nil && !c.cfg.emitProgress(info.throughSeq, info.caughtUp) {
-						return errEmitStop
-					}
-					c.coveredSeq = max(c.coveredSeq, info.throughSeq)
-					c.hasCoverage = true
-				}
-			} else if info != nil {
+			if info != nil {
 				c.cfg.logger.Info("live stream info frame", "name", info.Name, "message", info.Message)
-			} else {
-				c.blockCoverage()
 			}
 			continue
 		}
 		var frameErr *frameError
 		if errors.As(err, &frameErr) {
-			c.blockCoverage()
 			if !emit(nil, frameErr.err) {
 				return errEmitStop
 			}

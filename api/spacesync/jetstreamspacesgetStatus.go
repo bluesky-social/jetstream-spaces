@@ -63,9 +63,5 @@ type JetstreamSpacesGetStatus_Source struct {
 	Complete            bool    `json:"complete" cborgen:"complete"`
 	CredentialExpiresAt *string `json:"credentialExpiresAt,omitempty" cborgen:"credentialExpiresAt,omitempty"`
 	Error               *string `json:"error,omitempty" cborgen:"error,omitempty"`
-	// initialImportThrough: Decimal inclusive uint64 archive sequence for the first durable current-state import in this runtime/enrollment generation. Zero is valid. Present only with initialImportToken, never for relay-only registration or deletion. Readiness additionally requires ordered consumer scan progress committed through this sequence in the same archiveId.
-	InitialImportThrough *string `json:"initialImportThrough,omitempty" cborgen:"initialImportThrough,omitempty"`
-	// initialImportToken: Opaque identity of the first successful current-state import in this runtime/enrollment generation. Stable through maintenance, fresh after restart or re-enrollment, and invalidated on withdrawal, deletion or worker replacement. This is an import marker, not an authorization proof or access grant.
-	InitialImportToken *string `json:"initialImportToken,omitempty" cborgen:"initialImportToken,omitempty"`
-	Space              string  `json:"space" cborgen:"space"`
+	Space               string  `json:"space" cborgen:"space"`
 }

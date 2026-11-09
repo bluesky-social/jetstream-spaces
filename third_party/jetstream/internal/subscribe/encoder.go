@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/bluesky-social/jetstream/api/jetstream"
@@ -192,27 +191,6 @@ func EncodeV2Info(name, message string) ([]byte, error) {
 	buf, err := msg.AppendJSON(buf)
 	if err != nil {
 		return nil, fmt.Errorf("subscribe: encode info frame: %w", err)
-	}
-	return append(buf, messageFrameSuffix...), nil
-}
-
-// EncodeV2Progress renders ordered scan coverage without creating a data event
-// or advancing the event cursor. Zero is a valid inclusive through sequence.
-func EncodeV2Progress(through uint64, caughtUp bool) ([]byte, error) {
-	if through > math.MaxInt64 {
-		return nil, fmt.Errorf("subscribe: progress sequence exceeds lexicon integer range")
-	}
-	msg := jetstream.JetstreamSubscribeEvents_Message{
-		JetstreamSubscribeEvents_Progress: gt.SomeRef(jetstream.JetstreamSubscribeEvents_Progress{
-			ThroughSeq: int64(through),
-			CaughtUp:   caughtUp,
-		}),
-	}
-	buf := make([]byte, 0, 192)
-	buf = append(buf, messageFramePrefix...)
-	buf, err := msg.AppendJSON(buf)
-	if err != nil {
-		return nil, fmt.Errorf("subscribe: encode progress frame: %w", err)
 	}
 	return append(buf, messageFrameSuffix...), nil
 }

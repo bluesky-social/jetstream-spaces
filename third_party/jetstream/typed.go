@@ -27,10 +27,7 @@ type TypedEvent[T any] struct {
 
 // TypedBatch is a batch of TypedEvents, mirroring Batch.
 type TypedBatch[T any] struct {
-	events      []TypedEvent[T]
-	throughSeq  uint64
-	hasProgress bool
-	caughtUp    bool
+	events []TypedEvent[T]
 }
 
 // Events returns the typed events in this batch. The slice — and any non-nil
@@ -50,14 +47,6 @@ func (b *TypedBatch[T]) LastCursor() uint64 {
 	}
 	return maxSeq
 }
-
-// Progress returns ordered inclusive coverage, with the same explicit-zero and
-// commit-before-persist contract as Batch.Progress.
-func (b *TypedBatch[T]) Progress() (uint64, bool) { return b.throughSeq, b.hasProgress }
-
-// CaughtUp reports progress through the connection's pinned initial live edge,
-// with the same semantics as Batch.CaughtUp.
-func (b *TypedBatch[T]) CaughtUp() bool { return b.hasProgress && b.caughtUp }
 
 // TypedEvents adapts a Client's event stream into records decoded as type T.
 // During archive replay it avoids the generic map[string]any decode that dominates
@@ -125,22 +114,14 @@ func TypedEvents[T any, PT interface {
 		// Fallback (test fakes / non-real engines): assemble typed batches in this
 		// goroutine over the public Events stream. Identical output to the fast
 		// path — both call assembleTyped — just not parallel.
-		progressBlocked := false
 		for batch, err := range c.Events(ctx) {
 			if err != nil {
-				progressBlocked = true
 				if !yield(nil, err) {
 					return
 				}
 				continue
 			}
-			typed := assembleTyped[T, PT](batch.Events(), collection)
-			progressBlocked = progressBlocked || typed.hasDecodeError()
-			if !progressBlocked {
-				typed.throughSeq, typed.hasProgress = batch.Progress()
-				typed.caughtUp = batch.CaughtUp()
-			}
-			if !yield(typed, nil) {
+			if !yield(assembleTyped[T, PT](batch.Events(), collection), nil) {
 				return
 			}
 		}
@@ -166,7 +147,6 @@ func typedRun[T any, PT interface {
 	// the live buffer being empty during any backfill sweep); see that comment
 	// before refactoring.
 	stopped := false
-	progressBlocked := false
 	size := max(re.cfg.BatchSize, 1)
 	bf := backfillSink{
 		transform: func(_ int, evs []Event) any {
@@ -202,26 +182,10 @@ func typedRun[T any, PT interface {
 				return false
 			}
 			for i := range batches {
-				if re.cfg.Progress && !progressBlocked {
-					progressBlocked = batches[i].hasDecodeError()
-				}
 				if !yield(&batches[i], nil) {
 					stopped = true
 					return false
 				}
-			}
-			return true
-		},
-		progress: func(through uint64, caughtUp bool) bool {
-			if stopped {
-				return false
-			}
-			if progressBlocked {
-				return true
-			}
-			if !yield(&TypedBatch[T]{throughSeq: through, hasProgress: true, caughtUp: caughtUp}, nil) {
-				stopped = true
-				return false
 			}
 			return true
 		},
@@ -230,11 +194,7 @@ func typedRun[T any, PT interface {
 		if stopped {
 			return false
 		}
-		typed := assembleTyped[T, PT](batch, collection)
-		if re.cfg.Progress && !progressBlocked {
-			progressBlocked = typed.hasDecodeError()
-		}
-		if !yield(typed, nil) {
+		if !yield(assembleTyped[T, PT](batch, collection), nil) {
 			stopped = true
 			return false
 		}
@@ -251,15 +211,6 @@ func typedRun[T any, PT interface {
 		return true
 	}
 	re.driveRun(ctx, emitBatch, emitErr, bf)
-}
-
-func (b *TypedBatch[T]) hasDecodeError() bool {
-	for i := range b.events {
-		if b.events[i].DecodeErr != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // assembleTyped turns a slice of public events into a TypedBatch[T], decoding

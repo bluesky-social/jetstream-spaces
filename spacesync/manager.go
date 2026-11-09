@@ -879,7 +879,7 @@ func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr err
 			// Relay-only completion is notification registration, recorded by
 			// maintainContext; it claims no backfill of the space.
 			if err == nil && !deleted && !m.opts.RelayOnly {
-				err = m.finishSpace(ctx, sink, ref, w, cat.revision)
+				m.finishSpace(ctx, ref, w)
 			}
 			m.sourceError(ref, err)
 			if err != nil && !authorizationStop(err) {
@@ -1098,10 +1098,6 @@ func (m *Manager) statusPage(after string, limit int) *spacesyncapi.JetstreamSpa
 			w.mu.Unlock()
 		}
 		source := spacesyncapi.JetstreamSpacesGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
-		if w := m.workers[ref]; !m.opts.RelayOnly && !m.deletedSpaces[ref] && w != nil && w.ctx.Err() == nil && w.initialImportToken != "" {
-			source.InitialImportToken = optionalString(w.initialImportToken)
-			source.InitialImportThrough = new(fmt.Sprint(w.initialImportThrough))
-		}
 		out.Sources = append(out.Sources, source)
 	}
 	if end < len(refs) && end > start {

@@ -172,19 +172,6 @@ func negotiateSubprotocol(r *http.Request) []string {
 	return nil
 }
 
-// progressUpgradeWriter acknowledges the opt-in only on an accepted upgrade,
-// never on request-validation, origin, or other HTTP handshake failures.
-type progressUpgradeWriter struct{ http.ResponseWriter }
-
-func (w progressUpgradeWriter) WriteHeader(status int) {
-	if status == http.StatusSwitchingProtocols {
-		w.Header().Set("Jetstream-Progress", "true")
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w progressUpgradeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
 func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *slog.Logger) {
 	if !deps.V2 && deps.RequiredProtocolVersion > 1 {
 		httpError(w, deps, http.StatusBadRequest, "InvalidRequest", "legacy /subscribe is unsupported for an aggregate Spaces archive")
@@ -194,10 +181,6 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 	values, qerr := url.ParseQuery(r.URL.RawQuery)
 	if qerr != nil {
 		httpError(w, deps, http.StatusBadRequest, "InvalidRequest", fmt.Sprintf("%s: %s", ErrInvalidOptions.Error(), qerr.Error()))
-		return
-	}
-	if !deps.V2 && values.Has("progress") {
-		httpError(w, deps, http.StatusBadRequest, "InvalidRequest", "progress requires network.bsky.jetstream.subscribeEvents")
 		return
 	}
 
@@ -293,7 +276,6 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 		}
 		filterPtr.Store(f)
 	}
-	wantProgress := deps.V2 && initialV2Filter.progress
 	if !lifecycle.IsSteadyState(deps.Store) {
 		httpError(w, deps, http.StatusServiceUnavailable, "ServiceUnavailable", "service not ready: bootstrap in progress")
 		return
@@ -449,23 +431,10 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 		// private aggregate retains websocket's same-host Origin validation.
 		acceptOptions.OriginPatterns = []string{"*"}
 	}
-	// Pin the finite live edge before upgrading: a peer may publish as soon as
-	// it sees the response, and ongoing writes must not move the caught-up goal.
-	var progressTarget uint64
-	if wantProgress {
-		progressTarget = deps.Tail.Tip()
-		if progressTarget == 0 {
-			httpError(w, deps, http.StatusServiceUnavailable, "ServiceUnavailable", "service not ready: stream progress warming up")
-			return
-		}
-		w = progressUpgradeWriter{w}
-	}
+	// The peer can publish as soon as it receives the upgrade, before Accept
+	// returns. Server-push subscriptions must already have their live boundary.
 	if deps.V2 && cursorPlan.Mode == ModeLive {
-		if wantProgress {
-			cursorPlan.StartSeq = progressTarget
-		} else {
-			cursorPlan.StartSeq = deps.Tail.Tip()
-		}
+		cursorPlan.StartSeq = deps.Tail.Tip()
 	}
 	conn, err := websocket.Accept(w, r, &acceptOptions)
 	if err != nil {
@@ -570,15 +539,12 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 			fmt.Sprintf("requested timestamp cursor below retention floor; starting at seq %d", startSeq))
 		if ierr != nil {
 			logger.Error("encode info frame", "err", ierr)
-			if wantProgress {
-				return
-			}
 		} else if !writeFrame(ctx, conn, wantZstd, info) {
 			return
 		}
 	}
 
-	runSubscriberLoop(ctx, conn, deps, loadFilter, startSeq, scheme, wantProgress, progressTarget, logger)
+	runSubscriberLoop(ctx, conn, deps, loadFilter, startSeq, scheme, logger)
 }
 
 // writeFrame writes one already-encoded v2 frame, compressing it for
@@ -662,8 +628,6 @@ func runSubscriberLoop(
 	loadFilter func() eventFilter,
 	startSeq uint64,
 	scheme string,
-	progress bool,
-	progressTarget uint64,
 	logger *slog.Logger,
 ) {
 	compress := scheme == compressionSchemeZstd
@@ -673,7 +637,6 @@ func runSubscriberLoop(
 	slowDetector := newSlowDetector(deps.Tail.SlowConfig())
 	batchMax := deps.Tail.ReadBatch()
 	cursor := startSeq
-	boundedScan := progress
 
 	// sendError emits a terminal xrpc.v1.json error frame on v2
 	// connections; the caller returns (closing the connection)
@@ -709,14 +672,7 @@ func runSubscriberLoop(
 		// Bound the read so the loop wakes periodically to send keepalive
 		// pings even when the stream is idle (ReadFrom blocks at the tip).
 		readCtx, rcancel := context.WithTimeout(ctx, pingInterval)
-		var batch []*Entry
-		var next uint64
-		var err error
-		if boundedScan {
-			batch, next, err = deps.Tail.readThrough(readCtx, cursor, batchMax, progressTarget)
-		} else {
-			batch, next, err = deps.Tail.ReadFrom(readCtx, cursor, batchMax)
-		}
+		batch, next, err := deps.Tail.ReadFrom(readCtx, cursor, batchMax)
 		rcancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -735,9 +691,13 @@ func runSubscriberLoop(
 			return
 		}
 
-		// Only a finite scan can successfully finish without advancing: an
-		// empty prefix is covered immediately, without waiting for a new write.
-		if next < cursor || (next == cursor && !(boundedScan && cursor >= progressTarget)) {
+		// Forward-progress invariant: a non-error ReadFrom must advance the
+		// cursor. Blocking at the live tip surfaces as DeadlineExceeded
+		// (handled above); a hot hit or cold batch always advances past what
+		// it returned. A non-advancing non-error return (e.g. an empty cold
+		// batch with next == cursor) would spin this loop hot, so treat it as
+		// a contract violation and disconnect.
+		if next <= cursor {
 			logger.Error("tail ReadFrom returned non-advancing cursor",
 				"cursor", cursor, "next", next, "batch", len(batch))
 			sendError("InternalError", "stream read failed; reconnect")
@@ -771,26 +731,18 @@ func runSubscriberLoop(
 			} else {
 				body, eerr = e.Encoded()
 			}
-			if errors.Is(eerr, errSkipEvent) && !progress {
+			if errors.Is(eerr, errSkipEvent) {
 				deps.Metrics.incEventsSkippedSync()
 				continue
 			}
 			if eerr != nil {
 				deps.Metrics.incEncodeErrors()
 				logger.Warn("encode error", "err", eerr, "kind", int(e.Event.Kind), "did", e.Event.DID)
-				if progress {
-					sendError("InternalError", "event encoding failed; reconnect")
-					return
-				}
 				continue
 			}
 
 			if max := f.MaxMessageSizeBytes(); max > 0 && uint32(len(body)) > max {
 				deps.Metrics.incEventsOversize()
-				if progress {
-					sendError("InternalError", "event exceeds maxMessageSizeBytes; reconnect without the size cap")
-					return
-				}
 				continue
 			}
 
@@ -811,10 +763,6 @@ func runSubscriberLoop(
 				if cerr != nil {
 					deps.Metrics.incEncodeErrors()
 					logger.Warn("compress error", "err", cerr, "kind", int(e.Event.Kind), "did", e.Event.DID)
-					if progress {
-						sendError("InternalError", "event compression failed; reconnect")
-						return
-					}
 					continue
 				}
 				msgType = websocket.MessageBinary
@@ -828,25 +776,6 @@ func runSubscriberLoop(
 			}
 
 			deps.Metrics.incEventsSent(scheme, len(payload), len(body))
-		}
-
-		if progress {
-			frame, err := EncodeV2Progress(next-1, next >= progressTarget)
-			if err != nil {
-				logger.Error("encode progress frame", "err", err)
-				sendError("InternalError", "stream progress encoding failed; reconnect")
-				return
-			}
-			if max := loadFilter().MaxMessageSizeBytes(); max > 0 && uint64(len(frame)) > uint64(max) {
-				sendError("InternalError", "progress exceeds maxMessageSizeBytes; reconnect without the size cap")
-				return
-			}
-			if !writeFrame(ctx, conn, compress, frame) {
-				return
-			}
-			if next >= progressTarget {
-				boundedScan = false
-			}
 		}
 
 		cursor = next

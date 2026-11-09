@@ -23,7 +23,6 @@ type SpacesSubscribeEvents_Message struct {
 	JetstreamSubscribeEvents_Sync     gt.Ref[jetstream.JetstreamSubscribeEvents_Sync]
 	JetstreamSubscribeEvents_Scope    gt.Ref[jetstream.JetstreamSubscribeEvents_Scope]
 	JetstreamSubscribeEvents_Info     gt.Ref[jetstream.JetstreamSubscribeEvents_Info]
-	JetstreamSubscribeEvents_Progress gt.Ref[jetstream.JetstreamSubscribeEvents_Progress]
 	Unknown                           gt.Ref[lextypes.UnknownUnionVariant]
 }
 
@@ -60,11 +59,6 @@ func (u SpacesSubscribeEvents_Message) AppendJSON(buf []byte) ([]byte, error) {
 	if u.JetstreamSubscribeEvents_Info.HasVal() {
 		v := *u.JetstreamSubscribeEvents_Info.Val()
 		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#info"
-		return v.AppendJSON(buf)
-	}
-	if u.JetstreamSubscribeEvents_Progress.HasVal() {
-		v := *u.JetstreamSubscribeEvents_Progress.Val()
-		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#progress"
 		return v.AppendJSON(buf)
 	}
 	if u.Unknown.HasVal() {
@@ -136,14 +130,6 @@ func (u *SpacesSubscribeEvents_Message) UnmarshalJSONAt(data []byte, pos int) (i
 		}
 		u.JetstreamSubscribeEvents_Info = gt.SomeRef(v)
 		return endPos, nil
-	case "network.bsky.jetstream.subscribeEvents#progress":
-		var v jetstream.JetstreamSubscribeEvents_Progress
-		endPos, err = v.UnmarshalJSONAt(data, pos)
-		if err != nil {
-			return 0, err
-		}
-		u.JetstreamSubscribeEvents_Progress = gt.SomeRef(v)
-		return endPos, nil
 	default:
 		u.Unknown = gt.SomeRef(lextypes.UnknownUnionVariant{Type: typ, Raw: json.RawMessage(data[pos:endPos])})
 		return endPos, nil
@@ -183,11 +169,6 @@ func (u SpacesSubscribeEvents_Message) AppendCBOR(buf []byte) ([]byte, error) {
 	if u.JetstreamSubscribeEvents_Info.HasVal() {
 		v := *u.JetstreamSubscribeEvents_Info.Val()
 		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#info"
-		return v.AppendCBOR(buf)
-	}
-	if u.JetstreamSubscribeEvents_Progress.HasVal() {
-		v := *u.JetstreamSubscribeEvents_Progress.Val()
-		v.LexiconTypeID = "network.bsky.jetstream.subscribeEvents#progress"
 		return v.AppendCBOR(buf)
 	}
 	if u.Unknown.HasVal() {
@@ -257,14 +238,6 @@ func (u *SpacesSubscribeEvents_Message) UnmarshalCBORAt(data []byte, pos int) (i
 			return 0, err
 		}
 		u.JetstreamSubscribeEvents_Info = gt.SomeRef(v)
-		return pos, nil
-	case "network.bsky.jetstream.subscribeEvents#progress":
-		var v jetstream.JetstreamSubscribeEvents_Progress
-		pos, err = v.UnmarshalCBORAt(data, pos)
-		if err != nil {
-			return 0, err
-		}
-		u.JetstreamSubscribeEvents_Progress = gt.SomeRef(v)
 		return pos, nil
 	default:
 		startPos := pos

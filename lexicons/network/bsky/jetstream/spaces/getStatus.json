@@ -82,14 +82,6 @@
           "type": "boolean",
           "description": "Past progress during this run, not current access. In the default mode, the current state of the space was backfilled (or the space was deleted). In relay-only mode, which runs no historical backfill, notification registration with the space authority succeeded (or the space was deleted); writers are archived from their first notified write onward."
         },
-        "initialImportThrough": {
-          "type": "string",
-          "description": "Decimal inclusive uint64 archive sequence for the first durable current-state import in this runtime/enrollment generation. Zero is valid. Present only with initialImportToken, never for relay-only registration or deletion. Readiness additionally requires ordered consumer scan progress committed through this sequence in the same archiveId."
-        },
-        "initialImportToken": {
-          "type": "string",
-          "description": "Opaque identity of the first successful current-state import in this runtime/enrollment generation. Stable through maintenance, fresh after restart or re-enrollment, and invalidated on withdrawal, deletion or worker replacement. This is an import marker, not an authorization proof or access grant."
-        },
         "error": {
           "type": "string"
         },

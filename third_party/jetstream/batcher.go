@@ -12,16 +12,14 @@ import "sync"
 // timer goroutine. The mutex also serializes the downstream emit so the
 // iterator's yield is never called concurrently.
 type batcher struct {
-	mu              sync.Mutex
-	size            int
-	buf             []Event
-	emit            func(batch []Event) bool
-	emitErr         func(error) bool // serialized recoverable-error emission
-	emitProgress    func(uint64, bool) bool
-	progressBlocked bool   // a skipped data failure invalidates later prefix coverage
-	stop            bool   // set once emit returned false; further adds are no-ops
-	onStop          func() // fired exactly once when the batcher first stops
-	onced           bool   // guards onStop
+	mu      sync.Mutex
+	size    int
+	buf     []Event
+	emit    func(batch []Event) bool
+	emitErr func(error) bool // serialized recoverable-error emission
+	stop    bool             // set once emit returned false; further adds are no-ops
+	onStop  func()           // fired exactly once when the batcher first stops
+	onced   bool             // guards onStop
 }
 
 func newBatcher(size int, emit func(batch []Event) bool, emitErr func(error) bool) *batcher {
@@ -94,34 +92,6 @@ func (b *batcher) emitError(err error) bool {
 		return true
 	}
 	if !b.emitErr(err) {
-		b.stop = true
-		b.fireStopLocked()
-		return false
-	}
-	return true
-}
-
-// blockProgress fences the rest of this run after data was not delivered. Errors
-// remain recoverable for ordinary iteration, but later pages/frames cannot certify
-// over a skipped row or block, even when the caller accepts the error.
-func (b *batcher) blockProgress() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.progressBlocked = true
-}
-
-// coverage flushes earlier events and serializes progress-only delivery against
-// the periodic flusher, preserving iterator order without changing event cursors.
-func (b *batcher) coverage(through uint64, caughtUp bool) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.flushLocked() {
-		return false
-	}
-	if b.progressBlocked || b.emitProgress == nil {
-		return true
-	}
-	if !b.emitProgress(through, caughtUp) {
 		b.stop = true
 		b.fireStopLocked()
 		return false

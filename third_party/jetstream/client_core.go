@@ -34,7 +34,6 @@ type engineConfig struct {
 	// Only meaningful when Backfill is true.
 	BackfillOnly bool
 	LiveCursor   uint64 // pure-live resume cursor when !Backfill
-	Progress     bool   // opt-in ordered scan coverage, independent of event cursors
 	BatchSize    int
 	// MaxBatchDelay bounds how long a partial batch waits before flushing in
 	// the steady-state live tail. Zero uses defaultMaxBatchDelay.
@@ -190,9 +189,6 @@ type backfillSink struct {
 	// emit delivers one non-error block payload (entryResult.Payload) in seq
 	// order; returns false to stop. Only called for non-error results.
 	emit func(entryResult) bool
-	// progress delivers coverage only after all earlier callbacks succeeded.
-	// The batcher serializes it with event/error delivery and flushes first.
-	progress func(uint64, bool) bool
 }
 
 // Run drives the stream until ctx is cancelled or the consumer stops. It emits
@@ -236,14 +232,13 @@ func (e *replayEngine) runWithBackfill(ctx context.Context, emitBatch func([]Eve
 		e.runBackfillThenLive(ctx, emitBatch, emitErr, bf)
 		return
 	}
-	e.runLiveOnly(ctx, emitBatch, emitErr, bf)
+	e.runLiveOnly(ctx, emitBatch, emitErr)
 }
 
 // runLiveOnly is the pure live-tail path (no backfill options): tail from the
 // caller's saved cursor (or the current tip) with no archive negotiation.
-func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
+func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool) {
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
-	b.emitProgress = bf.progress
 	liveCtx, stopLive := context.WithCancel(ctx)
 	defer stopLive()
 	// Register onStop BEFORE starting the flusher: the flusher's first yield can
@@ -277,9 +272,6 @@ func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) 
 		logger:          e.logger,
 		backoffMin:      e.cfg.LiveBackoffMin,
 		connectionState: e.setLiveConnected,
-		progress:        e.cfg.Progress,
-		emitProgress:    b.coverage,
-		blockProgress:   b.blockProgress,
 	})
 	// Route both events and errors through the batcher so the downstream yield
 	// is serialized against the flusher goroutine, and an error the consumer
@@ -381,9 +373,6 @@ func (e *replayEngine) backfillEmitFunc(b *batcher, bf backfillSink, dl *downloa
 	if bf.transform == nil {
 		// Legacy path: per-event batching on the serial reassembler goroutine.
 		return func(res entryResult) bool {
-			if res.Err != nil {
-				b.blockProgress()
-			}
 			for _, ev := range res.Events {
 				if !b.add(ev) {
 					return false
@@ -401,9 +390,6 @@ func (e *replayEngine) backfillEmitFunc(b *batcher, bf backfillSink, dl *downloa
 	dl.setTransform(bf.transform)
 	var consumerStopped bool
 	return func(res entryResult) bool {
-			if res.Err != nil {
-				b.blockProgress()
-			}
 			if res.Payload != nil {
 				if !bf.emit(res) {
 					consumerStopped = true
@@ -448,7 +434,7 @@ func (e *replayEngine) backfillEmitFunc(b *batcher, bf backfillSink, dl *downloa
 // DID-level markers (#account/#identity/#sync) ride inline through every page
 // whose plan touches their blocks, via the §R4-revised sentinel index — no
 // snapshot, no client-side suppression. The folding consumer converges.
-func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, emit func(entryResult) bool, backfillStopped func() bool, startCursor uint64, b *batcher) (sealedTip uint64, stopped bool, err error) {
+func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, emit func(entryResult) bool, backfillStopped func() bool, startCursor uint64) (sealedTip uint64, stopped bool, err error) {
 	cursor := startCursor
 	pinned := false
 	for {
@@ -484,9 +470,6 @@ func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, e
 		// would falsely report convergence on the final page before the sweep's
 		// last download completes).
 		e.recordPage(sealedTip, plan.PlannedThroughSeq)
-		if e.cfg.Progress && !b.coverage(plan.PlannedThroughSeq, false) {
-			return sealedTip, true, nil
-		}
 
 		prevCursor := cursor
 		cursor = plan.PlannedThroughSeq
@@ -517,12 +500,11 @@ func (e *replayEngine) sweepSealedArchive(ctx context.Context, dl *downloader, e
 // sealed archive, not the full up-to-the-instant stream.
 func (e *replayEngine) runBackfillOnly(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
-	b.emitProgress = bf.progress
 	dl := newDownloader(e.cfg.Provider, e.cfg.Concurrency, e.matcher.wantsSegment)
 	dl.setRecordMode(e.cfg.recordMode())
 	emit, backfillStopped := e.backfillEmitFunc(b, bf, dl)
 
-	_, _, err := e.sweepSealedArchive(ctx, dl, emit, backfillStopped, e.cfg.Request.AfterSeq, b)
+	_, _, err := e.sweepSealedArchive(ctx, dl, emit, backfillStopped, e.cfg.Request.AfterSeq)
 	if err != nil && ctx.Err() == nil {
 		// A plan failure mid-pagination is terminal: there is no archive transport
 		// plan to run. A ctx-cancellation (ctx.Err() != nil) is a clean stop.
@@ -557,7 +539,6 @@ func (e *replayEngine) runBackfillOnly(ctx context.Context, emitBatch func([]Eve
 // (design §5.1, §R1). DID-level markers ride inline via the sentinel index.
 func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([]Event) bool, emitErr func(error) bool, bf backfillSink) {
 	b := newBatcher(e.cfg.BatchSize, emitBatch, emitErr)
-	b.emitProgress = bf.progress
 	dl := newDownloader(e.cfg.Provider, e.cfg.Concurrency, e.matcher.wantsSegment)
 	dl.setRecordMode(e.cfg.recordMode())
 	emit, backfillStopped := e.backfillEmitFunc(b, bf, dl)
@@ -575,7 +556,7 @@ func (e *replayEngine) runBackfillThenLive(ctx context.Context, emitBatch func([
 
 	cursor := e.cfg.Request.AfterSeq
 	for {
-		sealedTip, stopped, serr := e.sweepSealedArchive(loopCtx, dl, emit, backfillStopped, cursor, b)
+		sealedTip, stopped, serr := e.sweepSealedArchive(loopCtx, dl, emit, backfillStopped, cursor)
 		if serr != nil {
 			// A plan failure is terminal; a ctx cancellation is a clean stop.
 			if loopCtx.Err() == nil {
@@ -707,9 +688,6 @@ func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cuto
 		logger:          e.logger,
 		backoffMin:      e.cfg.LiveBackoffMin,
 		connectionState: e.setLiveConnected,
-		progress:        e.cfg.Progress,
-		emitProgress:    b.coverage,
-		blockProgress:   b.blockProgress,
 	})
 	err = consumer.Run(ctx, func(ev *Event, cerr error) bool {
 		if cerr != nil {
@@ -722,7 +700,7 @@ func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cuto
 		}
 		return b.add(*ev)
 	})
-	return consumer.resumeSeq(), err
+	return consumer.LastSeq(), err
 }
 
 // fetchZstdDict fetches the server's current live-tail compression

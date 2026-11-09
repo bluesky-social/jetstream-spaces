@@ -20,11 +20,11 @@ backfill/cutover design); the original client design is
 
 Paths below describe public Jetstream by default. Go consumers select Spaces with `jetstream.WithSpaces()`. TypeScript consumers select it with `mode: "spaces"`. Spaces uses `/xrpc/network.bsky.jetstream.spaces.` followed by `subscribeEvents`, `planSnapshot`, `listSegments`, `getSegment`, `getBlock`, or `getZstdDictionary`. The embedding space-sync daemon also serves `network.bsky.jetstream.spaces.getStatus`.
 
-Spaces fixes logical `protocolVersion=2` without `getCapabilities` discovery. It does not fall back to public routes or legacy `/subscribe`. Protocol headers, format 1/2 checks, dictionary negotiation, `xrpc.v1.json` framing, progress acknowledgments, and archive-to-live cursor rules still apply. Event payload `$type` identifiers remain `network.bsky.jetstream.subscribeEvents#...`. Route selection does not change archive identity or make cursors portable across archives.
+Spaces fixes logical `protocolVersion=2` without `getCapabilities` discovery. It does not fall back to public routes or legacy `/subscribe`. Protocol headers, format 1/2 checks, dictionary negotiation, `xrpc.v1.json` framing, and archive-to-live cursor rules still apply. Event payload `$type` identifiers remain `network.bsky.jetstream.subscribeEvents#...`. Route selection does not change archive identity or make cursors portable across archives.
 
 The Go client constructs one private `dataProvider` through `Subscribe`. `WithSpaces()` selects the factory during option processing only. The default public provider uses the fixed unversioned public contract without capability discovery. No shared engine, downloader, or live consumer selects a logical protocol version. Providers capture transport and record-decode configuration at construction and support concurrent planning and downloads.
 
-`provider.go` defines planning, segment/block downloads, dictionary retrieval, and event subscription. Providers do not expose capabilities, preparation, endpoint getters, or version selectors. Each returned stream owns its socket and decoder. Subscription success means that the connection is established and passes the progress acknowledgment and read-limit checks. `Read` honors its own context. Repeated or concurrent `Close` calls release resources and unblock a pending read. Streams do not reconnect internally.
+`provider.go` defines planning, segment/block downloads, dictionary retrieval, and event subscription. Providers do not expose capabilities, preparation, endpoint getters, or version selectors. Each returned stream owns its socket and decoder. Subscription success means that the connection is established and passes the protocol-header and read-limit checks. `Read` honors its own context. Repeated or concurrent `Close` calls release resources and unblock a pending read. Streams do not reconnect internally.
 
 
 ## The shape of the problem
@@ -137,13 +137,6 @@ recoverable errors — the good prefix of an entry's blocks is emitted, then
 the error, then the next entry continues. Malformed rows are surfaced
 alongside the block's valid rows, never silently dropped.
 
-With `WithProgress`, successfully downloaded and delivered pages additionally
-yield ordered coverage through `plannedThroughSeq`, after flushing pending
-events. A skipped download/block/row failure disables later coverage for the
-whole iteration, even when the caller accepts its recoverable error. Typed
-record `DecodeErr` likewise prevents subsequent typed coverage. Ordinary event
-iteration and event cursor semantics are unchanged.
-
 `--backfill-only` (`WithSnapshotOnly`) stops here: a point-in-time snapshot of
 the matched *sealed* range, no cutover — rows still in the active
 (unsealed) segment are deliberately not included.
@@ -191,23 +184,10 @@ the client matcher remains the correctness backstop),
 `zstdDictionary=<id>` when compression is on. Read limit: 32 MiB
 (`defaultLiveReadLimit`) — v2 frames embed record CBOR.
 
-`WithProgress` additionally sends `progress=true`; successful upgrades must
-acknowledge `Jetstream-Progress: true` or the client fails terminally. This does
-not change protocol-version or `xrpc.v1.json` subprotocol negotiation. Typed
-`#progress` controls carry inclusive `throughSeq` (zero is valid) and `caughtUp`.
-The client flushes earlier events and yields progress-only batches under the
-same serialization lock as event/error delivery. Unknown data kinds or malformed
-frames disable later coverage rather than certifying across skipped data.
-The server pins a finite live-edge target before the subscription starts and
-sets `caughtUp` only after scanning reaches it; all sealed-page progress is
-`caughtUp=false`. Neither a successful connection nor an early prefix certifies
-that the active backlog was consumed.
-
-**Reconnect resume**: after event or progress delivery, reconnects send
-`cursor=max(last matching event, covered prefix)` so a quiet filtered stream
-cannot re-anchor at a newer tip and skip disconnected writes. Explicit zero
-coverage also pins a resume cursor of zero. Without delivered coverage the
-ordinary `seenAny` distinction preserves the from-tip behavior.
+**Reconnect resume**: after any delivery, reconnects send
+`cursor=lastSeq` (re-anchoring at the tip would gap); `seenAny`
+disambiguates "from-tip, nothing yet" (keep omitting the cursor) from a
+real resume.
 
 **Too-old cursor (§14)**: a seq cursor below the server's lookback floor
 is a pre-upgrade HTTP 400 whose XRPC error envelope names `CursorTooOld`
@@ -288,15 +268,6 @@ is the legacy `/subscribe` endpoint, which uses a different dictionary.
   persistence: process the batch, persist `LastCursor` once (default batch
   size 64, `WithBatchSize`; live partial batches flush on
   `MaxBatchDelay`, default 20ms).
-- `WithProgress`, `Batch.Progress() (uint64, bool)`, and
-  `TypedBatch.Progress()` expose ordered coverage separately from LastCursor.
-  False presence makes no coverage claim; true with zero is valid. Commit all
-  prior events before persisting it. Progress-only batches have no Events and
-  LastCursor zero. `Batch.CaughtUp()` / `TypedBatch.CaughtUp()` flag only live
-  coverage through that connection's pinned start target; this is not a claim
-  that no later writes exist. Coverage is relative to the requested filter and
-  starting cursor, not earlier unrequested history. After skipped data, restart
-  from previously saved coverage to regain progress certification.
 - Replay window: `WithAfterSeq` (exclusive; `WithAfterSeq(0)` = the
   whole archive) / `WithBeforeSeq` (inclusive; requires
   `WithSnapshotOnly` — a live tail with an upper bound would silently
@@ -324,7 +295,7 @@ is the legacy `/subscribe` endpoint, which uses a different dictionary.
 
 Both providers use the same declarations in `errors.go`. Existing `errors.Is` checks for `ErrFatal` and `ErrLiveCursorTooOld` remain valid. `errors.As` finds `*CursorTooOldError`, underlying `*xrpc.Error` values, and network/WebSocket errors. HTTP error names, status codes, and host attribution remain available. The reconnect notification retains `jetstream: live tail reconnecting: `.
 
-A private `frameError` marks one consumed malformed or undecompressible message. The consumer reports its original cause, blocks later coverage, and keeps reading the same connection. An unknown skipped frame also blocks coverage. Terminal protocol errors do not use `frameError`. A `permanentError` prevents retrying the same request, but does not turn every individual artifact failure into `ErrFatal`. Typed record `DecodeErr` remains separate from stream errors.
+A private `frameError` marks one consumed malformed or undecompressible message. The consumer reports its original cause and keeps reading the same connection. Unknown frames are skipped. Terminal protocol errors do not use `frameError`. A `permanentError` prevents retrying the same request, but does not turn every individual artifact failure into `ErrFatal`. Typed record `DecodeErr` remains separate from stream errors.
 
 ## Event shape
 

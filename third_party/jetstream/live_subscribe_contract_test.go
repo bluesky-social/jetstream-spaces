@@ -100,54 +100,6 @@ func TestLiveSubscriptionDoesNotClassifyPlainTextRejection(t *testing.T) {
 	require.Equal(t, 400, rpcErr.StatusCode)
 }
 
-func TestLiveProgressRequiresExplicitAcknowledgement(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		request   bool
-		ack       string
-		wantError bool
-	}{
-		{name: "ordinary caller unchanged"},
-		{name: "unsupported source", request: true, wantError: true},
-		{name: "wrong acknowledgement", request: true, ack: "false", wantError: true},
-		{name: "supported source", request: true, ack: "true"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			closed := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				defer close(closed)
-				if tc.ack != "" {
-					w.Header().Set("Jetstream-Progress", tc.ack)
-				}
-				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{subscribeSubprotocol}})
-				if err != nil {
-					return
-				}
-				defer func() { _ = conn.CloseNow() }()
-				<-conn.CloseRead(r.Context()).Done()
-			}))
-			defer srv.Close()
-			transport := liveTransport{host: srv.URL, path: "/xrpc/network.bsky.jetstream.subscribeEvents"}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			stream, err := transport.SubscribeEvents(ctx, subscribeRequest{Progress: tc.request})
-			if tc.wantError {
-				require.ErrorIs(t, err, errLiveInvalidRequest)
-				require.Nil(t, stream)
-			} else {
-				require.NoError(t, err)
-				require.NoError(t, stream.Close())
-			}
-			select {
-			case <-closed:
-			case <-ctx.Done():
-				t.Fatal("subscription cleanup did not close the socket")
-			}
-		})
-	}
-}
-
 func TestLiveStreamFrameRecoveryAndTerminalErrors(t *testing.T) {
 	t.Parallel()
 	conn := &scriptedConn{steps: []readStep{

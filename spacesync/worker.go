@@ -56,9 +56,6 @@ type worker struct {
 	rejectedReplacement         bool
 	notifyRenew                 time.Time
 	hintGeneration, appliedHint uint64
-	// The manager lock guards this runtime/enrollment's first durable import.
-	initialImportToken   string
-	initialImportThrough uint64
 }
 
 func renewalTime(now, expiry time.Time) time.Time {

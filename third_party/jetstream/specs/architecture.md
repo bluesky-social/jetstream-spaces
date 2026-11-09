@@ -4,9 +4,9 @@ This is a fast orientation map for an agent dropping into the codebase: what the
 
 If you're here to make a change, the useful reading order is usually: this file (get oriented) → `specs/invariants.md` (the rules you can't break) → the relevant `docs/README.md` section → the package `doc.go`.
 
-The local Spaces runtime shares this engine but uses `network.bsky.jetstream.spaces.*` routes and separate storage and trust boundaries. Public routes below keep their existing contracts. Spaces fixes logical protocol 2, has no `getCapabilities`, and serves no public or legacy aliases. Clients select it with Go `jetstream.WithSpaces()` or TypeScript `mode: "spaces"`. Payload `$type` identifiers, format validation, framing, dictionary compression, progress, and cursor semantics stay unchanged.
+The local Spaces runtime shares this engine but uses `network.bsky.jetstream.spaces.*` routes and separate storage and trust boundaries. Public routes below keep their existing contracts. Spaces fixes logical protocol 2, has no `getCapabilities`, and serves no public or legacy aliases. Clients select it with Go `jetstream.WithSpaces()` or TypeScript `mode: "spaces"`. Payload `$type` identifiers, format validation, framing, dictionary compression and cursor semantics stay unchanged.
 
-The Go client selects one private provider factory during `Subscribe`. Public requests use the fixed unversioned contract without discovery. `WithSpaces()` selects the fixed Spaces provider, which still sends `protocolVersion=2`. Providers own endpoint paths, archive HTTP transport, and each live connection and decoder. One shared engine owns replay, parallel decode, batching, reconnects, dictionary fallback, and coverage. See `provider.go`, `provider_archive.go`, `provider_live.go`, and `errors.go` for these boundaries.
+The Go client selects one private provider factory during `Subscribe`. Public requests use the fixed unversioned contract without discovery. `WithSpaces()` selects the fixed Spaces provider, which still sends `protocolVersion=2`. Providers own endpoint paths, archive HTTP transport, and each live connection and decoder. One shared engine owns replay, parallel decode, batching, reconnects, and dictionary fallback. See `provider.go`, `provider_archive.go`, `provider_live.go`, and `errors.go` for these boundaries.
 
 
 ## What jetstream is

@@ -52,20 +52,6 @@
 // All managed spaces are included, with no space selector. Include Event.Space
 // in record keys while retaining the original DID, collection, and record key.
 //
-// WithProgress opts into ordered coverage, separate from matching-event cursors.
-// Batch.Progress returns (throughSeq, present), including (0, true) for an empty
-// scanned prefix. The client flushes preceding events before progress-only
-// batches; commit those events before persisting coverage. LastCursor continues
-// to mean the maximum matching-event seq, and is zero on progress-only batches.
-// Batch.CaughtUp identifies coverage through the finite live-edge target pinned
-// at connection start; sealed-page progress never sets it. Neither connecting
-// nor observing Stats is a readiness proof. Coverage is relative to the requested
-// filters and replay/resume floor. A skipped block/row/frame or typed DecodeErr
-// suppresses further coverage for that Events run, even if iteration continues;
-// restart from saved coverage after resolving the failure. TypedBatch exposes
-// matching Progress and CaughtUp methods. Unsupported live sources fail the
-// progress handshake; callers not opting in keep the ordinary event-only stream.
-//
 // Delivery is at-least-once and the contract is eventually-consistent: the
 // caller must process events idempotently and FOLD the stream (creates/updates
 // apply; deletes, account-deletes, syncs, and scope actions remove). Scoped sync
@@ -81,8 +67,8 @@
 // ErrLiveCursorTooOld, and errors.As finds *CursorTooOldError and underlying
 // *xrpc.Error values. HTTP status, error name, and host attribution remain
 // available. Network and WebSocket errors retain their causes. A malformed live
-// message reports its original decode error and blocks later coverage, but does
-// not reconnect or end the stream. Typed record DecodeErr stays separate from
+// message reports its original decode error without reconnecting or ending the
+// stream. Typed record DecodeErr stays separate from
 // stream errors.
 //
 // Sequence values are monotonic but need not be contiguous: an unclean server

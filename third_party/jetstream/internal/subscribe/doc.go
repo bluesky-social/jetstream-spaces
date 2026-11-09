@@ -48,7 +48,7 @@
 //     each endpoint's wire format — Encode (v1-compatible bare JSON
 //     objects) and EncodeV2 (proposal-0015 xrpc.v1.json message frames
 //     built through the lexgen-generated union, plus EncodeV2Error /
-//     EncodeV2Info / EncodeV2Progress for error and control frames).
+//     EncodeV2Info for the error and advisory frames).
 //
 //   - cursor.go: resolves the ?cursor= query parameter (seq or unix-µs
 //     timestamp) against the manifest, clamped to the configured
@@ -146,21 +146,6 @@
 //   - Pre-upgrade errors are XRPC JSON envelopes with structured names
 //     (InvalidRequest, CursorTooOld, UnknownZstdDictionary,
 //     ServiceUnavailable); clients match names, not body text.
-//   - progress=true opts into ordered #progress {throughSeq, caughtUp}
-//     controls, acknowledged only on a successful upgrade with
-//     Jetstream-Progress: true. The xrpc.v1.json negotiation is unchanged.
-//     Each certificate follows every eligible event in a successfully scanned
-//     prefix and reports exclusive-next minus one, including filtered/private
-//     rows, compacted rows, and registered vacancies. Zero is valid.
-//   - The progress target is a finite live edge pinned before upgrade.
-//     caughtUp is false until the reader reaches it and may stay true later;
-//     moving writes never extend this initial goal. Tail.readThrough completes
-//     empty/idle prefixes immediately, then ordinary ReadFrom parks at the tip.
-//     Neither progress field changes event cursors or creates an archive event.
-//   - Progress subscriptions terminate on read, encode, compression, and size
-//     failures rather than skip a row and certify across it. Non-progress
-//     subscriptions retain their existing skip behavior. Legacy /subscribe
-//     rejects progress requests rather than imply unsupported coverage.
 //
 // # Cursor replay and compression
 //
@@ -233,6 +218,5 @@
 //     decoder.
 //
 // The maxMessageSizeBytes cap is enforced on the whole uncompressed frame
-// (envelope included on v2) for all clients on both endpoints. With progress=true,
-// exceeding it terminates the subscription instead of silently skipping data.
+// (envelope included on v2) for all clients on both endpoints.
 package subscribe

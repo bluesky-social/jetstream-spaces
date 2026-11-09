@@ -14,11 +14,6 @@
             "type": "integer",
             "description": "Resume position, inclusive: the server replays events with seq >= cursor and the client dedups the overlap. Values >= 1e15 are interpreted as a unix-microseconds timestamp instead of a seq and translated to the first seq witnessed at or after that instant; a timestamp below the retention floor clamps up to the floor and an #info OutdatedCursor frame is sent. Omitted: start at the live tip."
           },
-          "progress": {
-            "type": "boolean",
-            "default": false,
-            "description": "Opt into ordered #progress coverage messages. Successful upgrades acknowledge support with Jetstream-Progress: true; clients must reject a missing acknowledgement. Progress covers only successfully scanned ranges, including filtered rows and registered vacancies. caughtUp becomes true only after scanning through the finite live edge pinned before upgrade."
-          },
           "kinds": {
             "type": "array",
             "maxLength": 5,
@@ -42,7 +37,7 @@
             "minimum": 0,
             "maximum": 4294967295,
             "default": 0,
-            "description": "Skip events whose uncompressed frame (envelope included) exceeds this many bytes. With progress=true, exceeding the cap terminates the subscription instead of skipping. 0 (default) means no limit."
+            "description": "Skip events whose uncompressed frame (envelope included) exceeds this many bytes. 0 (default) means no limit."
           },
           "zstdDictionary": {
             "type": "integer",
@@ -54,7 +49,7 @@
       "message": {
         "schema": {
           "type": "union",
-          "refs": ["#commit", "#identity", "#account", "#sync", "#scope", "#info", "#progress"]
+          "refs": ["#commit", "#identity", "#account", "#sync", "#scope", "#info"]
         }
       },
       "errors": [
@@ -181,22 +176,6 @@
         "did": { "type": "string", "format": "did", "description": "Required for repoRemoved; absent for spaceDeleted." },
         "cause": { "type": "string" },
         "lastKnownRev": { "type": "string", "description": "Last observed source revision, never an authored removal revision." }
-      }
-    },
-    "progress": {
-      "type": "object",
-      "description": "Ordered coverage control message, emitted only with progress=true after every eligible event in a successfully scanned prefix. Does not consume an archive sequence or change the event cursor. Encoding, compression, size-limit, or read failures terminate the subscription without certifying past the failure.",
-      "required": ["throughSeq", "caughtUp"],
-      "properties": {
-        "throughSeq": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Inclusive scanned-through archive sequence, including filtered rows and registered vacancies. Zero is valid and means the successfully scanned archive is empty."
-        },
-        "caughtUp": {
-          "type": "boolean",
-          "description": "True only after this subscription has successfully scanned through the finite live edge pinned before upgrade. May remain true for subsequent progress messages even as new writes arrive."
-        }
       }
     },
     "info": {
