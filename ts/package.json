@@ -1,0 +1,31 @@
+{
+  "name": "@spacesync/appclient",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Server-side TypeScript app client for space-sync",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {"node": ">=22"},
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test --test-timeout=10000 test/*.test.mjs",
+    "test:interop": "npm run build && node --test --test-timeout=30000 test/go.interop.mjs"
+  },
+  "dependencies": {
+    "ipaddr.js": "^2.2.0",
+    "jsonc-parser": "^3.3.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.9.3"
+  }
+}
