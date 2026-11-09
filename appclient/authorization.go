@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -49,12 +48,10 @@ func (s *Client) getAuthorization(ctx context.Context, raw json.RawMessage, resp
 	if err != nil {
 		return invalid
 	}
-	var mu sync.Mutex
+	// Authorize and its callback share this state on the same goroutine.
 	active, called, responded := true, false, false
 	var callbackErr error
 	err = s.backend.Authorize(ctx, AuthorizationRequest{Space: ref, ExcludeGrantIDs: slices.Clone(input.ExcludeGrantIDs)}, func(value Authorization) error {
-		mu.Lock()
-		defer mu.Unlock()
 		if !active || called {
 			return errors.New("appclient: authorization callback is no longer available")
 		}
@@ -86,9 +83,7 @@ func (s *Client) getAuthorization(ctx context.Context, raw json.RawMessage, resp
 		responded = true
 		return callbackErr
 	})
-	mu.Lock()
 	active = false
-	defer mu.Unlock()
 	if responded {
 		return callbackErr
 	}
