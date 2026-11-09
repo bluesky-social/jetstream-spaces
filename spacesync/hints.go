@@ -78,7 +78,8 @@ func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {
 		if m.metrics != nil {
 			m.metrics.HintsDrainedTotal.Inc()
 		}
-		m.log.Debug("space-available hint drained", "space", ref.String())
+		_, catalogued := cat.spaces[ref]
+		m.log.Debug("space-available hint drained", "space", ref.String(), "catalogued", catalogued)
 	}
 	return errors.Join(failures...)
 }

@@ -207,7 +207,7 @@ func newMetrics(reg prometheus.Registerer, m *Manager) *Metrics {
 		}),
 		HintsDrainedTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: metricsNamespace, Name: "hints_drained_total",
-			Help: "Space-available hints retired after enrollment.",
+			Help: "Space-available hints retired after enrollment or absence from a complete app catalogue.",
 		}),
 		SpaceDeletionsTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: metricsNamespace, Name: "space_deletions_total",
