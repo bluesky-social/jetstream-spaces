@@ -1,4 +1,7 @@
 **/.git
+**/.aws
+**/.agents
+**/.codex
 **/.secrets
 /data
 **/.env
