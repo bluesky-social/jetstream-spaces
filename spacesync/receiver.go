@@ -22,9 +22,9 @@ import (
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/jetstream/archive"
-	"github.com/bluesky-social/jetstream/segment"
 	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/protocol"
 )
 

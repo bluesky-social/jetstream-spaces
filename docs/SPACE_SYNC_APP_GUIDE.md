@@ -286,7 +286,7 @@ Do not replace authority signatures with the broker secret. Keep Lexicon byte en
 
 ## 7. Consume the private archive into a projection
 
-The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../third_party/jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
+The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
 
 Use a compatible revision rather than assuming that every release with the same package name has Spaces support. Spaces clients use fixed logical `protocolVersion=2` without capability discovery. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients still validate protocol headers and artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
 
@@ -497,6 +497,6 @@ Use controlled OAuth, PDS, and authority fixtures with the real archive for repe
 
 ## Reference implementations
 
-The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
+The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
 
 Every implementation still needs grant-generation checks, scoped projection keys, viewer access checks, and recovery fences. Changing the transport or client library does not replace those application policies.

@@ -79,7 +79,9 @@ Regenerate the status binding from the repository root with the pinned Indigo ge
 go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons
 ```
 
-Regenerate the vendored Jetstream bindings with `just --justfile third_party/jetstream/justfile lexgen` in the Nix shell.
+The archive engine and Go client live in [`jetstream`](jetstream), within this Go module. Its README records the source revision, attribution, and retained scope. The root test command includes these packages.
+
+Regenerate the Jetstream bindings with `go generate ./jetstream` from the repository root.
 
 The Indigo dependency in `go.mod` is pinned to commit `803adb37d550` from the [`identity-cache-sizing` branch](https://github.com/bluesky-social/indigo/tree/identity-cache-sizing).
 
