@@ -415,7 +415,7 @@ Suspension and deactivation are not confirmed deletion. Retain the canonical sta
 
 ## 10. Start the app and daemon
 
-Use Go 1.27.2 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
+Use Go 1.27.3 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
 
 For a new installation, choose new data paths rather than reusing another installation's state. After deployment, retain the app projection and its matching archive across restarts. An old cursor belongs to that archive's sequence history, so do not attach it to a replacement archive. Do not delete existing data as an installation step.
 

@@ -1,6 +1,6 @@
 module github.com/bluesky-social/space-sync
 
-go 1.27.2
+go 1.27.3
 
 require (
 	// Pinned from Indigo's identity-cache-sizing branch.

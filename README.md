@@ -16,7 +16,7 @@ The [trailfeed demo](demo/trailfeed/README.md) is a private activity app built w
 
 To run space-sync, you need:
 
-- Go 1.27.2, or Nix for the included development shell.
+- Go 1.27.3, or Nix for the included development shell.
 - An app configured as described in the app development guide.
 - Spaces services that support the draft APIs.
 - A private file containing the secret shared by the app and daemon.
