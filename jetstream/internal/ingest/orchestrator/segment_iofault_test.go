@@ -1,0 +1,76 @@
+package orchestrator
+
+import (
+	"io"
+	"log/slog"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/stretchr/testify/require"
+)
+
+// segmentIOFault fails the ordinal-th occurrence of one segment I/O op,
+// mirroring the helpers in segment/writer_test.go and ingest/writer_test.go.
+type segmentIOFault struct {
+	op      segment.IOOp
+	ordinal int
+	err     error
+	seen    atomic.Int64
+}
+
+func (f *segmentIOFault) BeforeSegmentIO(_ string, op segment.IOOp) error {
+	if op != f.op {
+		return nil
+	}
+	if int(f.seen.Add(1)) == f.ordinal {
+		return f.err
+	}
+	return nil
+}
+
+// requireDiskFullOperatorMessage pins the #201 fail-loud contract: an
+// ENOSPC-rooted persistence error must carry the actionable operator message,
+// on every segment persistence path uniformly.
+func requireDiskFullOperatorMessage(t *testing.T, err error, dataDir string) {
+	t.Helper()
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	require.ErrorContains(t, err, "fatal persistence error")
+	require.ErrorContains(t, err, "disk full")
+	require.ErrorContains(t, err, dataDir)
+	require.ErrorContains(t, err, "restart jetstream")
+}
+
+func TestRunDeleteCompaction_ENOSPCRewriteReturnsFatalOperatorMessage(t *testing.T) {
+	t.Parallel()
+
+	const did, coll, rkey = "did:plc:a", "app.bsky.feed.post", "r"
+	sealed := []segment.Event{
+		{Seq: 1, WitnessedAt: 10, Kind: segment.KindCreate, DID: did, Collection: coll, Rkey: rkey, Rev: "1", Payload: []byte("old")},
+		{Seq: 2, WitnessedAt: 20, Kind: segment.KindDelete, DID: did, Collection: coll, Rkey: rkey, Rev: "2"},
+	}
+	dataDir, st, _ := newCompactionDataDir(t, sealed)
+
+	liveSet := tombstone.New()
+	for i := range sealed {
+		require.NoError(t, liveSet.Observe(&sealed[i]))
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	o := &Orchestrator{cfg: Config{
+		DataDir:            dataDir,
+		Store:              st,
+		Logger:             logger,
+		Tombstones:         liveSet,
+		CompactionInterval: time.Hour,
+		SegmentIOFaultInjector: &segmentIOFault{
+			op: segment.IOOpWrite, ordinal: 1, err: syscall.ENOSPC,
+		},
+	}, logger: logger}
+
+	err := o.runDeleteCompaction(t.Context(), compactionSteady, nil)
+	requireDiskFullOperatorMessage(t, err, dataDir)
+}

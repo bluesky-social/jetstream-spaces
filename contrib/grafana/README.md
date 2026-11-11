@@ -85,7 +85,7 @@ sense.
 Keep the `datasource`, `job`, and `instance` template variables intact. Source
 metric names are documented in
 [`spacesync/metrics.go`](../../spacesync/metrics.go); archive metric names are
-declared under `third_party/jetstream/internal/`. Prefer bounded labels
+declared under `jetstream/internal/`. Prefer bounded labels
 (`result`, `kind`, `state`, `endpoint`, `code`) — never label by space, DID, or
 repo, or the series count will grow with the user population.
 

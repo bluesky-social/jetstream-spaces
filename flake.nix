@@ -10,46 +10,28 @@
   outputs = { self, nixpkgs, nixpkgs-go, systems }:
     let
       eachSystem = nixpkgs.lib.genAttrs (import systems);
+      goVersion = "1.27.3";
     in
     {
+      packages = eachSystem (system:
+        let
+          pkgs = import nixpkgs-go { inherit system; };
+        in
+        {
+          # Keep the upstream derivation intact to use cache.nixos.org binaries.
+          go = assert pkgs.lib.assertMsg (pkgs.go_1_27.version == goVersion)
+            "nixpkgs-go must provide Go ${goVersion}, got ${pkgs.go_1_27.version}";
+            pkgs.go_1_27;
+        });
+
       devShells = eachSystem (system:
         let
           pkgs = import nixpkgs { inherit system; };
           goPkgs = import nixpkgs-go { inherit system; };
-          goVersion = "1.27.2";
-          # The pinned Nix channel can lag Go security patch releases.
-          go = let
-            patchedGo = goPkgs.go_1_27.overrideAttrs {
-              version = goVersion;
-              src = goPkgs.fetchurl {
-                url = "https://dl.google.com/go/go${goVersion}.src.tar.gz";
-                hash = "sha256-A0ldorpkiU1A9cSZLklFT6eLUGkGBP+Stq//UIG3bmI=";
-              };
-            };
-          in
-          assert pkgs.lib.assertMsg (patchedGo.version == goVersion)
-            "nixpkgs-go must provide Go ${goVersion}, got ${patchedGo.version}";
-          patchedGo;
+          go = self.packages.${system}.go;
           buildGoModule = pkgs.callPackage "${nixpkgs}/pkgs/build-support/go/module.nix" { inherit go; };
-          golangci-lint = buildGoModule {
-            pname = "golangci-lint";
-            version = "2.14.0";
-            src = pkgs.fetchFromGitHub {
-              owner = "golangci";
-              repo = "golangci-lint";
-              rev = "v2.14.0";
-              hash = "sha256-HATA7JKHwEouM+8jYZbQrkX7p4gut4IpyTvcBexu/4o=";
-            };
-            vendorHash = "sha256-ekP/zDhYMpMG+tYAyYHNfLOCt/JkxrXUw1jHUEfsM8k=";
-            subPackages = [ "cmd/golangci-lint" ];
-            ldflags = [
-              "-s"
-              "-w"
-              "-X main.version=2.14.0"
-              "-X main.commit=nix"
-              "-X main.date=nix"
-            ];
-          };
+          golangci-lint = goPkgs.golangci-lint;
+          ciPackages = [ go golangci-lint pkgs.actionlint ];
           govulncheck = buildGoModule {
             pname = "govulncheck";
             version = "1.9.0";
@@ -85,9 +67,14 @@
           };
         in
         {
+          # Only include tools CI runs; all three have upstream binary builds.
+          ci = pkgs.mkShell {
+            packages = ciPackages;
+            GOTOOLCHAIN = "local";
+          };
+
           default = pkgs.mkShell {
-            packages = [
-              go
+            packages = ciPackages ++ [
               pkgs.git
               pkgs.just
               pkgs.file
@@ -95,8 +82,6 @@
               pkgs.curl
               pkgs.jq
               pkgs.python3
-              golangci-lint
-              pkgs.actionlint
               pkgs.gotestsum
               govulncheck
               pkgs.nixd
@@ -111,7 +96,7 @@
               case $- in
                 *i*)
                   echo "space-sync dev shell: Go ${goVersion} ($(go version))"
-                  echo "tools: just $(just --version | awk '{print $2}'), golangci-lint 2.14.0, actionlint 1.7.12, gotestsum 1.13.0, govulncheck 1.9.0, modernize 0.23.0"
+                  echo "tools: just $(just --version | awk '{print $2}'), golangci-lint ${golangci-lint.version}, actionlint 1.7.12, gotestsum 1.13.0, govulncheck 1.9.0, modernize 0.23.0"
                   ;;
               esac
             '';

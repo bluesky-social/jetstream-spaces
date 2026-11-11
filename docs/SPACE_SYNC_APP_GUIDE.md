@@ -135,6 +135,8 @@ Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_O
 
 From that origin, the daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. You do not need a static DID document or separate notification service configuration.
 
+For local development against loopback fixtures, `--allow-loopback-upstreams` also accepts `--public-origin http://localhost:<port>`. The daemon then derives `did:web:localhost%3A<port>#space-sync`, which atproto resolvers fetch over HTTP from `http://localhost:<port>/.well-known/did.json`. Point the port at the notification listener. Never use this in production.
+
 If the daemon has its own public origin, route that origin's root to `--notification-listen` through an HTTPS reverse proxy. The app can keep its existing public URL. If they share an origin, set the daemon's public origin to the app's URL and route `/.well-known/did.json` and both notification paths to the daemon, with UI paths going to the app. Because the daemon serves its own DID document, do not choose a hostname whose DID document also needs to advertise other app services.
 
 Only DID discovery and signed callbacks belong on this public route. Do not expose the shared private listener for app control and archive access. The authority must be able to read the DID document and send signed callbacks without an interactive login.
@@ -284,7 +286,7 @@ Do not replace authority signatures with the broker secret. Keep Lexicon byte en
 
 ## 7. Consume the private archive into a projection
 
-The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../third_party/jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
+The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
 
 Use a compatible revision rather than assuming that every release with the same package name has Spaces support. Spaces clients use fixed logical `protocolVersion=2` without capability discovery. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients still validate protocol headers and artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
 
@@ -415,7 +417,7 @@ Suspension and deactivation are not confirmed deletion. Retain the canonical sta
 
 ## 10. Start the app and daemon
 
-Use Go 1.27.2 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
+Use Go 1.27.3 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
 
 For a new installation, choose new data paths rather than reusing another installation's state. After deployment, retain the app projection and its matching archive across restarts. An old cursor belongs to that archive's sequence history, so do not attach it to a replacement archive. Do not delete existing data as an installation step.
 
@@ -495,6 +497,6 @@ Use controlled OAuth, PDS, and authority fixtures with the real archive for repe
 
 ## Reference implementations
 
-The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../third_party/jetstream/docs/README.md) describe archive behavior.
+The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../spacesync) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
 
 Every implementation still needs grant-generation checks, scoped projection keys, viewer access checks, and recovery fences. Changing the transport or client library does not replace those application policies.

@@ -11,7 +11,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstream "github.com/bluesky-social/jetstream"
+	jetstream "github.com/bluesky-social/space-sync/jetstream"
 )
 
 func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {

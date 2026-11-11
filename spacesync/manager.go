@@ -21,11 +21,11 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstream "github.com/bluesky-social/jetstream"
-	"github.com/bluesky-social/jetstream/archive"
-	"github.com/bluesky-social/jetstream/segment"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/identitycache"
+	jetstream "github.com/bluesky-social/space-sync/jetstream"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -132,7 +132,7 @@ type Manager struct {
 
 // New is network-free. Listeners are installed by the archive before Start.
 func New(opts Options) (*Manager, error) {
-	notification, err := newNotificationIdentity(opts.PublicOrigin)
+	notification, err := newNotificationIdentity(opts.PublicOrigin, opts.AllowLoopback)
 	if err != nil {
 		return nil, err
 	}

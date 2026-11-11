@@ -29,7 +29,7 @@ Every activity card shows its map. The route is fetched from the app's own `/rou
 
 ## Requirements
 
-Run all commands from the repository root. You need OpenSSL and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose and create a Cloudflare Tunnel. For local Go processes, use an HTTPS reverse proxy and Go 1.27.2 or the repository's Nix development shell. To rebuild the frontend, use Node.js and npm.
+Run all commands from the repository root. You need OpenSSL and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose and create a Cloudflare Tunnel. For local Go processes, use an HTTPS reverse proxy and Go 1.27.3 or the repository's Nix development shell. To rebuild the frontend, use Node.js and npm.
 
 Run one app process against each app database. The demo does not coordinate OAuth refresh or membership decisions across replicas. SQLite stores OAuth tokens, private keys, browser sessions, pending sign-in state, activity metadata, and parsed route geometry.
 

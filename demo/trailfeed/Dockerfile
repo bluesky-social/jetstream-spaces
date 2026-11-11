@@ -11,16 +11,14 @@ COPY demo/trailfeed/web ./demo/trailfeed/web
 COPY demo/trailfeed/static ./demo/trailfeed/static
 RUN cd demo/trailfeed/web && npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.2-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm AS build
 
 ARG TARGETOS
 ARG TARGETARCH
 
 WORKDIR /src
 
-# The root module replaces Jetstream with this local module.
 COPY go.mod go.sum ./
-COPY ./third_party/jetstream/go.mod third_party/jetstream/go.sum ./third_party/jetstream/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go mod download

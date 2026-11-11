@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	jetstream "github.com/bluesky-social/jetstream"
+	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )

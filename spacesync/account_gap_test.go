@@ -18,10 +18,10 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstream "github.com/bluesky-social/jetstream"
-	"github.com/bluesky-social/jetstream/archive"
-	"github.com/bluesky-social/jetstream/segment"
 	"github.com/bluesky-social/space-sync/identitycache"
+	jetstream "github.com/bluesky-social/space-sync/jetstream"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/coder/websocket"
 )
 

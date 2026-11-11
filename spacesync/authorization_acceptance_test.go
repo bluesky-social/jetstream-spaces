@@ -27,9 +27,9 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstream "github.com/bluesky-social/jetstream"
-	"github.com/bluesky-social/jetstream/archive"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	jetstream "github.com/bluesky-social/space-sync/jetstream"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/golang-jwt/jwt/v5"
 )
 

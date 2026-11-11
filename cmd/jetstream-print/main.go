@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/bluesky-social/jetstream"
+	"github.com/bluesky-social/space-sync/jetstream"
 )
 
 func main() {

@@ -17,14 +17,22 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', '.github/workflows/ci.yml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+      - name: Download Go from the binary cache
+        # Fail on a cache miss instead of compiling the toolchain from source.
+        run: nix build .#go --no-link --max-jobs 0
       - name: Format
-        run: test -z "$(nix develop --command gofmt -l .)"
+        run: test -z "$(nix develop .#ci --command gofmt -l .)"
       - name: Lint
-        run: nix develop --command golangci-lint run --timeout 5m ./...
+        run: nix develop .#ci --command golangci-lint run --timeout 5m ./...
       - name: Lint workflows
-        run: nix develop --command actionlint
+        run: nix develop .#ci --command actionlint
       - name: Race tests
-        run: nix develop --command go test -race ./...
+        run: nix develop .#ci --command go test -race ./...
 
   docker-build:
     name: docker build
