@@ -188,34 +188,8 @@ func (m *Manager) handleAppRequest(ctx context.Context, method string, raw json.
 	if err != nil {
 		return &protocol.Error{Code: "InvalidRequest"}
 	}
-	if err := ctx.Err(); err != nil {
-		return &protocol.Error{Code: "Unavailable"}
-	}
-	m.mu.Lock()
-	state := m.state
-	deleted := m.deletedSpaces[ref]
-	already := m.pendingHints[ref]
-	full := len(m.pendingHints) >= 1024 && !already
-	if state != nil && !deleted && !full {
-		m.pendingHints[ref] = true
-	}
-	m.mu.Unlock()
-	if state == nil || full {
-		return &protocol.Error{Code: "Unavailable"}
-	}
-	if !deleted {
-		if err := state.Journal([]archive.Mutation{{Key: []byte("source/hint/" + encoded(ref.String())), Value: []byte(ref.String())}}); err != nil {
-			m.mu.Lock()
-			if !already {
-				delete(m.pendingHints, ref)
-			}
-			m.mu.Unlock()
-			return &protocol.Error{Code: "Unavailable"}
-		}
-		if m.metrics != nil {
-			m.metrics.HintsEnqueuedTotal.Inc()
-		}
-		m.log.Debug("space-available hint enqueued", "space", ref.String())
+	if err := m.acceptHint(ctx, ref); err != nil {
+		return err
 	}
 	m.signal()
 	m.signalHints()
