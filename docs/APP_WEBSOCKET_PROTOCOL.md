@@ -149,6 +149,14 @@ The encoded hint `params` object cannot exceed 32 KiB.
 
 The daemon returns success after durable hint acceptance. The hint schedules work but does not prove membership, grant access, or replace the catalogue. It is not a signed authority write or deletion. Hint failure does not undo the app's catalogue commit. Periodic reconciliation recovers missed hints.
 
+The daemon bounds the number of distinct pending space hints. When the queue is full, a hint for another space returns `Unavailable`. Connection capacity or disconnection can also cause `Unavailable`. Repeated hints for one pending space share its queue entry.
+
+Keep the catalogue entry when submission fails. Retry `Unavailable` with a total deadline and exponential backoff, a delay that increases after each failure. Add jitter, a random variation in that delay, to spread retries from concurrent callers. Limit concurrent submissions and stop when the caller cancels. Stop on permanent errors such as `InvalidRequest` or `MethodNotFound`.
+
+A timeout does not prove that the daemon rejected the hint. If time remains in the total retry budget, submitting another hint for the same space is safe. After reconnecting, use a new request ID for each new submission. Keep authorization and membership guards released during hint submission and retry waits. A successful response ends submission retries. Synchronization can still be incomplete.
+
+If the retry budget expires, retain the catalogue entry and report the submission failure locally. Periodic reconciliation can discover the space later. The reconciliation interval is not a maximum enrollment delay. Catalogue failures or other pending work can extend recovery.
+
 ## Errors and connection closure
 
 Application errors use these strings only. Never include backend messages, stack traces, token values, or other secrets.
@@ -167,7 +175,7 @@ An unknown method in a valid request receives `MethodNotFound`. Malformed or unk
 
 ## Reconnect and shutdown
 
-When the connection closes, fail its pending calls and cancel its handlers. Calls cannot move to a later connection. Discard connection-local pending maps, inbound work, and response state. Do not replay requests or authorization proofs after reconnecting.
+When the connection closes, fail its pending calls and cancel its handlers. Calls cannot move to a later connection. Discard connection-local pending maps, inbound work, and response state. Do not replay old requests or authorization proofs after reconnecting. An app can submit a new availability hint for a space that remains in its catalogue, as described above.
 
 The Go `appclient.Client.Run(ctx)` loop reconnects with a capped delay until context cancellation. Other clients must reconnect without a tight retry loop and stop on application shutdown. The daemon schedules a full catalogue reconcile after each connection. A disconnected daemon call returns `Unavailable` promptly. The app's `NotifySpaceAvailable` also returns `Unavailable` without a current connection.
 

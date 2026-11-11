@@ -615,6 +615,13 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) createSpace(w http.ResponseWriter, r *http.Request) {
+	var hint syntax.SpaceRef
+	// Register before Unlock so notification runs outside the policy guard.
+	defer func() {
+		if hint != "" {
+			a.notifySpaceHint(r.Context(), hint)
+		}
+	}()
 	a.policyMu.Lock()
 	defer a.policyMu.Unlock()
 	viewer, api, ok := a.requireWebMutation(w, r)
@@ -634,6 +641,7 @@ func (a *App) createSpace(w http.ResponseWriter, r *http.Request) {
 		webError(w, message+" Try again.", http.StatusBadGateway)
 		return
 	}
+	hint = a.ownSpaceRef(viewer.DID)
 	http.Redirect(w, r, "/?notice=ready", http.StatusSeeOther)
 }
 

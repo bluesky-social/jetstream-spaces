@@ -194,6 +194,13 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		cookieHash: authTokenHash(cookie), csrf: csrf,
 	}
 	ctx := context.WithValue(r.Context(), authConsentKey, consent)
+	var hint syntax.SpaceRef
+	// Defers run in reverse order: release the policy guard before retrying.
+	defer func() {
+		if hint != "" {
+			a.notifySpaceHint(ctx, hint)
+		}
+	}()
 	a.policyMu.Lock()
 	defer a.policyMu.Unlock()
 	if err := a.store.claimAuthRequest(ctx, state, consent.browserHash); err != nil {
@@ -228,6 +235,7 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	notice := ""
 	switch {
 	case created:
+		hint = a.ownSpaceRef(data.AccountDID.String())
 		notice = "?notice=ready"
 	case spaceErr != nil:
 		slog.Warn("could not create space during sign-in", "did", data.AccountDID.String(), "err", spaceErr)

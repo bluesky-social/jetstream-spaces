@@ -255,7 +255,7 @@ func (a *App) ownSpaceDeleted(ctx context.Context, did string) (bool, error) {
 }
 
 func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewer *Viewer) error {
-	expected := "at://" + viewer.DID + "/space/" + a.cfg.SpaceType + "/self"
+	expected := a.ownSpaceRef(viewer.DID).String()
 	deleted, err := a.ownSpaceDeleted(ctx, viewer.DID)
 	if err != nil {
 		return err
@@ -310,7 +310,6 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	if err != nil {
 		return err
 	}
-	_ = a.appClient.NotifySpaceAvailable(ctx, syntax.SpaceRef(expected))
 	return nil
 }
 
