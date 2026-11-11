@@ -28,6 +28,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/semaphore"
 )
 
 type Options struct {
@@ -76,7 +77,8 @@ type Manager struct {
 	mu           sync.Mutex
 	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
 	// Catalogue requests and enrollment never hold it.
-	hintMu                          sync.Mutex
+	// A single semaphore slot lets waiters stop when their context ends.
+	hintMu                          *semaphore.Weighted
 	nextHintGeneration              uint64 // guarded by hintMu
 	log                             sourceLogger
 	admission                       sync.Mutex
@@ -191,6 +193,7 @@ func New(opts Options) (*Manager, error) {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
 	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m.hintMu = semaphore.NewWeighted(1)
 	m.broker = broker
 	m.notification = notification
 	if broker != nil {
@@ -426,7 +429,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if err := m.loadAccountCursors(); err != nil {
 		return err
 	}
-	if err := m.restoreHints(); err != nil {
+	if err := m.restoreHints(m.ctx); err != nil {
 		return err
 	}
 	m.wg.Go(func() { m.consumeAccounts(m.ctx) })
