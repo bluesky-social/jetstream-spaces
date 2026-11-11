@@ -8,6 +8,12 @@ The app uses real OAuth and the draft Spaces APIs. A PDS is a user's Personal Da
 
 The separate space-sync daemon reads protected records and materializes them for the app. The daemon does not need an account password or its own account. The app uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints.
 
+After saving a new space in its catalogue, Trailfeed submits an availability hint to space-sync. Temporary submission failures trigger retries with increasing, randomized delays. Calls and waits share a three-second budget, and request cancellation stops retries.
+
+Trailfeed releases its policy guard before submission. Signup and manual space creation can take up to three additional seconds before the browser receives the redirect. If delivery still fails, the app logs the failure and keeps signup successful.
+
+Periodic catalogue reconciliation can discover the space later. Hint acceptance does not mean that synchronization finished. See the [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md) for the retry rules.
+
 Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for the app and space-sync flow in words and sequence diagrams. It follows activities and cheers across spaces and explains how synchronization differs from viewer access.
 
 ## How the frontend is built

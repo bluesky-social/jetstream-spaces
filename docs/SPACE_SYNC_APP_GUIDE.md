@@ -59,6 +59,16 @@ Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `E
 
 After committing a new space to the catalogue, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a hint over the current connection, or returns `Unavailable` when disconnected. A failed hint does not undo the catalogue commit: periodic reconciliation lets the daemon discover it later.
 
+`NotifySpaceAvailable` makes one submission attempt. The package reconnects its control connection, but it does not queue or retry failed hints. Apps own the retry policy. Inspect submission errors as `*protocol.Error`, rather than the backend sentinel `appclient.ErrUnavailable`.
+
+If the daemon or connection reaches capacity, retry `protocol.CodeUnavailable` with exponential backoff and jitter. Backoff increases the delay after each failure. Jitter adds random variation to spread concurrent retries. Use one total deadline for calls and waits, and limit concurrent submissions. Stop on cancellation or permanent errors. If one attempt times out while the total budget remains active, submitting the same space again is safe.
+
+Release authorization and membership guards before hint submission and retry waits. Keep the committed catalogue entry if submission fails or the budget expires. Report the failure locally and let periodic reconciliation recover discovery. Do not repeat space creation or replay authorization proofs as part of a hint retry. A successful hint response confirms durable acceptance, but synchronization can still be incomplete.
+
+Trailfeed's [hint helper](../demo/trailfeed/sync_hints.go) retries for at most three seconds, including calls and waits. It releases its policy guard first. Signup and manual space creation can take up to three additional seconds before the browser receives the redirect. The helper logs submission failures and preserves successful signup and catalogue commits.
+
+The helper keeps its retry state in memory. After an app restart, catalogue reconciliation remains the recovery path. Recovery time depends on catalogue availability and pending work, in addition to the configured reconciliation interval.
+
 `SyncURL` is the daemon's shared private root for app control, the archive, and the event stream. Use localhost or a supported literal private address. The control client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
 Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../demo/trailfeed/main.go) show how to connect the client to OAuth and SQLite. The sections below explain the app-owned rules that remain necessary when using the package.
