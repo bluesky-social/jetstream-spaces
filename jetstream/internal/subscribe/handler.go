@@ -256,13 +256,17 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 		}
 	}
 
-	// Parse the endpoint's filter dialect: three orthogonal axes
-	// (kinds/dids/collections) on v2, the legacy wantedDids/
+	// Parse the endpoint's filter dialect: kinds/dids/collections on v2,
+	// plus spaceTypes for Spaces, or the legacy wantedDids/
 	// wantedCollections pair on v1.
 	var initialV2Filter *FilterV2
 	var filterPtr atomic.Pointer[Filter] // v1 only; swapped by options_update
 	if deps.V2 {
-		f, perr := ParseQueryV2(values)
+		parse := ParseQueryV2
+		if deps.RequiredProtocolVersion == 2 {
+			parse = ParseSpacesQueryV2
+		}
+		f, perr := parse(values)
 		if perr != nil {
 			httpError(w, deps, http.StatusBadRequest, "InvalidRequest", perr.Error())
 			return

@@ -13,8 +13,11 @@ type Option func(*config)
 // callers build it exclusively through Option values.
 type config struct {
 	providerFactory providerFactory
+	spaces          bool
 	kinds           []Kind
 	collections     []string
+	spaceTypes      []string
+	hasSpaceTypes   bool
 	dids            []string
 	hasAfterSeq     bool
 	afterSeq        uint64
@@ -195,7 +198,21 @@ func WithLiveCursor(seq uint64) Option {
 // WithSpaces selects the Spaces provider factory during client construction.
 // The provider uses the fixed Spaces contract without discovery or fallback.
 func WithSpaces() Option {
-	return func(c *config) { c.providerFactory = newSpacesProvider }
+	return func(c *config) {
+		c.providerFactory = newSpacesProvider
+		c.spaces = true
+	}
+}
+
+// WithSpaceTypes selects exact space-type NSIDs across all authorities and keys.
+// It requires WithSpaces and at least one type, with a maximum of 100 values.
+// Unscoped account and identity events retain their existing kind/DID rules.
+// Archive downloads remain broad; decoded rows receive the same exact filter.
+func WithSpaceTypes(types []string) Option {
+	return func(c *config) {
+		c.spaceTypes = append([]string(nil), types...)
+		c.hasSpaceTypes = true
+	}
 }
 
 // WithBatchSize sets the maximum number of events returned in a single Batch.

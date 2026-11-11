@@ -20,6 +20,7 @@ type subscribeRequest struct {
 	Kinds          []Kind
 	DIDs           []string
 	Collections    []string
+	SpaceTypes     []string
 	ZstdDictionary []byte
 }
 

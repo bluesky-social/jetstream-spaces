@@ -26,6 +26,7 @@ type liveConfig struct {
 	fromTip         bool
 	kinds           []Kind
 	collections     []string
+	spaceTypes      []string
 	dids            []string
 	dedupFloor      uint64
 	logger          *slog.Logger
@@ -115,6 +116,7 @@ func (c *liveConsumer) request() subscribeRequest {
 	request := subscribeRequest{
 		Cursor: c.cfg.cursor, FromTip: c.cfg.fromTip,
 		Kinds: c.cfg.kinds, DIDs: c.cfg.dids, Collections: c.cfg.collections,
+		SpaceTypes:     c.cfg.spaceTypes,
 		ZstdDictionary: c.cfg.zstdDict,
 	}
 	if c.seenAny {

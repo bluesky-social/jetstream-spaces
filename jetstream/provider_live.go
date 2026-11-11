@@ -103,6 +103,9 @@ func (t liveTransport) subscribeURL(request subscribeRequest, dictID uint32) str
 	for _, collection := range request.Collections {
 		q.Add("collections", collection)
 	}
+	for _, spaceType := range request.SpaceTypes {
+		q.Add("spaceTypes", spaceType)
+	}
 	if request.ZstdDictionary != nil {
 		q.Set("zstdDictionary", strconv.FormatUint(uint64(dictID), 10))
 	}

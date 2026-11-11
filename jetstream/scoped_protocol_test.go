@@ -65,10 +65,27 @@ func scopedRows(t *testing.T) []segment.Event {
 
 func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"segment", "blocks"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		filtered   bool
+	}{
+		{"segment", "segment", false},
+		{"blocks", "blocks", false},
+		{"space type segment", "segment", true},
+		{"space type blocks", "blocks", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rows := scopedRows(t)
+			if tc.filtered {
+				for i := range rows {
+					if rows[i].Space == "at://did:plc:authority/com.atproto.space.space/a" {
+						rows[i].Space = trailSpace
+					} else {
+						rows[i].Space = boardSpace
+					}
+				}
+			}
 			dir := t.TempDir()
 			writer, err := segment.New(segment.Config{Path: filepath.Join(dir, ingest.SegmentFilename(0)), MaxEventsPerBlock: 1, FormatVersion: segment.FormatVersion2})
 			require.NoError(t, err)
@@ -86,7 +103,7 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, m.Wait(t.Context()))
 			threshold := 0.5
-			if mode == "blocks" {
+			if tc.mode == "blocks" {
 				threshold = 1
 			}
 			archive := xrpcapi.New(xrpcapi.Config{Src: m, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2,
@@ -125,6 +142,9 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 				upgrades.Add(1)
 				require.Equal(t, "2", r.URL.Query().Get("protocolVersion"))
 				require.Equal(t, "6", r.URL.Query().Get("cursor"))
+				if tc.filtered {
+					require.Equal(t, []string{boardType}, r.URL.Query()["spaceTypes"])
+				}
 				require.Equal(t, strconv.FormatUint(uint64(subscribe.DictionaryV2ID), 10), r.URL.Query().Get("zstdDictionary"))
 				w.Header().Set(protocolVersionHeader, "2")
 				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
@@ -146,8 +166,12 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
-			client, err := Subscribe(srv.URL, WithSpaces(), WithAfterSeq(0), WithBatchSize(1),
-				WithDIDs([]string{"did:plc:author"}), WithCollections([]string{"app.bsky.feed.post"}))
+			opts := []Option{WithSpaces(), WithAfterSeq(0), WithBatchSize(1),
+				WithDIDs([]string{"did:plc:author"}), WithCollections([]string{"app.bsky.feed.post"})}
+			if tc.filtered {
+				opts = append(opts, WithSpaceTypes([]string{boardType}))
+			}
+			client, err := Subscribe(srv.URL, opts...)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = client.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -159,6 +183,15 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 				if batch.LastCursor() == 9 {
 					break
 				}
+			}
+			if tc.filtered {
+				require.Equal(t, []uint64{2, 5, 7, 9}, seqs(got))
+				for _, event := range got {
+					require.Equal(t, boardSpace, event.Space)
+				}
+				require.Positive(t, plans.Load())
+				require.EqualValues(t, 1, upgrades.Load())
+				return
 			}
 			require.Len(t, got, 8)
 			require.NotEqual(t, got[0].Space, got[1].Space)
@@ -191,7 +224,7 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			require.Positive(t, plans.Load())
 			require.EqualValues(t, 1, dictionaries.Load())
 			require.EqualValues(t, 1, upgrades.Load())
-			if mode == "blocks" {
+			if tc.mode == "blocks" {
 				require.Zero(t, segments.Load())
 				require.Positive(t, blocks.Load())
 			} else {

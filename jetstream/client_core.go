@@ -267,6 +267,7 @@ func (e *replayEngine) runLiveOnly(ctx context.Context, emitBatch func([]Event) 
 		// Forward the filters so the server prunes server-side; the inline
 		// wantsLive matcher above remains the correctness backstop.
 		collections:     e.cfg.Request.Collections,
+		spaceTypes:      e.cfg.Request.SpaceTypes,
 		kinds:           e.cfg.Request.Kinds,
 		dids:            e.cfg.Request.DIDs,
 		logger:          e.logger,
@@ -683,6 +684,7 @@ func (e *replayEngine) tailLiveFromCutover(ctx context.Context, b *batcher, cuto
 		cursor:          cutover,
 		dedupFloor:      cutover,
 		collections:     e.cfg.Request.Collections,
+		spaceTypes:      e.cfg.Request.SpaceTypes,
 		kinds:           e.cfg.Request.Kinds,
 		dids:            e.cfg.Request.DIDs,
 		logger:          e.logger,

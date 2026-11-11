@@ -87,9 +87,11 @@ type archivePlan struct {
 // and collection slices mean "match all". AfterSeq is an exclusive lower bound;
 // BeforeSeq (when set) is an inclusive upper bound.
 type planRequest struct {
-	Kinds        []Kind
-	DIDs         []string
-	Collections  []string
+	Kinds       []Kind
+	DIDs        []string
+	Collections []string
+	// SpaceTypes is applied after decode; snapshot plans stay unchanged.
+	SpaceTypes   []string
 	AfterSeq     uint64
 	HasBeforeSeq bool
 	BeforeSeq    uint64
