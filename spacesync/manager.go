@@ -132,7 +132,7 @@ type Manager struct {
 
 // New is network-free. Listeners are installed by the archive before Start.
 func New(opts Options) (*Manager, error) {
-	notification, err := newNotificationIdentity(opts.PublicOrigin)
+	notification, err := newNotificationIdentity(opts.PublicOrigin, opts.AllowLoopback)
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,7 @@ func newApp() *cli.Command {
 		ErrWriter: os.Stderr,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("SPACE_SYNC_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for DID discovery and signed authority callbacks"},
-			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS DNS origin used to derive the notification identity and publish its DID document"},
+			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS DNS origin used to derive the notification identity and publish its DID document (http://localhost:<port> with --allow-loopback-upstreams)"},
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for app control, archive, live stream and status"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/space-sync", Sources: cli.EnvVars("SPACE_SYNC_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
 			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("SPACE_SYNC_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
@@ -58,7 +58,7 @@ func newApp() *cli.Command {
 			&cli.IntFlag{Name: "did-cache-size", Value: 250000, Usage: "maximum cached DID and handle entries"},
 			&cli.DurationFlag{Name: "full-inventory-interval", Value: 24 * time.Hour, Usage: "interval between complete inventories for writer withdrawal"},
 			&cli.StringFlag{Name: "plc-url", Usage: "optional configured PLC directory root URL"},
-			&cli.BoolFlag{Name: "allow-loopback-upstreams", Usage: "explicit development-only exception for HTTP loopback PDS, authority and public-stream fixtures"},
+			&cli.BoolFlag{Name: "allow-loopback-upstreams", Usage: "explicit development-only exception for HTTP loopback PDS, authority and public-stream fixtures, and an http://localhost:<port> public origin"},
 			&cli.BoolFlag{Name: "relay-only", Sources: cli.EnvVars("SPACE_SYNC_RELAY_ONLY"), Usage: "skip proactive backfill: register for notifications from every space and relay verified writes from notified writers onward"},
 		},
 		Action: runSync,

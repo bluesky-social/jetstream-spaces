@@ -121,3 +121,38 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 		t.Errorf("private listener exposes identity: %d", response.Code)
 	}
 }
+
+func TestLoopbackPublicOriginRequiresLoopbackOptIn(t *testing.T) {
+	for _, origin := range []string{"http://localhost:4300", "http://LocalHost:04300/"} {
+		t.Run(origin, func(t *testing.T) {
+			if _, err := newNotificationIdentity(origin, false); err == nil {
+				t.Fatal("loopback public origin accepted without opt-in")
+			}
+			m, err := New(Options{PublicOrigin: origin, PublicJetstreamURL: "https://jetstream.example", App: testAppCaller{root: "http://127.0.0.1:1"}, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), AllowLoopback: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.Close() })
+			mux := http.NewServeMux()
+			for _, route := range m.PublicRoutes() {
+				mux.Handle(route.Pattern, route.Handler)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
+			var document identity.DIDDocument
+			if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
+				t.Fatal(err)
+			}
+			endpoint, ok := identity.ParseIdentity(&document).Services["space-sync"]
+			if document.DID.String() != "did:web:localhost%3A4300" || !ok || endpoint.URL != "http://localhost:4300" ||
+				len(document.Service) != 1 || document.Service[0].ID != "did:web:localhost%3A4300#space-sync" {
+				t.Fatalf("unexpected loopback identity: %s", response.Body.String())
+			}
+		})
+	}
+	for _, origin := range []string{"http://localhost", "http://localhost:", "http://localhost:0", "http://localhost:70000", "http://localhost:4300/path", "http://localhost:4300?query", "http://localhost:4300#fragment", "http://user@localhost:4300", "http://127.0.0.1:4300", "http://[::1]:4300", "http://sync.example.com:4300"} {
+		if _, err := newNotificationIdentity(origin, true); err == nil {
+			t.Errorf("%s accepted as a loopback public origin", origin)
+		}
+	}
+}
