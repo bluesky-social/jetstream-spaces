@@ -87,6 +87,7 @@ func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
 }
 
 func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.T) {
+	ready := make(chan struct{}, 1)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	finished := make(chan struct{})
@@ -101,13 +102,14 @@ func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.
 		<-release
 		close(finished)
 		return ctx.Err()
-	}, nil)
+	}, func() { ready <- struct{}{} })
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldSessionDone := make(chan struct{})
 	var sessions atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &appBrokerTestServer{ready: ready}
+	server.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		firstSession := sessions.Add(1) == 1
 		broker.ServeHTTP(w, r)
 		if firstSession {
@@ -183,6 +185,7 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	server.waitReady(t, ctx)
 	var calls sync.WaitGroup
 	failures := make(chan error, 128)
 	for i := range 64 {
