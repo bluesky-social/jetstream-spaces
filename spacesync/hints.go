@@ -7,7 +7,83 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/protocol"
 )
+
+func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
+	m.hintMu.Lock()
+	defer m.hintMu.Unlock()
+	if ctx.Err() != nil {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	m.mu.Lock()
+	state, deleted := m.state, m.deletedSpaces[ref]
+	_, already := m.pendingHints[ref]
+	full := len(m.pendingHints) >= 1024 && !already
+	m.mu.Unlock()
+	if state == nil || full {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	if deleted {
+		return nil
+	}
+	if err := state.Journal([]archive.Mutation{{Key: []byte("source/hint/" + encoded(ref.String())), Value: []byte(ref.String())}}); err != nil {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	m.nextHintGeneration++
+	m.mu.Lock()
+	m.pendingHints[ref] = m.nextHintGeneration
+	m.mu.Unlock()
+	if m.metrics != nil {
+		m.metrics.HintsEnqueuedTotal.Inc()
+	}
+	m.log.Debug("space-available hint enqueued", "space", ref.String())
+	return nil
+}
+
+func (m *Manager) restoreHints() error {
+	m.hintMu.Lock()
+	defer m.hintMu.Unlock()
+	hints, err := m.state.Scan([]byte("source/hint/"))
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, hint := range hints {
+		ref, err := syntax.ParseSpaceRef(string(hint.Value))
+		if err != nil {
+			return err
+		}
+		// Admission can run during Start. Preserve generations already assigned
+		// by this process, and give recovered hints fresh local generations.
+		if _, exists := m.pendingHints[ref]; !exists {
+			m.nextHintGeneration++
+			m.pendingHints[ref] = m.nextHintGeneration
+		}
+	}
+	return nil
+}
+
+func (m *Manager) retireHint(ctx context.Context, sink *archive.Sink, hint archive.Mutation, ref syntax.SpaceRef, cutoff uint64) (bool, error) {
+	m.hintMu.Lock()
+	defer m.hintMu.Unlock()
+	m.mu.Lock()
+	generation, pending := m.pendingHints[ref]
+	m.mu.Unlock()
+	if !pending || generation > cutoff {
+		return false, nil
+	}
+	// Keep admission out through Apply and the map update. A subsequent
+	// Journal then commits after this deletion, even if Apply is not flushed.
+	if _, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: hint.Key, Delete: true}}); err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	delete(m.pendingHints, ref)
+	m.mu.Unlock()
+	return true, nil
+}
 
 func (m *Manager) signalHints() {
 	select {
@@ -48,7 +124,10 @@ func (m *Manager) startHints() {
 }
 
 func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {
+	m.hintMu.Lock()
 	hints, err := m.state.Scan([]byte("source/hint/"))
+	cutoff := m.nextHintGeneration
+	m.hintMu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -69,12 +148,13 @@ func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {
 			failures = append(failures, err)
 			continue
 		}
-		if _, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: hint.Key, Delete: true}}); err != nil {
+		retired, err := m.retireHint(ctx, sink, hint, ref, cutoff)
+		if err != nil {
 			return err
 		}
-		m.mu.Lock()
-		delete(m.pendingHints, ref)
-		m.mu.Unlock()
+		if !retired {
+			continue
+		}
 		if m.metrics != nil {
 			m.metrics.HintsDrainedTotal.Inc()
 		}

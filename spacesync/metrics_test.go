@@ -35,7 +35,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 	manager.completed[ref] = true
 	manager.errors[ref.String()] = "fixture error"
 	manager.retryAt[repoID{space: ref, author: "did:plc:abcdefghijklmnopqrstuvwx"}] = time.Now()
-	manager.pendingHints[ref] = true
+	manager.pendingHints[ref] = 1
 	manager.deletedSpaces[ref] = true
 	manager.deletedAccounts["did:plc:abcdefghijklmnopqrstuvwx"] = true
 	manager.mu.Unlock()

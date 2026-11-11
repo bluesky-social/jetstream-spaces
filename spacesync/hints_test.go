@@ -7,16 +7,140 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
+	for _, relayOnly := range []bool{false, true} {
+		for _, initiallyListed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("relay=%v/listed=%v", relayOnly, initiallyListed), func(t *testing.T) {
+				ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "hinted")
+				started, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				defer once.Do(func() { close(release) })
+				var listed atomic.Bool
+				listed.Store(initiallyListed)
+				var requests atomic.Int32
+				m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					spaces := []string{}
+					if listed.Load() {
+						spaces = append(spaces, ref.String())
+					}
+					if requests.Add(1) == 1 {
+						close(started)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: spaces, Revision: "snapshot"})
+				}), func(opts *Options) { opts.RelayOnly = relayOnly })
+				sendTestAppHint(t, m, ref)
+				done := make(chan error, 1)
+				go func() { done <- m.drainHints(t.Context(), sink) }()
+				select {
+				case <-started:
+				case <-t.Context().Done():
+					t.Fatal(t.Context().Err())
+				}
+				// The app commits membership and sends a new hint while the
+				// previous immutable catalogue snapshot is still in flight.
+				listed.Store(true)
+				sendTestAppHint(t, m, ref)
+				once.Do(func() { close(release) })
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				hints, err := m.state.Scan([]byte("source/hint/"))
+				if err != nil || len(hints) != 1 {
+					t.Fatalf("newly acknowledged hint was lost: durable=%d err=%v", len(hints), err)
+				}
+				if err := m.drainHints(t.Context(), sink); err != nil {
+					t.Fatal(err)
+				}
+				assertHintsRetired(t, m)
+				if m.workers[ref] == nil || requests.Load() != 2 {
+					t.Fatal("new hint did not trigger a fresh catalogue fetch and enrollment")
+				}
+			})
+		}
+	}
+}
+
+func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
+	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
+	}))
+	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "racing")
+	hint := archive.Mutation{Key: []byte("source/hint/" + encoded(ref.String()))}
+	body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		sendTestAppHint(t, m, ref)
+		cutoff := m.nextHintGeneration
+		start, done := make(chan struct{}), make(chan error, 2)
+		go func() {
+			<-start
+			_, err := m.retireHint(t.Context(), sink, hint, ref, cutoff)
+			done <- err
+		}()
+		go func() {
+			<-start
+			done <- m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil })
+		}()
+		close(start)
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, read := range []func([]byte) ([]byte, bool, error){m.state.Get, m.state.GetDurable} {
+			value, exists, err := read(hint.Key)
+			if err != nil || !exists || string(value) != ref.String() {
+				t.Fatalf("acknowledged hint did not survive retirement: exists=%v err=%v", exists, err)
+			}
+		}
+		if generation := m.pendingHints[ref]; generation <= cutoff {
+			t.Fatalf("new hint generation was lost: generation=%d cutoff=%d", generation, cutoff)
+		}
+	}
+}
+
+func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
+	m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	a := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a")
+	b := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")
+	sendTestAppHint(t, m, a)
+	sendTestAppHint(t, m, b)
+	// A new process reconstructs generations from the unchanged durable format.
+	restored := &Manager{state: m.state, pendingHints: make(map[syntax.SpaceRef]uint64)}
+	if err := restored.restoreHints(); err != nil {
+		t.Fatal(err)
+	}
+	ga, gb := restored.pendingHints[a], restored.pendingHints[b]
+	if ga == 0 || gb == 0 || ga == gb {
+		t.Fatalf("recovered hints lack distinct generations: a=%d b=%d", ga, gb)
+	}
+	// Loading during startup must not replace a generation assigned by admission.
+	if err := restored.restoreHints(); err != nil {
+		t.Fatal(err)
+	}
+	if restored.pendingHints[a] != ga || restored.pendingHints[b] != gb {
+		t.Fatal("restoration replaced existing hint generations")
+	}
+}
 
 func TestHintsRetireUncataloguedSpacesWithoutRepeatedFetches(t *testing.T) {
 	listed := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "listed")
@@ -99,7 +223,7 @@ func TestHintsSurviveIncompleteCatalogueFetch(t *testing.T) {
 				t.Fatalf("failed catalogue fetch did not remain retryable: %v", err)
 			}
 			hints, err := m.state.Scan([]byte("source/hint/"))
-			if err != nil || len(hints) != 1 || !m.pendingHints[ref] {
+			if err != nil || len(hints) != 1 || m.pendingHints[ref] == 0 {
 				t.Fatalf("failed catalogue fetch lost the hint: hints=%d pending=%v err=%v", len(hints), m.pendingHints[ref], err)
 			}
 			recovered.Store(true)
@@ -137,13 +261,13 @@ func TestReconcileEnrollsSpaceAfterItsHintWasRetired(t *testing.T) {
 	assertHintsRetired(t, m)
 }
 
-func newHintTestManager(t *testing.T, handler http.Handler) (*Manager, *archive.Sink) {
+func newHintTestManager(t *testing.T, handler http.Handler, options ...func(*Options)) (*Manager, *archive.Sink) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
 	app := httptest.NewServer(handler)
 	t.Cleanup(app.Close)
-	m, err := New(Options{
+	opts := Options{
 		PublicOrigin:       "https://app.example",
 		Directory:          identity.NewMockDirectory(),
 		Authorization:      fixtureAuthorization(),
@@ -152,7 +276,11 @@ func newHintTestManager(t *testing.T, handler http.Handler) (*Manager, *archive.
 		DataDir:            t.TempDir(),
 		AllowLoopback:      true,
 		MetricsRegisterer:  prometheus.NewRegistry(),
-	})
+	}
+	for _, option := range options {
+		option(&opts)
+	}
+	m, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
