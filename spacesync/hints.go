@@ -11,6 +11,8 @@ import (
 )
 
 func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
+	// Serialize the journal write and generation update with retirement.
+	// When both locks are needed, take hintMu before mu.
 	m.hintMu.Lock()
 	defer m.hintMu.Unlock()
 	if ctx.Err() != nil {
@@ -20,6 +22,7 @@ func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
 	state, deleted := m.state, m.deletedSpaces[ref]
 	_, already := m.pendingHints[ref]
 	full := len(m.pendingHints) >= 1024 && !already
+	// Release the manager mutex before storage I/O. hintMu still holds admission.
 	m.mu.Unlock()
 	if state == nil || full {
 		return &protocol.Error{Code: protocol.CodeUnavailable}
@@ -42,6 +45,7 @@ func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
 }
 
 func (m *Manager) restoreHints() error {
+	// Exclude admission while scanning and rebuilding the pending generations.
 	m.hintMu.Lock()
 	defer m.hintMu.Unlock()
 	hints, err := m.state.Scan([]byte("source/hint/"))
@@ -66,6 +70,8 @@ func (m *Manager) restoreHints() error {
 }
 
 func (m *Manager) retireHint(ctx context.Context, sink *archive.Sink, hint archive.Mutation, ref syntax.SpaceRef, cutoff uint64) (bool, error) {
+	// Keep the generation check and deletion atomic with respect to admission.
+	// mu protects the map, but only hintMu stays held across storage I/O.
 	m.hintMu.Lock()
 	defer m.hintMu.Unlock()
 	m.mu.Lock()
@@ -74,8 +80,7 @@ func (m *Manager) retireHint(ctx context.Context, sink *archive.Sink, hint archi
 	if !pending || generation > cutoff {
 		return false, nil
 	}
-	// Keep admission out through Apply and the map update. A subsequent
-	// Journal then commits after this deletion, even if Apply is not flushed.
+	// A subsequent Journal commits after this deletion, even if Apply is not flushed.
 	if _, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: hint.Key, Delete: true}}); err != nil {
 		return false, err
 	}
@@ -124,9 +129,12 @@ func (m *Manager) startHints() {
 }
 
 func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {
+	// Capture rows and cutoff together. Later admissions must get a generation
+	// above this cutoff so this drain cannot retire them.
 	m.hintMu.Lock()
 	hints, err := m.state.Scan([]byte("source/hint/"))
 	cutoff := m.nextHintGeneration
+	// Catalogue requests and enrollment must not block admission on hintMu.
 	m.hintMu.Unlock()
 	if err != nil {
 		return err
