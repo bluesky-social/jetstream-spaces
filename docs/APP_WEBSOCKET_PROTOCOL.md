@@ -4,7 +4,7 @@ This document specifies the connection between an app and space-sync. Use it to 
 
 This wire contract is independent of any Go implementation. Go integrations can share [`protocol`](../protocol), the public request and response structs, envelopes, error type, method and error codes, connection constants, and limits used by both the daemon and app client. [`appclient`](../appclient) is an optional convenience package for Go apps; clients in other languages need only implement this document.
 
-The app opens one authenticated WebSocket to the daemon. Both ends send requests on that connection. The daemon requests the catalogue and fresh authorization. The app sends new-space hints. Authority notifications do not use this connection. Authorities send signed HTTP callbacks directly to the daemon's separate public notification listener.
+Each app opens an authenticated WebSocket to the daemon. Both ends send requests on that connection. The daemon requests the catalogue and fresh authorization. The app sends new-space hints. Authority notifications do not use this connection. Authorities send signed HTTP callbacks directly to the daemon's separate public notification listener.
 
 The daemon's public network surface has three routes: `GET /.well-known/did.json`, `POST /xrpc/com.atproto.space.notifyWrite`, and `POST /xrpc/com.atproto.space.notifySpaceDeleted`. The callbacks use signed authority service JWTs, not the app's broker secret. Configure `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` with an HTTPS DNS origin without a nondefault port. The daemon derives `did:web:<hostname>#space-sync`, serves its DID document, and uses that derived service as the callback audience. Its service endpoint is the public origin. This configuration does not change app WebSocket framing.
 
@@ -29,7 +29,20 @@ The daemon reads the shared secret from `--broker-token-file` at startup. The ap
 
 Use a root URL without credentials, paths, queries, or fragments in the Go configuration. The private-network policy permits localhost and supported literal private or link-local IP addresses. These addresses can use local plain HTTP without TLS. Public addresses and arbitrary DNS names are not app connection targets. The client does not use environment proxies or follow redirects. Do not send an `Origin` header. Browser connections are not supported. Browser `WebSocket` cannot set the required `Authorization` header.
 
-The daemon permits exactly one active app connection. It rejects a second connection with HTTP 409 rather than replacing the first. Missing or wrong credentials and missing or wrong subprotocols reject the upgrade. A client must make sure that the server selected `spacesync.app.v1`.
+Plain `/app` retains its exclusive single-connection behavior. It covers every space type. To serve only selected space types, add repeated `spaceTypes` query parameters:
+
+```text
+/app?spaceTypes=com.example.board
+/app?spaceTypes=com.example.notes
+```
+
+These two scoped connections can coexist. Use exact space-type NSIDs, with 1 through 100 query values. Empty values, invalid names, and wildcards receive HTTP 400. Other query parameters are unsupported.
+
+The daemon reserves all requested types before the upgrade. If any type overlaps an existing connection or an upgrade in progress, the later connection receives HTTP 409. The earlier connection keeps its entire scope. Plain `/app` overlaps every scope, so it blocks later scoped connections and is blocked by any existing scoped connection. Disjoint scoped connections can coexist without app IDs or a separate app registry.
+
+Missing or wrong credentials and missing or wrong subprotocols reject the upgrade before scope reservation. A client must make sure that the server selected `spacesync.app.v1`. Every connection uses the same broker secret and the existing message envelopes.
+
+Go apps set `appclient.Config.SpaceTypes` to declare their types. Leave it nil for plain `/app`. Keep `SyncURL` as the private HTTP(S) root without a path or query. The client adds the scope to every control handshake, including reconnects.
 
 ## Messages and IDs
 
@@ -99,6 +112,10 @@ The next request supplies the returned cursor:
 
 Each catalogue response, including its envelope, must fit the 4 MiB whole-message limit.
 
+A scoped connection's catalogue must contain only spaces of its declared types. Each complete traversal replaces membership for those types, including types with no listed spaces. An out-of-scope space rejects the entire traversal. The daemon combines accepted membership across all types and routes authorization requests to the connection that covers the requested space type.
+
+The daemon retains the last accepted scoped membership across disconnects and daemon restarts. Failed or interrupted traversals retain that membership too. A successful empty catalogue withdraws only the connection's declared types. Other types retain their accepted membership even when their provider is disconnected. Plain `/app` remains authoritative for the entire catalogue and keeps its existing all-or-error refresh behavior.
+
 Change the revision when membership changes. Never combine pages from different revisions. If a cursor is invalid or stale, return:
 
 ```json
@@ -134,6 +151,8 @@ A refusal is a string error, not an HTTP status or nested XRPC error:
 ```
 
 ## App to daemon: notifySpaceAvailable
+
+A scoped connection can send hints only for its declared types. An out-of-scope hint returns `SpaceNotManaged` before durable acceptance.
 
 Commit a newly created space to the app catalogue before sending this request:
 

@@ -10,6 +10,12 @@
 // browsers and use the same secret on the daemon. Run reconnects automatically;
 // requests are not replayed after a disconnect.
 //
+// Config.SpaceTypes optionally declares exact type NSIDs for /app?spaceTypes=...
+// connections. Nil keeps plain /app exclusive. Disjoint scopes can coexist;
+// overlapping connections receive HTTP 409. The backend catalogue must contain
+// only spaces in the declared scope. A disconnect retains daemon membership;
+// a successful empty catalogue withdraws only this scope.
+//
 // Backend.ListManagedSpaces returns a consistent immutable snapshot of unique
 // valid space references. The client sorts its own copy, computes a revision,
 // and returns bounded pages. It calls the backend once per traversal and retains

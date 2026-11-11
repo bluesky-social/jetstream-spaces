@@ -63,7 +63,10 @@ type Config struct {
 	SyncURL string
 	// BrokerSecret is the shared nonempty ASCII token secret.
 	BrokerSecret string
-	Backend      Backend
+	// SpaceTypes optionally limits this control connection to exact type NSIDs.
+	// Nil uses the existing exclusive plain /app connection.
+	SpaceTypes []string
+	Backend    Backend
 }
 
 // Client opens an authenticated local WebSocket and serves app requests.
@@ -75,6 +78,7 @@ type Client struct {
 	syncURL      string
 	brokerSecret string
 	backend      Backend
+	scope        appwire.Scope
 
 	// mu protects running and caller across Run and notification goroutines.
 	// Never hold it during network or backend calls. catalogue has its own lock.
@@ -87,6 +91,10 @@ type Client struct {
 
 // New validates configuration without making network requests.
 func New(cfg Config) (*Client, error) {
+	scope, err := appwire.ParseScope(cfg.SpaceTypes)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Backend == nil {
 		return nil, errors.New("appclient: backend is required")
 	}
@@ -99,6 +107,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	return &Client{
 		syncURL: root.String(), brokerSecret: cfg.BrokerSecret, backend: cfg.Backend,
+		scope:     scope,
 		catalogue: newCataloguePages(cfg.Backend.ListManagedSpaces),
 	}, nil
 }
@@ -119,7 +128,7 @@ func (s *Client) Run(ctx context.Context) error {
 		s.caller = nil
 		s.mu.Unlock()
 	}()
-	return appwire.Run(ctx, s.syncURL, s.brokerSecret, s.handleRequest, func(c appwire.Caller) func() {
+	return appwire.RunScoped(ctx, s.syncURL, s.brokerSecret, s.scope.Types(), s.handleRequest, func(c appwire.Caller) func() {
 		s.mu.Lock()
 		s.caller = c
 		s.mu.Unlock()
@@ -132,6 +141,9 @@ func (s *Client) Run(ctx context.Context) error {
 func (s *Client) NotifySpaceAvailable(ctx context.Context, ref syntax.SpaceRef) error {
 	if _, err := syntax.ParseSpaceRef(ref.String()); err != nil {
 		return &protocol.Error{Code: protocol.CodeInvalidRequest}
+	}
+	if !s.scope.Allows(ref) {
+		return &protocol.Error{Code: protocol.CodeSpaceNotManaged}
 	}
 	// Copy the connection under mu, then release it before the network call.
 	// The connection can close after this point. Call handles that case.

@@ -19,6 +19,11 @@ type catalogue struct {
 }
 
 func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
+	if source, ok := app.(interface {
+		Catalogue(context.Context) (catalogue, error)
+	}); ok {
+		return source.Catalogue(ctx)
+	}
 	for range 4 {
 		result := catalogue{spaces: make(map[syntax.SpaceRef]struct{})}
 		cursor := ""

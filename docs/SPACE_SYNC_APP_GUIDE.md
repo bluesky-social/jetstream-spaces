@@ -59,6 +59,10 @@ Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `E
 
 After committing a new space to the catalogue, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a hint over the current connection, or returns `Unavailable` when disconnected. A failed hint does not undo the catalogue commit: periodic reconciliation lets the daemon discover it later.
 
+Multiple trusted apps can share the daemon through disjoint control scopes. Set `appclient.Config.SpaceTypes` to exact space-type NSIDs, such as `[]string{"com.example.board"}`. The client uses `/app?spaceTypes=com.example.board` and keeps that scope on reconnect. Its catalogue must list only spaces of those types.
+
+Plain `/app` retains its existing exclusive behavior. The first connection reserves its types, and later overlapping connections receive HTTP 409. A plain connection overlaps every type. Two scoped connections can coexist when their types do not overlap. A scoped disconnect retains saved membership, while a successful empty catalogue withdraws only that scope. Authorization requests go to the connection for the requested space type.
+
 `SyncURL` is the daemon's shared private root for app control, the archive, and the event stream. Use localhost or a supported literal private address. The control client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
 Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../demo/trailfeed/main.go) show how to connect the client to OAuth and SQLite. The sections below explain the app-owned rules that remain necessary when using the package.

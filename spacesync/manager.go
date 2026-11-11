@@ -195,6 +195,9 @@ func New(opts Options) (*Manager, error) {
 	}
 	m.appWake = make(chan struct{}, 1)
 	m.initLogging()
+	if broker != nil {
+		broker.onCatalogueError = func(err error) { m.log.Warn("app catalogue refresh failed", "err", err) }
+	}
 	if opts.MetricsRegisterer != nil {
 		m.metrics = newMetrics(opts.MetricsRegisterer, m)
 	}
@@ -405,6 +408,11 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 		m.mu.Lock()
 		m.knownSpaces[ref] = true
 		m.mu.Unlock()
+	}
+	if m.broker != nil {
+		if err := m.broker.loadCatalogue(state); err != nil {
+			return err
+		}
 	}
 	cat, err := m.initialCatalogue(m.ctx)
 	if err != nil {

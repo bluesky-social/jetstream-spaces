@@ -31,7 +31,7 @@ Run the commands below from the repository root. If you use Nix, open the develo
 nix develop --extra-experimental-features 'nix-command flakes'
 ```
 
-Save the shared secret in a private file. Configure your app's `SyncURL` as `http://127.0.0.1:3002` and use the same secret. The app opens its control WebSocket at `/app` on the same private listener as the archive and event stream. It does not host catalogue or authorization HTTP endpoints.
+Save the shared secret in a private file. Configure your app's `SyncURL` as `http://127.0.0.1:3002` and use the same secret. The app opens its control WebSocket at `/app` on the same private listener as the archive and event stream. For multiple trusted apps, set `appclient.Config.SpaceTypes` to disjoint type lists. Plain `/app` stays exclusive; later overlapping control connections receive HTTP 409. It does not host catalogue or authorization HTTP endpoints.
 
 Replace the secret file and public HTTPS origin below with your deployment values:
 

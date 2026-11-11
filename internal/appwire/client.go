@@ -17,6 +17,15 @@ import (
 // Its optional returned cleanup runs after the connection's handlers stop and
 // before the next connection is created.
 func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect func(Caller) func()) error {
+	return RunScoped(ctx, rootURL, secret, nil, handler, onConnect)
+}
+
+// RunScoped reconnects with the same optional space-type scope on every handshake.
+func RunScoped(ctx context.Context, rootURL, secret string, types []string, handler Handler, onConnect func(Caller) func()) error {
+	scope, err := ParseScope(types)
+	if err != nil {
+		return err
+	}
 	root, err := localnet.LocalRootURL(rootURL)
 	if err != nil {
 		return errors.New("appwire: invalid private broker root URL")
@@ -25,6 +34,11 @@ func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect
 		return errors.New("appwire: broker secret must be a nonempty ASCII token")
 	}
 	root.Path = protocol.Path
+	query := root.Query()
+	for _, value := range scope.Types() {
+		query.Add("spaceTypes", value)
+	}
+	root.RawQuery = query.Encode()
 	if root.Scheme == "https" {
 		root.Scheme = "wss"
 	} else {

@@ -48,6 +48,9 @@ func (s *Client) getAuthorization(ctx context.Context, raw json.RawMessage, resp
 	if err != nil {
 		return invalid
 	}
+	if !s.scope.Allows(ref) {
+		return &protocol.Error{Code: protocol.CodeSpaceNotManaged}
+	}
 	// Authorize and its callback share this state on the same goroutine.
 	active, called, responded := true, false, false
 	var callbackErr error

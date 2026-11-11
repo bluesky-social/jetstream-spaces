@@ -4,28 +4,42 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 )
 
-// appBroker accepts one authenticated app connection at protocol.Path. Mount it only on a
+// appBroker admits authenticated connections with disjoint scopes. Mount it only on a
 // private listener. Close also waits for connection handlers to stop.
 type appBroker struct {
-	secret    [sha256.Size]byte
-	handler   appwire.Handler
-	onConnect func()
+	secret           [sha256.Size]byte
+	handler          appwire.Handler
+	onConnect        func()
+	onCatalogueError func(error)
 
-	mu        sync.Mutex
-	active    *appwire.Peer
-	accepting bool
-	closed    bool
-	sessions  sync.WaitGroup
+	mu          sync.Mutex
+	connections map[*appSession]struct{}
+	refresh     sync.Mutex
+	state       *archive.State
+	cached      catalogue
+	cacheReady  bool
+	scoped      bool
+	closed      bool
+	sessions    sync.WaitGroup
+}
+
+type appSession struct {
+	scope appwire.Scope
+	peer  *appwire.Peer // nil while its scopes are reserved for the upgrade
 }
 
 // newAppBroker creates a private app endpoint. onConnect must not block.
@@ -33,11 +47,11 @@ func newAppBroker(secret string, handler appwire.Handler, onConnect func()) (*ap
 	if !appwire.ValidSecret(secret) {
 		return nil, errors.New("spacesync: broker secret must be a nonempty ASCII token")
 	}
-	return &appBroker{secret: sha256.Sum256([]byte("Bearer " + secret)), handler: handler, onConnect: onConnect}, nil
+	return &appBroker{secret: sha256.Sum256([]byte("Bearer " + secret)), handler: handler, onConnect: onConnect, connections: make(map[*appSession]struct{}), cached: catalogue{spaces: make(map[syntax.SpaceRef]struct{})}}, nil
 }
 
 func (b *appBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != protocol.Path || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if r.URL.Path != protocol.Path || r.URL.RawPath != "" || (r.URL.RawQuery == "" && r.URL.ForceQuery) {
 		http.NotFound(w, r)
 		return
 	}
@@ -60,25 +74,48 @@ func (b *appBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Required WebSocket subprotocol is missing", http.StatusBadRequest)
 		return
 	}
+	// ParseQuery reports malformed escapes, unlike URL.Query.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Invalid scope query", http.StatusBadRequest)
+		return
+	}
+	for name := range query {
+		if name != "spaceTypes" {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	scope, err := appwire.ParseScope(query["spaceTypes"])
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	session := &appSession{scope: scope}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if b.accepting || (b.active != nil && !b.active.Closed()) {
-		b.mu.Unlock()
-		http.Error(w, "An app is already connected", http.StatusConflict)
-		return
+	for previous := range b.connections {
+		if previous.peer != nil && previous.peer.Closed() {
+			continue
+		}
+		if previous.scope.Overlaps(scope) {
+			b.mu.Unlock()
+			http.Error(w, "An app already covers these space types", http.StatusConflict)
+			return
+		}
 	}
-	b.accepting = true
+	b.connections[session] = struct{}{}
 	b.sessions.Add(1)
 	b.mu.Unlock()
 	defer b.sessions.Done()
+	defer func() { b.mu.Lock(); delete(b.connections, session); b.mu.Unlock() }()
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol.Subprotocol}})
 	b.mu.Lock()
-	b.accepting = false
 	if err != nil {
 		b.mu.Unlock()
 		return
@@ -88,21 +125,35 @@ func (b *appBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.CloseNow()
 		return
 	}
-	connection := appwire.NewPeer(context.Background(), conn, b.handler)
-	b.active = connection
+	connection := appwire.NewPeer(context.Background(), conn, func(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
+		if !b.current(session) {
+			return &protocol.Error{Code: protocol.CodeUnavailable}
+		}
+		if method == protocol.MethodNotifySpaceAvailable && session.scope != nil {
+			var input protocol.NotifySpaceAvailableParams
+			if appwire.Decode(raw, &input) != nil {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest}
+			}
+			ref, err := syntax.ParseSpaceRef(input.Space)
+			if err != nil {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest}
+			}
+			if !session.scope.Allows(ref) {
+				return &protocol.Error{Code: protocol.CodeSpaceNotManaged}
+			}
+		}
+		if b.handler == nil {
+			return &protocol.Error{Code: protocol.CodeMethodNotFound}
+		}
+		return b.handler(ctx, method, raw, respond)
+	})
+	session.peer = connection
 	connection.Start()
 	b.mu.Unlock()
 	if b.onConnect != nil {
 		b.onConnect()
 	}
 	<-connection.Done()
-	b.mu.Lock()
-	// A disconnected session can still be draining handlers when its successor
-	// connects. Its cleanup must never clear the successor's ownership.
-	if b.active == connection {
-		b.active = nil
-	}
-	b.mu.Unlock()
 }
 
 func appBrokerOffersSubprotocol(r *http.Request) bool {
@@ -116,25 +167,64 @@ func appBrokerOffersSubprotocol(r *http.Request) bool {
 	return false
 }
 
-func (b *appBroker) Call(ctx context.Context, method string, params any, result any) error {
+// current prevents late replies and draining handlers from claiming a successor's scope.
+func (b *appBroker) current(session *appSession) bool {
 	b.mu.Lock()
-	connection := b.active
-	closed := b.closed
+	defer b.mu.Unlock()
+	return b.currentLocked(session)
+}
+func (b *appBroker) currentLocked(session *appSession) bool {
+	_, ok := b.connections[session]
+	return ok && !b.closed && session.peer != nil && !session.peer.Closed()
+}
+
+func (b *appBroker) Call(ctx context.Context, method string, params any, result any) error {
+	var ref syntax.SpaceRef
+	if method == protocol.MethodGetAuthorization {
+		raw, err := json.Marshal(params)
+		var input protocol.GetAuthorizationParams
+		if err != nil || json.Unmarshal(raw, &input) != nil {
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
+		}
+		ref, err = syntax.ParseSpaceRef(input.Space)
+		if err != nil {
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
+		}
+	}
+	b.mu.Lock()
+	var selected *appSession
+	for session := range b.connections {
+		if b.currentLocked(session) && (session.scope == nil || (ref != "" && session.scope.Allows(ref))) {
+			selected = session
+			break
+		}
+	}
 	b.mu.Unlock()
-	if closed || connection == nil {
+	if selected == nil {
 		return &protocol.Error{Code: protocol.CodeUnavailable}
 	}
-	return connection.Call(ctx, method, params, result)
+	if err := selected.peer.Call(ctx, method, params, result); err != nil {
+		return err
+	}
+	if !b.current(selected) {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	return nil
 }
 
 // Close rejects new connections, cancels pending requests, and stops handlers.
 func (b *appBroker) Close() error {
 	b.mu.Lock()
 	b.closed = true
-	connection := b.active
+	var peers []*appwire.Peer
+	for session := range b.connections {
+		if session.peer != nil {
+			peers = append(peers, session.peer)
+		}
+	}
 	b.mu.Unlock()
-	if connection != nil {
-		connection.Close()
+	for _, peer := range peers {
+		peer.Close()
 	}
 	b.sessions.Wait()
 	return nil
