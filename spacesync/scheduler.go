@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 )
 
 type scheduledSpace struct {

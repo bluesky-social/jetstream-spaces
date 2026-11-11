@@ -7,9 +7,7 @@ ARG TARGETARCH
 
 WORKDIR /src
 
-# The root module replaces Jetstream with the local module.
 COPY go.mod go.sum ./
-COPY third_party/jetstream/go.mod third_party/jetstream/go.sum ./third_party/jetstream/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go mod download

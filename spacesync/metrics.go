@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluesky-social/jetstream/archive"
-	"github.com/bluesky-social/jetstream/segment"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

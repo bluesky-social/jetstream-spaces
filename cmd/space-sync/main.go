@@ -15,8 +15,8 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/jetstream/archive"
 	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/spacesync"
 	"github.com/prometheus/client_golang/prometheus"

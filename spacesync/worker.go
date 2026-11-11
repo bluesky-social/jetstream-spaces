@@ -13,7 +13,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/golang-jwt/jwt/v5"
 )
 
