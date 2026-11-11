@@ -213,6 +213,18 @@ The two directions have independent request IDs, so the app's hint can use the s
 
 Do not remove catalogue entries because a grant expires or a provider request fails. Those failures concern the ability to read a space, not whether the space exists. Treat an uncatalogued space as unknown until your app explicitly registers it.
 
+### Removing and re-adding a space
+
+To stop syncing a space, remove it from your catalogue and change its `revision`. Leave the space out of every page of the new snapshot. There is no removal method, and no hint is needed. Do not send `notifySpaceAvailable` for the removed space.
+
+The daemon applies withdrawal during a full catalogue reconciliation. This runs at startup, after app connection or reconnection, and every `--reconcile-interval`, which defaults to one minute. A long reconciliation pass can delay the next pass, so the interval is not a withdrawal deadline. Until withdrawal takes effect, the daemon can still send `getAuthorization` for the removed space. Return `SpaceNotManaged` for these requests. Refusing authorization alone leaves the space enrolled and does not replace catalogue removal.
+
+When the daemon observes the removal, it cancels synchronization and retires the space's source state. It emits one scope `repoRemoved` event with `cause: "catalogueWithdrawn"` for each author with an imported repository. There is no space-level withdrawal event. A space with no imported authors produces no event. Your app must remove its own metadata for the withdrawn space without waiting for a stream event. The space also leaves the daemon's `getStatus` catalogue.
+
+Withdrawal retains previously accepted write notifications and the marker that identifies a previously known space. The daemon defers those writes while the space is outside the catalogue and refuses new write notifications for it. An authenticated `notifySpaceDeleted` can still apply after withdrawal. Catalogue removal does not delete the space at its authority.
+
+With default backfill enabled, re-adding a withdrawn space starts a full inventory and fresh author snapshots. Each snapshot emits a scoped `sync` followed by replacement records. `--relay-only` still omits historical backfill. The daemon also processes retained write notifications. If removal and re-addition both occur between catalogue reconciliations, the daemon can miss the removal and continue without withdrawal or re-import.
+
 ## 5. Implement the authorization provider
 
 Handle `getAuthorization` over the same authenticated control WebSocket. Its handshake uses the broker secret, which authenticates the app-daemon connection. User OAuth tokens authorize work at a user's PDS, and authority signatures authenticate public callbacks; neither replaces the broker secret.
@@ -368,6 +380,16 @@ Lifecycle events change which records exist or can be shown, so the projection m
 | Identity | Update identity metadata without treating it as deletion |
 
 Keep the scope of each lifecycle event intact. A reset for one `(space, authorDid)` must not become a global author deletion, and `repoRemoved` must not remove that author's records in other spaces. Collection filters must retain the lifecycle events that affect their records; subscribing only to commits leaves the projection unable to apply these changes.
+
+Scope events also include a `cause` field that explains the removal:
+
+| Operation | Current `cause` | Meaning |
+| --- | --- | --- |
+| `repoRemoved` | `catalogueWithdrawn` | The app removed the space from its catalogue. |
+| `repoRemoved` | `authorityInventoryWithdrawn` | The authority's complete inventory no longer lists that author. |
+| `spaceDeleted` | `authenticatedAuthority` | The authority authenticated the space deletion. |
+
+Use `operation` to apply the projection change. Use `cause` for context, and accept unknown cause values without skipping the operation. Withdrawal does not produce individual record deletes. Replay can deliver older records before a `repoRemoved` event, so apply the removal in sequence. Archive compaction, which rewrites stored segments, removes older record events for that author in that space.
 
 Keep the projection writer separate from mutations made through OAuth. Send `com.atproto.space.createRecord`, `putRecord`, and `deleteRecord` through the authenticated user's PDS, then let committed stream events update the projection. Notify the UI only after the local transaction commits. This gives live writes and replay the same path into local state.
 
