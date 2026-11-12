@@ -21,6 +21,8 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // publicAccountFeedFixture gives an archive-backed account source public API
@@ -86,12 +88,8 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		go func() { done <- runtime.Run(runCtx) }()
 		t.Cleanup(func() {
 			stop()
-			if err := runtime.Close(); err != nil {
-				t.Error(err)
-			}
-			if err := <-done; err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, runtime.Close())
+			assert.NoError(t, <-done)
 		})
 		select {
 		case sink := <-sinks:
@@ -152,9 +150,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	}
 	spaces := []syntax.SpaceRef{syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a"), syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")}
 	recordPayload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	headKey := func(space syntax.SpaceRef, author syntax.DID) []byte {
 		return []byte(repoPrefix(space, author) + "head")
 	}
@@ -182,13 +178,9 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 			return err
 		},
 	}, t.TempDir())
-	if err := m.waitAccountReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.waitAccountReady(ctx))
 	client, err := jetstream.Subscribe("http://"+private.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	delivered := make(chan jetstream.Event, 16)
 	fatal := make(chan error, 1)
@@ -241,13 +233,9 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	suspension := next(jetstream.KindAccount)
-	if suspension.Account == nil || *suspension.Account != account {
-		t.Fatalf("suspension lost original public payload: %+v", suspension)
-	}
+	require.False(t, suspension.Account == nil || *suspension.Account != account, "suspension lost original public payload: %+v", suspension)
 	waitFor("live subscriber before deletion", func() bool { return client.Stats().LiveConnected })
-	if err := publicSink.State().Journal([]archive.Mutation{{Key: []byte("source/deletedAccount/" + encoded(did.String())), Value: []byte("1")}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, publicSink.State().Journal([]archive.Mutation{{Key: []byte("source/deletedAccount/" + encoded(did.String())), Value: []byte("1")}}))
 	waitFor("accepted deletion cancels public account reader", func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -295,9 +283,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	releasePurgeOnce.Do(func() { close(releasePurge) })
 	select {
 	case err := <-purged:
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -308,21 +294,15 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	}
 	for _, space := range spaces {
 		_, found, err := privateSink.State().Get(headKey(space, did))
-		if err != nil || !found {
-			t.Fatalf("private source purged before fresh current-PDS confirmation: found=%t err=%v", found, err)
-		}
+		require.False(t, err != nil || !found, "private source purged before fresh current-PDS confirmation: found=%t err=%v", found, err)
 	}
 	releaseConfirmationOnce.Do(func() { close(releaseConfirmation) })
 	deleted := next(jetstream.KindAccount)
-	if deleted.Seq <= suspension.Seq || deleted.Account == nil || *deleted.Account != account {
-		t.Fatalf("inclusive resume lost canonical deletion or original payload: %+v", deleted)
-	}
+	require.False(t, deleted.Seq <= suspension.Seq || deleted.Account == nil || *deleted.Account != account, "inclusive resume lost canonical deletion or original payload: %+v", deleted)
 	for _, space := range spaces {
 		for _, author := range []syntax.DID{did, other} {
 			_, found, err := privateSink.State().Get(headKey(space, author))
-			if err != nil || found != (author == other) {
-				t.Fatalf("source purge crossed author boundary in %s for %s: found=%t err=%v", space, author, found, err)
-			}
+			require.False(t, err != nil || found != (author == other), "source purge crossed author boundary in %s for %s: found=%t err=%v", space, author, found, err)
 		}
 	}
 	waitFor("canonical deletion source cursor commit", func() bool {
@@ -338,9 +318,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	}
 	for _, endpoint := range []string{"http://" + public.Addr(), "http://" + private.Addr()} {
 		replay, err := jetstream.Subscribe(endpoint, jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithBatchSize(1))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var accounts []jetstream.Account
 		for batch, err := range replay.Events(ctx) {
 			if err != nil {
@@ -352,8 +330,6 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 			}
 		}
 		_ = replay.Close()
-		if len(accounts) != 2 || accounts[0] != *suspension.Account || accounts[1] != account {
-			t.Fatalf("purge lost original public account history at %s: %+v", endpoint, accounts)
-		}
+		require.False(t, len(accounts) != 2 || accounts[0] != *suspension.Account || accounts[1] != account, "purge lost original public account history at %s: %+v", endpoint, accounts)
 	}
 }

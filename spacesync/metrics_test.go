@@ -11,6 +11,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
@@ -23,9 +24,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 		DataDir:            t.TempDir(),
 		AllowLoopback:      true,
 		MetricsRegisterer:  reg})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ref := syntax.SpaceRef("at://did:plc:abcdefghijklmnopqrstuvwx/space/com.example.board/test")
 	manager.mu.Lock()
 	manager.phase = "steady"
@@ -41,9 +40,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 	manager.mu.Unlock()
 
 	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for name, want := range map[string]float64{
 		"space_sync_catalogue_spaces": 1,
 		"space_sync_known_spaces":     1,
@@ -73,9 +70,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 		t.Fatalf("getStatus status=%d, want 200: %s", response.Code, response.Body.String())
 	}
 	families, err = reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if got := metricValue(t, families, "space_sync_http_requests_total", map[string]string{
 		"endpoint": "network.bsky.jetstream.spaces.getStatus", "code": "200",
 	}); got != 1 {

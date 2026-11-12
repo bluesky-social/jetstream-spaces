@@ -12,6 +12,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
+	"github.com/stretchr/testify/require"
 )
 
 func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
@@ -24,21 +25,13 @@ func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
 	dir := t.TempDir()
 	manager, runtime, stop := startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
 	status := authorizationStatus(t, ctx, runtime)
-	if status.ArchiveId == nil || *status.ArchiveId == "" || len(status.Sources) != 1 || !status.Sources[0].Complete {
-		t.Fatalf("missing archive identity or empty source completion: %+v", status)
-	}
+	require.False(t, status.ArchiveId == nil || *status.ArchiveId == "" || len(status.Sources) != 1 || !status.Sources[0].Complete, "missing archive identity or empty source completion: %+v", status)
 	archiveID, exists, err := manager.state.GetDurable([]byte("source/archiveId"))
-	if err != nil || !exists || string(archiveID) != *status.ArchiveId {
-		t.Fatalf("archive identity was exposed without persistence: exists=%v err=%v", exists, err)
-	}
+	require.False(t, err != nil || !exists || string(archiveID) != *status.ArchiveId, "archive identity was exposed without persistence: exists=%v err=%v", exists, err)
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if len(batch.Events()) != 0 {
 			t.Fatalf("empty import invented archive events: rows=%d", len(batch.Events()))
 		}
@@ -47,9 +40,7 @@ func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
 	stop()
 	_, runtime, stop = startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
 	restarted := authorizationStatus(t, ctx, runtime)
-	if restarted.ArchiveId == nil || *restarted.ArchiveId != *status.ArchiveId || !restarted.Sources[0].Complete {
-		t.Fatal("restart did not retain archive identity and complete the empty import")
-	}
+	require.False(t, restarted.ArchiveId == nil || *restarted.ArchiveId != *status.ArchiveId || !restarted.Sources[0].Complete, "restart did not retain archive identity and complete the empty import")
 	stop()
 	_, replacement, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 	if replacementID := authorizationStatus(t, ctx, replacement).ArchiveId; replacementID == nil || *replacementID == *status.ArchiveId {
@@ -64,14 +55,10 @@ func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
 	public, err := f.authorityKey.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: public.Multibase()}}})
 	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
-	if !authorizationStatus(t, ctx, runtime).Sources[0].Complete {
-		t.Fatal("initial source did not complete")
-	}
+	require.True(t, authorizationStatus(t, ctx, runtime).Sources[0].Complete, "initial source did not complete")
 	ref := f.refs[0]
 	manager.mu.Lock()
 	oldWorker := manager.workers[ref]
@@ -79,9 +66,7 @@ func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
 	f.mu.Lock()
 	f.refs = nil
 	f.mu.Unlock()
-	if err := manager.reconcile(ctx, relaySink(manager)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
 	if status := authorizationStatus(t, ctx, runtime); len(status.Sources) != 0 || oldWorker.ctx.Err() == nil {
 		t.Fatal("withdrawal retained the old source generation")
 	}
@@ -95,31 +80,19 @@ func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
 	if source := authorizationStatus(t, ctx, runtime).Sources[0]; source.Complete {
 		t.Fatalf("re-enrollment inherited the withdrawn worker's import: %+v", source)
 	}
-	if err := manager.reconcile(ctx, relaySink(manager)); err != nil {
-		t.Fatal(err)
-	}
-	if !authorizationStatus(t, ctx, runtime).Sources[0].Complete {
-		t.Fatal("re-enrolled source did not complete")
-	}
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
+	require.True(t, authorizationStatus(t, ctx, runtime).Sources[0].Complete, "re-enrolled source did not complete")
 	method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
 	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), manager.notification.service, time.Minute, &method, f.authorityKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	body, err := json.Marshal(map[string]string{"space": ref.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := DefaultHTTPClient(true).Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("authenticated deletion failed: HTTP %d", response.StatusCode)

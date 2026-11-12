@@ -3,8 +3,9 @@ package spacesync
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,9 +58,7 @@ func TestCatalogueRejectsInvalidPaginationWithoutPartialResult(t *testing.T) {
 			}))
 			defer server.Close()
 			result, err := fetchCatalogue(context.Background(), testAppCaller{root: server.URL})
-			if err == nil || len(result.spaces) != 0 || result.revision != "" {
-				t.Fatalf("invalid pagination exposed provisional selection: catalogue=%+v err=%v", result, err)
-			}
+			require.False(t, err == nil || len(result.spaces) != 0 || result.revision != "", "invalid pagination exposed provisional selection: catalogue=%+v err=%v", result, err)
 			if requests.Load() != int32(len(scenario.pages)) {
 				t.Fatalf("invalid pagination was not bounded: requests=%d", requests.Load())
 			}
@@ -80,9 +79,7 @@ func TestCatalogueChangedPageRestartsWholeSelection(t *testing.T) {
 			case 1:
 				_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refA}, Cursor: new("opaque"), Revision: revision})
 			case 2:
-				if r.URL.Query().Get("cursor") != "opaque" {
-					t.Error("changed-page request lost opaque cursor")
-				}
+				assert.Equal(t, "opaque", r.URL.Query().Get("cursor"), "changed-page request lost opaque cursor")
 				revision = "2"
 				_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refB}, Revision: revision})
 			case 3:
@@ -97,9 +94,7 @@ func TestCatalogueChangedPageRestartsWholeSelection(t *testing.T) {
 		}))
 		defer server.Close()
 		result, err := fetchCatalogue(context.Background(), testAppCaller{root: server.URL})
-		if err != nil || result.revision != "3" || len(result.spaces) != 1 {
-			t.Fatalf("changed page did not recover a complete catalogue: %+v %v", result, err)
-		}
+		require.False(t, err != nil || result.revision != "3" || len(result.spaces) != 1, "changed page did not recover a complete catalogue: %+v %v", result, err)
 		if _, present := result.spaces[syntax.SpaceRef(refB)]; !present {
 			t.Fatal("restart lost replacement selection")
 		}
@@ -120,9 +115,7 @@ func TestCatalogueStaleCursorRestartsWholeSelection(t *testing.T) {
 		case 1:
 			_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refA}, Cursor: new("stale"), Revision: "1"})
 		case 2:
-			if r.URL.Query().Get("cursor") != "stale" {
-				t.Error("stale-page request lost opaque cursor")
-			}
+			assert.Equal(t, "stale", r.URL.Query().Get("cursor"), "stale-page request lost opaque cursor")
 			w.WriteHeader(http.StatusBadRequest)
 		case 3:
 			if _, present := r.URL.Query()["cursor"]; present {
@@ -136,9 +129,7 @@ func TestCatalogueStaleCursorRestartsWholeSelection(t *testing.T) {
 	}))
 	defer server.Close()
 	result, err := fetchCatalogue(context.Background(), testAppCaller{root: server.URL})
-	if err != nil || result.revision != "2" || len(result.spaces) != 1 {
-		t.Fatalf("stale cursor did not recover the replacement catalogue: %+v %v", result, err)
-	}
+	require.False(t, err != nil || result.revision != "2" || len(result.spaces) != 1, "stale cursor did not recover the replacement catalogue: %+v %v", result, err)
 	if _, present := result.spaces[syntax.SpaceRef(refB)]; !present {
 		t.Fatal("stale cursor restart exposed the provisional selection")
 	}
@@ -189,9 +180,7 @@ func TestCatalogueRepeatedStaleCursorsAndCancellationAreBounded(t *testing.T) {
 		cancel()
 		select {
 		case err := <-finished:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("catalogue cancellation did not release pagination: %v", err)
-			}
+			require.ErrorIs(t, err, context.Canceled, "catalogue cancellation did not release pagination: %v", err)
 		case <-time.After(2 * time.Second):
 			t.Fatal("catalogue cancellation leaked pagination")
 		}

@@ -25,6 +25,7 @@ import (
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/require"
 )
 
 func brokerFile(t *testing.T, secret string) string {
@@ -297,9 +298,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		}
 	}()
 	runUntil(t, identityCLIArgs(t, plc.URL, true, &providerCalls), reached)
-	if plcHits.Load() == 0 || authorityHits.Load() == 0 {
-		t.Fatal("explicit opt-in did not resolve authority")
-	}
+	require.False(t, plcHits.Load() == 0 || authorityHits.Load() == 0, "explicit opt-in did not resolve authority")
 }
 
 //nolint:paralleltest // Clears a process-wide environment variable.
@@ -312,9 +311,7 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 			args = append(args, "--broker-token-file", path)
 		}
 		err := newApp().Run(context.Background(), args)
-		if err == nil || err.Error() != message {
-			t.Fatalf("invalid broker file error=%v", err)
-		}
+		require.False(t, err == nil || err.Error() != message, "invalid broker file error=%v", err)
 	}
 }
 
@@ -323,9 +320,7 @@ func TestCLIRejectsPublicPrivateListener(t *testing.T) {
 
 	for _, address := range []string{"0.0.0.0:3002", ":3002", "8.8.8.8:3002"} {
 		err := newApp().Run(context.Background(), []string{"space-sync", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		if err == nil || !strings.Contains(err.Error(), "invalid --listen") {
-			t.Fatalf("public private listener accepted: %s: %v", address, err)
-		}
+		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --listen"), "public private listener accepted: %s: %v", address, err)
 	}
 }
 
@@ -368,9 +363,7 @@ func TestCLIRequiresValidPublicOrigin(t *testing.T) {
 			if origin != "" {
 				args = append(args, "--public-origin", origin)
 			}
-			if err := newApp().Run(context.Background(), args); err == nil {
-				t.Fatal("missing or invalid public origin accepted")
-			}
+			require.Error(t, newApp().Run(context.Background(), args), "missing or invalid public origin accepted")
 		})
 	}
 }

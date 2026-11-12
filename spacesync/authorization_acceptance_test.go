@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"io"
 	"net"
 	"net/http"
@@ -461,9 +463,7 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	stop := func() {
 		once.Do(func() {
 			cancel()
-			if err := runtime.Close(); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, runtime.Close())
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
 			}
@@ -530,23 +530,15 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 	dir := t.TempDir()
 	manager, runtime, stop := startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
 	status := waitAuthorizationState(t, ctx, runtime, "authorized")
-	if status.KnownSpaces != 2 || status.CompletedSpaces != 2 {
-		t.Fatalf("unrelated space types not covered: %+v", status)
-	}
+	require.False(t, status.KnownSpaces != 2 || status.CompletedSpaces != 2, "unrelated space types not covered: %+v", status)
 	for _, source := range status.Sources {
-		if source.CredentialExpiresAt == nil {
-			t.Fatal("valid credential expiry not reported")
-		}
+		require.False(t, source.CredentialExpiresAt == nil, "valid credential expiry not reported")
 	}
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	seen := make(map[string]bool)
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
 			if event.Commit == nil {
 				continue
@@ -555,9 +547,7 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 			repo := f.repos[syntax.SpaceRef(event.Space)]
 			valid := repo != nil && event.DID == repo.did.String() && event.Commit.Collection == repo.collection && event.Commit.Rkey == "same" && bytes.Equal(event.Commit.RecordCBOR, repo.record)
 			f.mu.Unlock()
-			if !valid {
-				t.Fatalf("unknown record changed in standard client: %+v", event)
-			}
+			require.True(t, valid, "unknown record changed in standard client: %+v", event)
 			seen[event.Space] = true
 		}
 		if len(seen) == 2 {
@@ -565,9 +555,7 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 		}
 	}
 	_ = client.Close()
-	if len(seen) != 2 {
-		t.Fatalf("standard client received %d spaces", len(seen))
-	}
+	require.Len(t, seen, 2, "standard client received %d spaces", len(seen))
 	f.mu.Lock()
 	before := f.repoCalls
 	f.mu.Unlock()
@@ -580,9 +568,7 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 	after := f.repoCalls
 	exchanges := f.exchanges
 	f.mu.Unlock()
-	if after != before || exchanges < 4 {
-		t.Fatalf("restart did not acquire fresh credentials or skipped unchanged state: repo calls=%d->%d exchanges=%d", before, after, exchanges)
-	}
+	require.False(t, after != before || exchanges < 4, "restart did not acquire fresh credentials or skipped unchanged state: repo calls=%d->%d exchanges=%d", before, after, exchanges)
 }
 
 func TestAuthorizationAcceptanceAppIsolation(t *testing.T) {
@@ -611,9 +597,7 @@ func TestAuthorizationAcceptanceAppIsolation(t *testing.T) {
 			calls := f.repoCalls
 			exchanges := f.exchanges
 			f.mu.Unlock()
-			if tc.expected != "authorized" && (calls != 0 || exchanges != 1 || status.CompletedSpaces != 0) {
-				t.Fatalf("app rejection cycled users or read data: calls=%d exchanges=%d status=%+v", calls, exchanges, status)
-			}
+			require.False(t, tc.expected != "authorized" && (calls != 0 || exchanges != 1 || status.CompletedSpaces != 0), "app rejection cycled users or read data: calls=%d exchanges=%d status=%+v", calls, exchanges, status)
 		})
 	}
 }
@@ -659,9 +643,7 @@ func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
 			if attempts != tc.attempts {
 				t.Fatalf("exchange attempts=%d want=%d", attempts, tc.attempts)
 			}
-			if len(exclusions) != tc.attempts {
-				t.Fatalf("provider attempts did not match exchanges: %v", exclusions)
-			}
+			require.False(t, len(exclusions) != tc.attempts, "provider attempts did not match exchanges: %v", exclusions)
 			for i, excluded := range exclusions {
 				expected := []string(nil)
 				if tc.excluded {
@@ -702,9 +684,7 @@ func TestAuthorizationAcceptanceInvalidProofsAndBroker(t *testing.T) {
 			f.mu.Lock()
 			calls, exchanges := f.providerCalls, f.exchanges
 			f.mu.Unlock()
-			if calls != tc.calls || exchanges != tc.exchanges {
-				t.Fatalf("invalid proofs retried incorrectly: provider=%d exchanges=%d", calls, exchanges)
-			}
+			require.False(t, calls != tc.calls || exchanges != tc.exchanges, "invalid proofs retried incorrectly: provider=%d exchanges=%d", calls, exchanges)
 		})
 	}
 }
@@ -737,9 +717,7 @@ func TestAuthorizationAcceptanceProviderStopsAreIsolated(t *testing.T) {
 			manager.mu.Lock()
 			deleted := manager.deletedSpaces[f.refs[0]]
 			manager.mu.Unlock()
-			if deleted || status.CompletedSpaces != 0 {
-				t.Fatalf("provider stop fabricated deletion or progress: %+v", status)
-			}
+			require.False(t, deleted || status.CompletedSpaces != 0, "provider stop fabricated deletion or progress: %+v", status)
 		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -748,18 +726,14 @@ func TestAuthorizationAcceptanceProviderStopsAreIsolated(t *testing.T) {
 	f.providerFailures = map[syntax.SpaceRef]string{f.refs[0]: "NoEligibleGrant"}
 	_, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 	status := authorizationStatus(t, ctx, runtime)
-	if status.KnownSpaces != 2 || status.CompletedSpaces != 1 {
-		t.Fatalf("unavailable space blocked unrelated bootstrap: %+v", status)
-	}
+	require.False(t, status.KnownSpaces != 2 || status.CompletedSpaces != 1, "unavailable space blocked unrelated bootstrap: %+v", status)
 	states := make(map[string]bool)
 	for _, source := range status.Sources {
 		if source.Authorization != nil {
 			states[*source.Authorization] = true
 		}
 	}
-	if !states["authorized"] || !states["noEligibleGrant"] {
-		t.Fatalf("per-space authorization not isolated: %+v", status)
-	}
+	require.False(t, !states["authorized"] || !states["noEligibleGrant"], "per-space authorization not isolated: %+v", status)
 }
 
 func TestAuthorizationAcceptanceProviderRecovery(t *testing.T) {
@@ -807,9 +781,7 @@ func TestAuthorizationAcceptanceCredentialRejectedAndInvalid(t *testing.T) {
 			f.mu.Lock()
 			exchanges := f.exchanges
 			f.mu.Unlock()
-			if exchanges != expectedExchanges {
-				t.Fatalf("rejected/invalid credential looped: exchanges=%d", exchanges)
-			}
+			require.Equal(t, expectedExchanges, exchanges, "rejected/invalid credential looped: exchanges=%d", exchanges)
 		})
 	}
 }
@@ -824,9 +796,7 @@ func TestAuthorizationAcceptanceRevokedGrantExpiresWithoutPurging(t *testing.T) 
 	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 	status := waitAuthorizationState(t, ctx, runtime, "authorized")
 	expires, err := time.Parse(time.RFC3339Nano, *status.Sources[0].CredentialExpiresAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	f.mu.Lock()
 	f.grants = nil
 	before := f.repoCalls
@@ -839,22 +809,16 @@ func TestAuthorizationAcceptanceRevokedGrantExpiresWithoutPurging(t *testing.T) 
 		t.Fatal(ctx.Err())
 	case <-timer.C:
 	}
-	if err := manager.receipt(sourceReceipt{Space: f.refs[0], Repo: repo.did}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.receipt(sourceReceipt{Space: f.refs[0], Repo: repo.did}))
 	status = waitAuthorizationState(t, ctx, runtime, "noEligibleGrant")
-	if status.Sources[0].CredentialExpiresAt != nil {
-		t.Fatal("expired credential remains advertised")
-	}
+	require.False(t, status.Sources[0].CredentialExpiresAt != nil, "expired credential remains advertised")
 	if head, err := manager.loadHead(f.refs[0], repo.did); err != nil || head == nil {
 		t.Fatalf("revoked grant purged data: head=%v err=%v", head, err)
 	}
 	f.mu.Lock()
 	after := f.repoCalls
 	f.mu.Unlock()
-	if after != before {
-		t.Fatalf("repo read after credential expiry: calls=%d->%d", before, after)
-	}
+	require.Equal(t, before, after, "repo read after credential expiry: calls=%d->%d", before, after)
 }
 
 func TestAuthorizationAcceptanceOnlyCurrentAuthorityDeletes(t *testing.T) {
@@ -886,9 +850,7 @@ func TestAuthorizationAcceptanceOnlyCurrentAuthorityDeletes(t *testing.T) {
 	manager, runtime, _ = startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
 	for {
 		head, err := manager.loadHead(f.refs[0], repo.did)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if head == nil {
 			break
 		}
@@ -901,13 +863,9 @@ func TestAuthorizationAcceptanceOnlyCurrentAuthorityDeletes(t *testing.T) {
 	manager.mu.Lock()
 	deleted := manager.deletedSpaces[f.refs[0]]
 	manager.mu.Unlock()
-	if !deleted {
-		t.Fatal("purge lacked confirmed authority deletion")
-	}
+	require.True(t, deleted, "purge lacked confirmed authority deletion")
 	status := authorizationStatus(t, ctx, runtime)
-	if status.KnownSpaces != 1 {
-		t.Fatalf("confirmed deleted space disappeared from status: %+v", status)
-	}
+	require.Equal(t, int64(1), status.KnownSpaces, "confirmed deleted space disappeared from status: %+v", status)
 }
 
 func (f *authorizationFixture) assertRedacted(t *testing.T, status string) {
@@ -935,17 +893,13 @@ func TestAuthorizationAcceptanceTwoDeploymentsKeepPerSpaceAppIsolation(t *testin
 			f.allowedClients = map[syntax.SpaceRef]string{f.refs[0]: "https://one.example/client.json", f.refs[1]: "https://two.example/client.json"}
 			_, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 			status := authorizationStatus(t, ctx, runtime)
-			if status.KnownSpaces != 2 || status.CompletedSpaces != 1 {
-				t.Fatalf("app denial blocked admitted space or completed forbidden space: %+v", status)
-			}
+			require.False(t, status.KnownSpaces != 2 || status.CompletedSpaces != 1, "app denial blocked admitted space or completed forbidden space: %+v", status)
 			for _, source := range status.Sources {
 				expected := "appNotAuthorized"
 				if f.allowedClients[syntax.SpaceRef(source.Space)] == client {
 					expected = "authorized"
 				}
-				if source.Authorization == nil || *source.Authorization != expected {
-					t.Fatalf("deployment crossed app admission boundary: %+v", source)
-				}
+				require.False(t, source.Authorization == nil || *source.Authorization != expected, "deployment crossed app admission boundary: %+v", source)
 			}
 		})
 	}
@@ -965,9 +919,7 @@ func TestAuthorizationAcceptanceGrantExclusionsResetAfterStop(t *testing.T) {
 	f.mu.Lock()
 	exclusions := slices.Clone(f.exclusions)
 	f.mu.Unlock()
-	if len(exclusions) != 6 || len(exclusions[5]) != 0 {
-		t.Fatalf("stopped acquisition exclusions leaked into recovery: %v", exclusions)
-	}
+	require.False(t, len(exclusions) != 6 || len(exclusions[5]) != 0, "stopped acquisition exclusions leaked into recovery: %v", exclusions)
 }
 
 func TestAuthorizationAcceptanceAcquisitionRateBoundsBoot(t *testing.T) {
@@ -985,15 +937,11 @@ func TestAuthorizationAcceptanceAcquisitionRateBoundsBoot(t *testing.T) {
 	f.providerError = "NoEligibleGrant"
 	_, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 	status := waitAuthorizationState(t, ctx, runtime, "noEligibleGrant")
-	if status.KnownSpaces != 6 || status.CompletedSpaces != 0 {
-		t.Fatalf("boot admission lost unavailable spaces: %+v", status)
-	}
+	require.False(t, status.KnownSpaces != 6 || status.CompletedSpaces != 0, "boot admission lost unavailable spaces: %+v", status)
 	f.mu.Lock()
 	times := slices.Clone(f.providerTimes)
 	f.mu.Unlock()
-	if len(times) != 6 {
-		t.Fatalf("unexpected boot acquisition retries: %d", len(times))
-	}
+	require.Len(t, times, 6, "unexpected boot acquisition retries: %d", len(times))
 	// Arrival timestamps can differ slightly from the admission boundary through
 	// loopback scheduling. An unbounded boot burst violates this by about a second.
 	if elapsed := times[5].Sub(times[0]); elapsed < time.Second-20*time.Millisecond {
@@ -1012,15 +960,11 @@ func TestAuthorizationAcceptanceMalformedCredentialResponse(t *testing.T) {
 			f.credentialOverride = &token
 			_, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 			status := authorizationStatus(t, ctx, runtime)
-			if len(status.Sources) != 1 || status.Sources[0].Authorization == nil || *status.Sources[0].Authorization != "credentialInvalid" {
-				t.Fatalf("malformed issued credential misclassified: %+v", status)
-			}
+			require.False(t, len(status.Sources) != 1 || status.Sources[0].Authorization == nil || *status.Sources[0].Authorization != "credentialInvalid", "malformed issued credential misclassified: %+v", status)
 			f.mu.Lock()
 			exchanges, reads := f.exchanges, f.repoCalls
 			f.mu.Unlock()
-			if exchanges != 1 || reads != 0 {
-				t.Fatalf("invalid credential was retried or used: exchanges=%d reads=%d", exchanges, reads)
-			}
+			require.False(t, exchanges != 1 || reads != 0, "invalid credential was retried or used: exchanges=%d reads=%d", exchanges, reads)
 		})
 	}
 }

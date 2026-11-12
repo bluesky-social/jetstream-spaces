@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"io"
 	"net"
 	"net/http"
@@ -44,13 +46,9 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			did := syntax.DID("did:web:writer.example")
 			service := "did:web:app.example#space-sync"
 			signer, err := atcrypto.GeneratePrivateKeyP256()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			data, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "original payload"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			carData, rev := snapshotFixture(t, ref, did, signer, []fixtureRecord{{"com.example.record", "same", data}})
 			otherCAR, _ := snapshotFixture(t, other, did, signer, []fixtureRecord{{"com.example.record", "same", data}})
 			writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(carData) }))
@@ -60,17 +58,11 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			}))
 			t.Cleanup(app.Close)
 			m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			authorityKey, err := atcrypto.GeneratePrivateKeyP256()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			publicKey, err := authorityKey.PublicKey()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			m.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 			writer.manager, unrelated.manager = m, m
 			m.workers[ref], m.workers[other] = writer, unrelated
@@ -92,9 +84,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 					return err
 				},
 			})
-			if err := runtime.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.WaitReady(ctx))
 			notify := func() {
 				t.Helper()
 				method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
@@ -144,16 +134,12 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 				release.Do(m.apply.Unlock)
 				select {
 				case err := <-withdrawn:
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
 			} else {
-				if err := m.reconcile(ctx, sink); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, m.reconcile(ctx, sink))
 				notify()
 			}
 			assertWithdrawalServing(t, ctx, runtime, http.StatusServiceUnavailable)
@@ -161,9 +147,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 				// Durable authenticated deletion proof must recover independently
 				// of missing canonical work or a dangling legacy receipt pointer.
 				rows, err := m.state.Scan([]byte("source/receipts/" + encoded(ref.String()) + "/"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				var mutations []archive.Mutation
 				for _, row := range rows {
 					mutations = append(mutations, archive.Mutation{Key: row.Value, Delete: true})
@@ -177,13 +161,9 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			}
 			stop()
 			public, _, _ := launchWithdrawalRuntime(t, ctx, t.TempDir(), nil, testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
-			if err := public.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, public.WaitReady(ctx))
 			restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: m.opts.Directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: m.opts.DataDir, AllowLoopback: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			t.Cleanup(func() { _ = restarted.Close() })
 			runtime, sink, stop = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(restarted.Routes(), restarted.PublicRoutes()...), testSource{
 				start:     func(state *archive.State) error { return restarted.Start(ctx, state) },
@@ -194,53 +174,35 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			// Create a real on-disk stage after Start clears crash leftovers, so
 			// this assertion covers canonical purge rather than startup cleanup.
 			stage := filepath.Join(m.opts.DataDir, "staging", archive.StagingSpaceID(ref.String()), archive.StagingAuthorID(did.String()), "in-progress.car")
-			if err := os.MkdirAll(filepath.Dir(stage), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(stage, carData, 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := restarted.drainReceipts(ctx, sink); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.MkdirAll(filepath.Dir(stage), 0700))
+			require.NoError(t, os.WriteFile(stage, carData, 0600))
+			require.NoError(t, restarted.drainReceipts(ctx, sink))
 			assertWithdrawalServing(t, ctx, runtime, http.StatusOK)
 			if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("canonical space deletion retained physical staging: %v", err)
 			}
 			for _, prefix := range []string{spacePrefix(ref), "source/receipts/" + encoded(ref.String()) + "/"} {
 				rows, err := sink.State().Scan([]byte(prefix))
-				if err != nil || len(rows) != 0 {
-					t.Fatalf("canonical purge retained private source state under %s: rows=%d err=%v", prefix, len(rows), err)
-				}
+				require.False(t, err != nil || len(rows) != 0, "canonical purge retained private source state under %s: rows=%d err=%v", prefix, len(rows), err)
 			}
 			client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer func() { _ = client.Close() }()
 			markers, retained := 0, 0
 			for batch, err := range client.Events(ctx) {
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				for _, event := range batch.Events() {
 					if event.Space == ref.String() {
-						if event.Scope == nil || event.Scope.Operation != "spaceDeleted" || event.Scope.Cause != "authenticatedAuthority" || event.DID != "" || event.Scope.LastKnownRev != "" {
-							t.Fatalf("purge retained private payload or invented authored history: %+v", event)
-						}
+						require.False(t, event.Scope == nil || event.Scope.Operation != "spaceDeleted" || event.Scope.Cause != "authenticatedAuthority" || event.DID != "" || event.Scope.LastKnownRev != "", "purge retained private payload or invented authored history: %+v", event)
 						markers++
 					}
 					if event.Space == other.String() && event.Commit != nil {
-						if event.DID != did.String() || event.Commit.Rev != rev || event.Commit.CID != fixtureCID(t, data, cid.DagCBOR).String() || !bytes.Equal(event.Commit.RecordCBOR, data) {
-							t.Fatal("unrelated space lost original identity, revision, CID or CBOR")
-						}
+						require.False(t, event.DID != did.String() || event.Commit.Rev != rev || event.Commit.CID != fixtureCID(t, data, cid.DagCBOR).String() || !bytes.Equal(event.Commit.RecordCBOR, data), "unrelated space lost original identity, revision, CID or CBOR")
 						retained++
 					}
 				}
 			}
-			if markers != 1 || retained != 1 {
-				t.Fatalf("filtered aggregate replay: canonical deletions=%d unrelated records=%d", markers, retained)
-			}
+			require.False(t, markers != 1 || retained != 1, "filtered aggregate replay: canonical deletions=%d unrelated records=%d", markers, retained)
 			stop()
 			assertWithdrawalPhysicalPurge(t, m.opts.DataDir, ref, other, data)
 		})
@@ -271,12 +233,8 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 	stop := func() {
 		once.Do(func() {
 			cancel()
-			if err := runtime.Close(); err != nil {
-				t.Error(err)
-			}
-			if err := <-done; err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, runtime.Close())
+			assert.NoError(t, <-done)
 		})
 	}
 	t.Cleanup(stop)
@@ -376,17 +334,11 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	did := syntax.DID("did:web:writer.example")
 	service := "did:web:app.example#space-sync"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	initial, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "version": int64(1)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	final, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "version": int64(2)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	initialCAR, _ := snapshotFixture(t, ref, did, signer, []fixtureRecord{{"com.example.record", "same", initial}})
 	finalCAR, finalRev := snapshotFixtureAt(t, ref, did, signer, []fixtureRecord{{"com.example.record", "same", final}}, syntax.NewTIDFromInteger(2345))
 	writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(initialCAR) }))
@@ -395,13 +347,9 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	}))
 	t.Cleanup(app.Close)
 	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	publicKey, err := signer.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	m.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	writer.manager = m
 	m.workers[ref] = writer
@@ -411,47 +359,33 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error { return writer.refresh(ctx, sink, did, nil) },
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	method := syntax.NSID("com.atproto.space.notifyWrite")
 	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, signer)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, final, cid.DagCBOR).String()))
 	digest := hash.Sum256()
 	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: finalRev, Data: digest[:]})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	response, err := DefaultHTTPClient(true).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("authenticated newer write: HTTP %d", response.StatusCode)
 	}
-	if err := m.reconcile(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.reconcile(ctx, sink))
 	// Restore source selection with a fresh genuine credential and signed head.
 	// Receipt drain, not a full crawl or manual refresh, must publish the update.
 	selected := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(finalCAR) }))
 	selected.manager = m
 	m.workers[ref] = selected
 	m.catalogue.spaces[ref] = struct{}{}
-	if err := m.drainReceipts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainReceipts(ctx, sink))
 	// SnapshotOnly intentionally excludes active-segment events. A clean
 	// restart seals the actual receipt-generated output without adding events
 	// or bypassing publication, so the bounded replay can check it completely.
@@ -460,29 +394,19 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	newer := 0
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
 			if event.Commit != nil && event.Commit.Rev == finalRev {
-				if event.Space != ref.String() || event.DID != did.String() || event.Commit.CID != fixtureCID(t, final, cid.DagCBOR).String() || !bytes.Equal(event.Commit.RecordCBOR, final) {
-					t.Fatal("reselected receipt changed original author, namespace, CID or CBOR")
-				}
+				require.False(t, event.Space != ref.String() || event.DID != did.String() || event.Commit.CID != fixtureCID(t, final, cid.DagCBOR).String() || !bytes.Equal(event.Commit.RecordCBOR, final), "reselected receipt changed original author, namespace, CID or CBOR")
 				newer++
 			}
 		}
 	}
-	if newer != 1 {
-		t.Fatalf("withdrawal lost accepted newer write: replayed records=%d", newer)
-	}
+	require.Equal(t, 1, newer, "withdrawal lost accepted newer write: replayed records=%d", newer)
 }

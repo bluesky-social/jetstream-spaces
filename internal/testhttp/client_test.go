@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestClientRetainsConnectionWhenAnotherFixtureCloses(t *testing.T) {
@@ -20,19 +22,11 @@ func TestClientRetainsConnectionWhenAnotherFixtureCloses(t *testing.T) {
 			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
 		})
 		request, err := http.NewRequestWithContext(ctx, http.MethodHead, server.URL, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		response, err := Client(t).Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := response.Body.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if i == 1 && !reused {
-			t.Fatal("closing another fixture discarded this test's idle connection")
-		}
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.False(t, i == 1 && !reused, "closing another fixture discarded this test's idle connection")
 		unrelated := httptest.NewServer(http.NotFoundHandler())
 		unrelated.Close()
 	}

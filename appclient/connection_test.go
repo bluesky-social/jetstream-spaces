@@ -13,6 +13,8 @@ import (
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
@@ -53,9 +55,7 @@ func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
 	}))
 	defer local.Close()
 	s, err := New(Config{SyncURL: local.URL, BrokerSecret: "test-secret", Backend: &memoryBackend{spaces: []syntax.SpaceRef{refA}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- s.Run(ctx) }()
 	defer func() {
@@ -72,12 +72,8 @@ func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	var result cataloguePage
-	if err := peer.Call(ctx, protocol.MethodListManagedSpaces, struct{}{}, &result); err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Spaces) != 1 || result.Spaces[0] != refA.String() {
-		t.Fatal("wrong WS catalogue")
-	}
+	require.NoError(t, peer.Call(ctx, protocol.MethodListManagedSpaces, struct{}{}, &result))
+	require.False(t, len(result.Spaces) != 1 || result.Spaces[0] != refA.String(), "wrong WS catalogue")
 	var auth struct{}
 	err = peer.Call(ctx, protocol.MethodGetAuthorization, struct {
 		Space string `json:"space"`
@@ -101,9 +97,7 @@ func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
 	}
 	select {
 	case ref := <-accepted:
-		if ref != refA.String() {
-			t.Fatal("wrong hint")
-		}
+		require.False(t, ref != refA.String(), "wrong hint")
 	default:
 		t.Fatal("hint replied before acceptance")
 	}
@@ -132,9 +126,7 @@ func TestCatalogueSnapshotsDoNotSurviveReconnectOrShutdown(t *testing.T) {
 	defer local.Close()
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB}}
 	s, err := New(Config{SyncURL: local.URL, BrokerSecret: "test-secret", Backend: backend})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- s.Run(ctx) }()
 	defer func() {
@@ -144,9 +136,7 @@ func TestCatalogueSnapshotsDoNotSurviveReconnectOrShutdown(t *testing.T) {
 		}
 		s.catalogue.mu.Lock()
 		defer s.catalogue.mu.Unlock()
-		if s.catalogue.snapshot != nil || s.catalogue.timer != nil {
-			t.Error("shutdown retained a catalogue snapshot")
-		}
+		assert.False(t, s.catalogue.snapshot != nil || s.catalogue.timer != nil, "shutdown retained a catalogue snapshot")
 	}()
 	nextPeer := func() *appwire.Peer {
 		t.Helper()
@@ -160,31 +150,21 @@ func TestCatalogueSnapshotsDoNotSurviveReconnectOrShutdown(t *testing.T) {
 	}
 	firstPeer := nextPeer()
 	var first cataloguePage
-	if err := firstPeer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1}, &first); err != nil {
-		t.Fatal(err)
-	}
-	if first.Cursor == "" {
-		t.Fatal("first connection did not create a snapshot")
-	}
+	require.NoError(t, firstPeer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1}, &first))
+	require.NotEqual(t, "", first.Cursor, "first connection did not create a snapshot")
 	firstPeer.Close()
 	secondPeer := nextPeer()
 	defer secondPeer.Close()
 	s.catalogue.mu.Lock()
 	retained := s.catalogue.snapshot != nil || s.catalogue.timer != nil
 	s.catalogue.mu.Unlock()
-	if retained {
-		t.Fatal("reconnect retained the previous connection's snapshot")
-	}
+	require.False(t, retained, "reconnect retained the previous connection's snapshot")
 	oldParams := protocol.ListManagedSpacesParams{Limit: 1, Cursor: first.Cursor}
 	err = secondPeer.Call(ctx, protocol.MethodListManagedSpaces, oldParams, new(cataloguePage))
 	assertCode(t, err, "InvalidRequest")
 	var fresh cataloguePage
-	if err := secondPeer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1}, &fresh); err != nil {
-		t.Fatal(err)
-	}
-	if fresh.Revision != first.Revision || fresh.Cursor == first.Cursor || backend.listCalls.Load() != 2 {
-		t.Fatal("reconnect did not start an independent snapshot")
-	}
+	require.NoError(t, secondPeer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1}, &fresh))
+	require.False(t, fresh.Revision != first.Revision || fresh.Cursor == first.Cursor || backend.listCalls.Load() != 2, "reconnect did not start an independent snapshot")
 	// Equal membership must not make the previous connection's cursor valid.
 	err = secondPeer.Call(ctx, protocol.MethodListManagedSpaces, oldParams, new(cataloguePage))
 	assertCode(t, err, "InvalidRequest")

@@ -10,6 +10,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing.T) {
@@ -20,9 +21,7 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	live := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "live")
 	deleted := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "deleted")
 	m, err := New(Options{PublicOrigin: "https://app.example", Directory: identity.NewMockDirectory(), Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{live: {}, deleted: {}}}
 	launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
@@ -30,9 +29,7 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	})
 	// The archive alone knows this deletion, so the batch commit itself is
 	// refused and must not take the neighbouring receipts down with it.
-	if err := m.state.Journal([]archive.Mutation{{Key: []byte("source/deletedSpace/" + encoded(deleted.String())), Value: []byte("1")}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.state.Journal([]archive.Mutation{{Key: []byte("source/deletedSpace/" + encoded(deleted.String())), Value: []byte("1")}}))
 	writer := func(i int) syntax.DID { return syntax.DID(fmt.Sprintf("did:web:writer-%03d.example", i)) }
 	batch := []*receiptRequest{
 		{receipt: sourceReceipt{Space: live, Repo: writer(0)}, done: make(chan error, 1)},
@@ -63,9 +60,7 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	}
 
 	rows, err := m.state.Scan([]byte("source/receipts/"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if len(rows) != 2+concurrent {
 		t.Fatalf("admitted receipts=%d, want %d", len(rows), 2+concurrent)
 	}
@@ -78,10 +73,6 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 		}
 	}
 	deletedRows, err := m.state.Scan([]byte("source/receipts/" + encoded(deleted.String()) + "/"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(deletedRows) != 0 {
-		t.Fatalf("deleted space admitted %d receipts", len(deletedRows))
-	}
+	require.NoError(t, err)
+	require.Len(t, deletedRows, 0, "deleted space admitted %d receipts", len(deletedRows))
 }

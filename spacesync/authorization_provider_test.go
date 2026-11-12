@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHTTPAuthorizationProviderFailures(t *testing.T) {
@@ -44,9 +46,7 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/xrpc/network.bsky.spacesync.getAuthorization" || r.Header.Get("Authorization") != "Bearer fixture-broker" {
-					t.Error("provider broker request not authenticated")
-				}
+				assert.False(t, r.Method != http.MethodPost || r.URL.Path != "/xrpc/network.bsky.spacesync.getAuthorization" || r.Header.Get("Authorization") != "Bearer fixture-broker", "provider broker request not authenticated")
 				w.Header().Set("Cache-Control", "no-store")
 				w.WriteHeader(tc.status)
 				_, _ = fmt.Fprint(w, tc.body)
@@ -54,23 +54,17 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 			defer server.Close()
 			root, _ := url.Parse(server.URL)
 			source, err := testHTTPAuthorizationSource(root, "fixture-broker")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			_, err = source(context.Background(), AuthorizationRequest{Space: ref})
 			if tc.invalid {
-				if !errors.Is(err, ErrInvalidProviderResponse) {
-					t.Fatalf("malformed provider response=%v", err)
-				}
+				require.ErrorIs(t, err, ErrInvalidProviderResponse, "malformed provider response=%v", err)
 			} else {
 				var failure *AuthorizationError
 				if !errors.As(err, &failure) || failure.State != tc.state {
 					t.Fatalf("provider failure=%v want=%s", err, tc.state)
 				}
 			}
-			if strings.Contains(fmt.Sprint(err), "do not expose secret") || strings.Contains(fmt.Sprint(err), "fixture-broker") {
-				t.Fatal("upstream body or broker leaked into error")
-			}
+			require.False(t, strings.Contains(fmt.Sprint(err), "do not expose secret") || strings.Contains(fmt.Sprint(err), "fixture-broker"), "upstream body or broker leaked into error")
 		})
 	}
 }
@@ -87,9 +81,7 @@ func TestHTTPAuthorizationProviderRejectsRedirectAndBroker(t *testing.T) {
 	defer redirect.Close()
 	root, _ := url.Parse(redirect.URL)
 	source, err := testHTTPAuthorizationSource(root, "secret")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_, err = source(context.Background(), AuthorizationRequest{Space: syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "test")})
 	var failure *AuthorizationError
 	if !errors.As(err, &failure) || failure.State != "providerUnavailable" || redirected.Load() != 0 {
@@ -130,9 +122,7 @@ func TestHTTPAuthorizationProviderIgnoresEnvironmentProxy(t *testing.T) {
 	// were enabled. It need not be reachable to prove that no proxy sees the secret.
 	root, _ := url.Parse("https://10.255.255.1:54321")
 	source, err := testHTTPAuthorizationSource(root, "private-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err = source(ctx, AuthorizationRequest{Space: syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "test")})

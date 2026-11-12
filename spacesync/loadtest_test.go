@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,9 +74,7 @@ const (
 // The full durable backfill can exceed the ordinary go test deadline. The
 // timeout override above is recommended, never used to reduce the population.
 func TestLoad(t *testing.T) {
-	if testing.Short() {
-		t.Fatal("unexercised prerequisite: TestLoad requires the full 1M-space/3M-repo run; remove -short")
-	}
+	require.False(t, testing.Short(), "unexercised prerequisite: TestLoad requires the full 1M-space/3M-repo run; remove -short")
 	if _, err := loadResidentBytes(); err != nil {
 		t.Fatalf("unexercised prerequisite: Linux resident-memory accounting through /proc/self/statm: %v", err)
 	}
@@ -84,13 +84,9 @@ func TestLoad(t *testing.T) {
 	f := newLoadFixture(t, ctx)
 	defer f.close()
 	root, err := url.Parse(f.app.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	audit := &loadAcquisitionAudit{failed: make(chan error, 1)}
 	// Audit the actual AuthorizationSource invocation, not HTTP arrival times:
 	// independent network scheduling must not create a false apparent burst.
@@ -104,9 +100,7 @@ func TestLoad(t *testing.T) {
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
 		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	upstream := &loadUpstream{Manager: m}
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: upstream,
@@ -115,9 +109,7 @@ func TestLoad(t *testing.T) {
 		// 4096-event policy, so the block-count limit is checked, not forced.
 		CompactionInterval: 365 * 24 * time.Hour,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	var stopOnce sync.Once
@@ -127,9 +119,7 @@ func TestLoad(t *testing.T) {
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
 			}
-			if err := r.Close(); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, r.Close())
 		})
 	}
 	defer stop()
@@ -141,9 +131,7 @@ func TestLoad(t *testing.T) {
 	for !backfilled {
 		select {
 		case err := <-ready:
-			if err != nil {
-				t.Fatalf("real manager backfill: %v", err)
-			}
+			require.NoError(t, err, "real manager backfill: %v", err)
 			backfilled = true
 		case err := <-audit.failed:
 			t.Fatalf("credential acquisition rate, including boot: %v", err)
@@ -165,9 +153,7 @@ func TestLoad(t *testing.T) {
 				}
 			}
 			m.mu.Unlock()
-			if failure != "" {
-				t.Fatalf("unexpected %s failure in healthy full-scale fixture: %s", phase, failure)
-			}
+			require.False(t, failure != "", "unexpected %s failure in healthy full-scale fixture: %s", phase, failure)
 		}
 	}
 	if got := f.snapshots.Load(); got != loadRepos {
@@ -226,9 +212,7 @@ func TestLoad(t *testing.T) {
 //
 // go test -tags loadtest -run '^TestLoadRelayOnly$' -timeout=0 -v ./spacesync
 func TestLoadRelayOnly(t *testing.T) {
-	if testing.Short() {
-		t.Fatal("unexercised prerequisite: TestLoadRelayOnly requires the full 1M-space/3M-writer population; remove -short")
-	}
+	require.False(t, testing.Short(), "unexercised prerequisite: TestLoadRelayOnly requires the full 1M-space/3M-writer population; remove -short")
 	if _, err := loadResidentBytes(); err != nil {
 		t.Fatalf("unexercised prerequisite: Linux resident-memory accounting through /proc/self/statm: %v", err)
 	}
@@ -239,13 +223,9 @@ func TestLoadRelayOnly(t *testing.T) {
 	f := newLoadFixture(t, ctx)
 	defer f.close()
 	root, err := url.Parse(f.app.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	audit := &loadAcquisitionAudit{failed: make(chan error, 1)}
 	source := func(ctx context.Context, req AuthorizationRequest) (*Authorization, error) {
 		audit.start()
@@ -257,17 +237,13 @@ func TestLoadRelayOnly(t *testing.T) {
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
 		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: m,
 		Routes: append(m.Routes(), m.PublicRoutes()...), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
 		CompactionInterval: 365 * 24 * time.Hour,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	started := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
@@ -278,9 +254,7 @@ func TestLoadRelayOnly(t *testing.T) {
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
 			}
-			if err := r.Close(); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, r.Close())
 		})
 	}
 	defer stop()
@@ -316,9 +290,7 @@ func TestLoadRelayOnly(t *testing.T) {
 				}
 			}
 			m.mu.Unlock()
-			if failure != "" {
-				t.Fatalf("unexpected relay-only failure in healthy full-scale fixture: %s", failure)
-			}
+			require.False(t, failure != "", "unexpected relay-only failure in healthy full-scale fixture: %s", failure)
 		}
 	}
 	registered := time.Since(started)
@@ -1065,12 +1037,8 @@ func loadUntrackedDeletion(t *testing.T, ctx context.Context, m *Manager, r *arc
 		defer m.mu.Unlock()
 		return m.accountReceived == 1 && m.accountApplied == 1
 	})
-	if f.statusCalls.Load() != beforeHostCalls {
-		t.Error("untracked account deletion contacted a PDS")
-	}
-	if m.headWrites.Load() != beforeWrites {
-		t.Error("untracked account deletion rewrote a repo head")
-	}
+	assert.False(t, f.statusCalls.Load() != beforeHostCalls, "untracked account deletion contacted a PDS")
+	assert.False(t, m.headWrites.Load() != beforeWrites, "untracked account deletion rewrote a repo head")
 	for _, prefix := range []string{"source/account/receipt/", "source/account/status/", "source/deletedAccount/"} {
 		rows, err := m.state.Scan([]byte(prefix))
 		if err != nil || len(rows) != 0 {

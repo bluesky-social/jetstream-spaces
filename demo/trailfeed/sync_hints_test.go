@@ -11,6 +11,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/appclient"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSpaceHintRetriesTemporaryFailures(t *testing.T) {
@@ -122,9 +123,7 @@ func TestSpaceHintFailurePreservesCommittedCatalogue(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, err := appclient.New(appclient.Config{SyncURL: "http://127.0.0.1:1", BrokerSecret: "test", Backend: trailSyncBackend{Store: a.store, app: a}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a.appClient = client // No connection: every attempt returns Unavailable.
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
@@ -134,7 +133,5 @@ func TestSpaceHintFailurePreservesCommittedCatalogue(t *testing.T) {
 		}
 	})
 	space, err := a.ownSpace(t.Context(), webOwnerDID)
-	if err != nil || space.Space != webSpaceRef {
-		t.Fatalf("hint failure changed the catalogue: space=%+v err=%v", space, err)
-	}
+	require.False(t, err != nil || space.Space != webSpaceRef, "hint failure changed the catalogue: space=%+v err=%v", space, err)
 }

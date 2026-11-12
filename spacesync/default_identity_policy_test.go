@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/stretchr/testify/require"
 )
 
 const defaultPolicyDID = syntax.DID("did:plc:abcdefghijklmnopqrstuvwx")
@@ -124,12 +125,8 @@ func TestDefaultSourceIdentityRejectsProxyAndRedirect(t *testing.T) {
 		for _, destination := range []string{"https://10.255.255.1:54321", origin.URL} {
 			manager, base := newDefaultPolicyManager(t, true)
 			err := defaultPolicyRequest(t, manager, base, plc, destination)
-			if plc && !errors.Is(err, identity.ErrDIDResolutionFailed) {
-				t.Fatal("PLC request did not return an identity resolution failure")
-			}
-			if err == nil {
-				t.Fatal("unsafe identity request succeeded")
-			}
+			require.False(t, plc && !errors.Is(err, identity.ErrDIDResolutionFailed), "PLC request did not return an identity resolution failure")
+			require.Error(t, err, "unsafe identity request succeeded")
 		}
 	}
 	if proxyHits.Load() != 0 || targetHits.Load() != 0 || originHits.Load() != 2 {

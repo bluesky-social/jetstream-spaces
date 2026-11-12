@@ -13,6 +13,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func dagCBORCID(t *testing.T, data []byte) cid.Cid {
@@ -38,12 +40,8 @@ func TestUploadRouteBlobVerifiesContent(t *testing.T) {
 			t.Errorf("content type = %q", got)
 		}
 		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Error(err)
-		}
-		if string(body) != string(data) {
-			t.Errorf("uploaded bytes did not match")
-		}
+		assert.NoError(t, err)
+		assert.False(t, string(body) != string(data), "uploaded bytes did not match")
 		_ = json.NewEncoder(w).Encode(map[string]any{"blob": map[string]any{
 			"$type": "blob", "ref": map[string]string{"$link": blobCID.String()},
 			"mimeType": gpxMIME, "size": len(data),
@@ -52,12 +50,8 @@ func TestUploadRouteBlobVerifiesContent(t *testing.T) {
 	t.Cleanup(server.Close)
 	api := &atclient.APIClient{Host: server.URL, Client: server.Client()}
 	blob, err := (&App{}).uploadRouteBlob(context.Background(), api, data, gpxMIME)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if blob.Ref.Link != blobCID.String() || blob.Size != int64(len(data)) || blob.MIMEType != gpxMIME {
-		t.Fatalf("unexpected blob: %+v", blob)
-	}
+	require.NoError(t, err)
+	require.False(t, blob.Ref.Link != blobCID.String() || blob.Size != int64(len(data)) || blob.MIMEType != gpxMIME, "unexpected blob: %+v", blob)
 	// A host response that does not match the uploaded bytes is rejected.
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"blob": map[string]any{
@@ -81,9 +75,7 @@ func TestCreateActivityRecordShape(t *testing.T) {
 	blob := blobRef{Type: "blob", MIMEType: gpxMIME, Size: 11}
 	blob.Ref.Link = blobCID.String()
 	started, err := time.Parse(time.RFC3339, "2026-10-30T08:00:00Z")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	summary := routeSummary{
 		Format: "gpx", StartedAt: started, DurationSeconds: 120,
 		DistanceMeters: 222.4, ElevationGainMeters: 10.6,
@@ -101,20 +93,14 @@ func TestCreateActivityRecordShape(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if input.Space != projSpace || input.Repo != owner || input.Collection != projCollection {
-			t.Errorf("unexpected input: %+v", input)
-		}
+		assert.False(t, input.Space != projSpace || input.Repo != owner || input.Collection != projCollection, "unexpected input: %+v", input)
 		var record map[string]any
 		if err := json.Unmarshal(input.Record, &record); err != nil {
 			t.Error(err)
 			return
 		}
-		if record["title"] != "Ridge loop" || record["sport"] != "hike" || record["routeFormat"] != "gpx" {
-			t.Errorf("unexpected record: %+v", record)
-		}
-		if record["distanceMeters"] != float64(222) || record["elevationGainMeters"] != float64(11) {
-			t.Errorf("stats were not rounded to integers: %+v", record)
-		}
+		assert.False(t, record["title"] != "Ridge loop" || record["sport"] != "hike" || record["routeFormat"] != "gpx", "unexpected record: %+v", record)
+		assert.False(t, record["distanceMeters"] != float64(222) || record["elevationGainMeters"] != float64(11), "stats were not rounded to integers: %+v", record)
 		route, ok := record["route"].(map[string]any)
 		if !ok || route["$type"] != "blob" || route["mimeType"] != gpxMIME {
 			t.Errorf("unexpected route: %+v", record["route"])
@@ -124,10 +110,8 @@ func TestCreateActivityRecordShape(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	api := &atclient.APIClient{Host: server.URL, Client: server.Client()}
-	if err := (&App{cfg: Config{ActivityCollection: projCollection}}).createActivity(context.Background(),
-		&Viewer{DID: owner}, api, space, "Ridge loop", "hike", "", summary, blob); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, (&App{cfg: Config{ActivityCollection: projCollection}}).createActivity(context.Background(),
+		&Viewer{DID: owner}, api, space, "Ridge loop", "hike", "", summary, blob))
 }
 
 func TestRouteBounds(t *testing.T) {
@@ -135,9 +119,7 @@ func TestRouteBounds(t *testing.T) {
 
 	points := []latLng{{Lat: 10, Lng: -5}, {Lat: -2, Lng: 8}, {Lat: 4, Lng: 1}}
 	bounds := routeBounds(points)
-	if bounds[0] != (latLng{Lat: -2, Lng: -5}) || bounds[1] != (latLng{Lat: 10, Lng: 8}) {
-		t.Fatalf("bounds = %+v", bounds)
-	}
+	require.False(t, bounds[0] != (latLng{Lat: -2, Lng: -5}) || bounds[1] != (latLng{Lat: 10, Lng: 8}), "bounds = %+v", bounds)
 	if empty := routeBounds(nil); empty != [2]latLng{} {
 		t.Fatalf("empty bounds = %+v", empty)
 	}

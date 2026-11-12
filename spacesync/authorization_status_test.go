@@ -10,6 +10,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
@@ -34,9 +35,7 @@ func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
 			query.Set("cursor", cursor)
 		}
 		response, err := server.Client().Get(server.URL + "?" + query.Encode())
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var page spacesyncapi.JetstreamSpacesGetStatus_Output
 		err = json.NewDecoder(response.Body).Decode(&page)
 		_ = response.Body.Close()
@@ -58,19 +57,13 @@ func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
 		if page.Cursor == nil {
 			break
 		}
-		if *page.Cursor == "" || *page.Cursor == cursor {
-			t.Fatal("status cursor did not advance")
-		}
+		require.False(t, *page.Cursor == "" || *page.Cursor == cursor, "status cursor did not advance")
 		cursor = *page.Cursor
 	}
-	if !slices.Equal(seen, expected) {
-		t.Fatalf("paged status skipped or repeated sources: got=%v want=%v", seen, expected)
-	}
+	require.True(t, slices.Equal(seen, expected), "paged status skipped or repeated sources: got=%v want=%v", seen, expected)
 	for _, query := range []string{"limit=0", "limit=1001", "limit=NaN", "cursor=not-base64!", "limit=2&limit=3", "unknown=true"} {
 		response, err := server.Client().Get(server.URL + "?" + query)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		_ = response.Body.Close()
 		if response.StatusCode != http.StatusBadRequest {
 			t.Fatalf("invalid status query accepted: %s HTTP %d", query, response.StatusCode)

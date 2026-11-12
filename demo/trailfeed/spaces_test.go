@@ -9,6 +9,8 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/space-sync/appclient"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
@@ -20,9 +22,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 	client, err := appclient.New(appclient.Config{
 		SyncURL: "http://127.0.0.1:1", BrokerSecret: "test", Backend: trailSyncBackend{Store: app.store, app: app},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	app.appClient = client
 	owner := webOwnerDID
 	space := "at://" + owner + "/space/com.example.trailfeed/self"
@@ -35,11 +35,9 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if input.SpaceType != app.cfg.SpaceType || input.Skey != "self" ||
+			assert.False(t, input.SpaceType != app.cfg.SpaceType || input.Skey != "self" ||
 				input.Policy.Type != memberSpacePolicyType || input.Policy.PublicRead || input.Policy.PublicWrite ||
-				len(input.Policy.AllowedApps) != 0 || input.Policy.PublishPolicy || input.Policy.PublishMembers {
-				t.Errorf("unexpected create input: %+v", input)
-			}
+				len(input.Policy.AllowedApps) != 0 || input.Policy.PublishPolicy || input.Policy.PublishMembers, "unexpected create input: %+v", input)
 			created = true
 			_ = json.NewEncoder(w).Encode(map[string]string{"uri": space})
 		case "/xrpc/com.atproto.space.getSpace":
@@ -62,9 +60,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if input.Space != space || input.DID != owner || !input.Read || !input.Write {
-				t.Errorf("unexpected putMember input: %+v", input)
-			}
+			assert.False(t, input.Space != space || input.DID != owner || !input.Read || !input.Write, "unexpected putMember input: %+v", input)
 			put = true
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:
@@ -74,16 +70,10 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	api := &atclient.APIClient{Host: server.URL, Client: server.Client()}
-	if err := app.createOwnSpace(context.Background(), api, &Viewer{DID: owner, Handle: "alice.example"}); err != nil {
-		t.Fatal(err)
-	}
-	if !created || !got || !put {
-		t.Fatalf("create=%v get=%v put=%v", created, got, put)
-	}
+	require.NoError(t, app.createOwnSpace(context.Background(), api, &Viewer{DID: owner, Handle: "alice.example"}))
+	require.False(t, !created || !got || !put, "create=%v get=%v put=%v", created, got, put)
 	saved, err := app.ownSpace(context.Background(), owner)
-	if err != nil || saved.Space != space || saved.Handle != "alice.example" {
-		t.Fatalf("saved space = %+v err=%v", saved, err)
-	}
+	require.False(t, err != nil || saved.Space != space || saved.Handle != "alice.example", "saved space = %+v err=%v", saved, err)
 }
 
 func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
@@ -95,9 +85,7 @@ func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
 	client, err := appclient.New(appclient.Config{
 		SyncURL: "http://127.0.0.1:1", BrokerSecret: "test", Backend: trailSyncBackend{Store: app.store, app: app},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	app.appClient = client
 	space := "at://" + webOwnerDID + "/space/com.example.trailfeed/self"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +104,5 @@ func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	api := &atclient.APIClient{Host: server.URL, Client: server.Client()}
-	if err := app.createOwnSpace(context.Background(), api, &Viewer{DID: webOwnerDID}); err == nil {
-		t.Fatal("public policy was adopted")
-	}
+	require.Error(t, app.createOwnSpace(context.Background(), api, &Viewer{DID: webOwnerDID}), "public policy was adopted")
 }

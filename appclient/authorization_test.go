@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func authorizationBody(ids []string) string {
@@ -29,14 +31,10 @@ func TestAuthorizationStrictRequestBounds(t *testing.T) {
 		_, err := invoke(s, "getAuthorization", raw)
 		assertCode(t, err, "InvalidRequest")
 	}
-	if calls != 0 {
-		t.Fatal("invalid requests reached backend")
-	}
+	require.Equal(t, 0, calls, "invalid requests reached backend")
 	_, err := invoke(s, "getAuthorization", authorizationBody([]string{strings.Repeat("界", 256)}))
 	assertCode(t, err, "NoEligibleGrant")
-	if calls != 1 {
-		t.Fatal("256-character ID rejected")
-	}
+	require.Equal(t, 1, calls, "256-character ID rejected")
 }
 func TestAuthorizationWritesInsidePolicyGuard(t *testing.T) {
 	t.Parallel()
@@ -74,9 +72,7 @@ func TestAuthorizationWritesInsidePolicyGuard(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 }
 func TestAuthorizationErrorsAreSanitized(t *testing.T) {
@@ -94,9 +90,7 @@ func TestAuthorizationErrorsAreSanitized(t *testing.T) {
 		}})
 		_, err := invoke(s, "getAuthorization", authorizationBody(nil))
 		assertCode(t, err, tc.code)
-		if strings.Contains(err.Error(), "private-proof") {
-			t.Fatal("secret leaked")
-		}
+		require.NotContains(t, err.Error(), "private-proof", "secret leaked")
 	}
 }
 func TestAuthorizationResponseBounds(t *testing.T) {
@@ -121,8 +115,8 @@ func TestAuthorizationResponseBounds(t *testing.T) {
 		result, err := invoke(s, "getAuthorization", authorizationBody([]string{"excluded"}))
 		if tc.code != "" {
 			assertCode(t, err, tc.code)
-		} else if err != nil || len(result) > authorizationResponseLimit {
-			t.Fatalf("wrong response: %v", err)
+		} else {
+			require.False(t, err != nil || len(result) > authorizationResponseLimit, "wrong response: %v", err)
 		}
 	}
 }
@@ -136,9 +130,7 @@ func TestAuthorizationCallbackLifetime(t *testing.T) {
 	}})
 	_, err := invoke(s, "getAuthorization", authorizationBody(nil))
 	assertCode(t, err, "InternalServerError")
-	if retained(Authorization{DelegationToken: "token", GrantID: "grant"}) == nil {
-		t.Fatal("retained callback accepted")
-	}
+	require.False(t, retained(Authorization{DelegationToken: "token", GrantID: "grant"}) == nil, "retained callback accepted")
 	writes := 0
 	s.backend = &memoryBackend{authorize: func(_ context.Context, _ AuthorizationRequest, respond func(Authorization) error) error {
 		if err := respond(Authorization{DelegationToken: "token", GrantID: "grant"}); err != nil {
@@ -150,7 +142,5 @@ func TestAuthorizationCallbackLifetime(t *testing.T) {
 		return errors.New("private after response")
 	}}
 	err = s.handleRequest(context.Background(), "getAuthorization", json.RawMessage(authorizationBody(nil)), func(any) error { writes++; return nil })
-	if err != nil || writes != 1 {
-		t.Fatalf("response overwritten: %v, %d", err, writes)
-	}
+	require.False(t, err != nil || writes != 1, "response overwritten: %v, %d", err, writes)
 }

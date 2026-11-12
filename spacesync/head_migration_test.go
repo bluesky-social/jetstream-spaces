@@ -16,6 +16,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/require"
 )
 
 func legacyHeadJSON(t *testing.T, head repoHead) []byte {
@@ -96,12 +97,10 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 	heads, _ := seedLegacyMigrationHeads(t, ctx, sink, ref)
 	first := marshalRepoHead(heads[0])
 	// This is the durable state at the exact crash boundary between batches.
-	if err := m.state.MigrateRepoHeads([]archive.Mutation{
+	require.NoError(t, m.state.MigrateRepoHeads([]archive.Mutation{
 		{Key: []byte(repoPrefix(ref, heads[0].Author) + "head"), Value: first},
 		{Key: []byte(headMigrationProgressKey), Value: []byte(headIndexKey(ref, heads[0].Author))},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	stop()
 	restarted := &Manager{}
 	runtime, _, _ := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
@@ -110,16 +109,10 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 	})
 	for _, head := range heads {
 		raw, exists, err := restarted.state.Get([]byte(repoPrefix(ref, head.Author) + "head"))
-		if err != nil || !exists {
-			t.Fatalf("migration lost a head: %v", err)
-		}
+		require.False(t, err != nil || !exists, "migration lost a head: %v", err)
 		decoded, err := unmarshalRepoHead(raw)
-		if err != nil || decoded != head {
-			t.Fatalf("migration changed a verified head: %+v %v", decoded, err)
-		}
-		if head.Author == heads[0].Author && !bytes.Equal(raw, first) {
-			t.Fatal("resume rewrote the committed binary prefix")
-		}
+		require.False(t, err != nil || decoded != head, "migration changed a verified head: %+v %v", decoded, err)
+		require.False(t, head.Author == heads[0].Author && !bytes.Equal(raw, first), "resume rewrote the committed binary prefix")
 	}
 	if version, exists, err := restarted.state.Get([]byte(headMigrationVersionKey)); err != nil || !exists || string(version) != "1" {
 		t.Fatalf("migration did not commit final version: %q %v", version, err)
@@ -159,9 +152,7 @@ func TestRepoHeadMigrationRejectsMalformedJSONWithoutPurgingOrAdvancing(t *testi
 		if i == 1 {
 			want = malformed
 		}
-		if err != nil || !exists || !bytes.Equal(raw, want) {
-			t.Fatalf("failed batch modified an existing head: %v", err)
-		}
+		require.False(t, err != nil || !exists || !bytes.Equal(raw, want), "failed batch modified an existing head: %v", err)
 		if retained, err := m.state.HasAuthor(head.Author.String()); err != nil || !retained {
 			t.Fatalf("migration purged retained author %s: %v", head.Author, err)
 		}

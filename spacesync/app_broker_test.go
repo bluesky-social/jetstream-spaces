@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 const appBrokerTestSecret = "a-private-test-secret"
@@ -106,9 +107,8 @@ func appBrokerTestWriteMessage(t *testing.T, ctx context.Context, conn *websocke
 func appBrokerTestAssertCode(t *testing.T, err error, want string) {
 	t.Helper()
 	var remote *protocol.Error
-	if !errors.As(err, &remote) || remote.Code != want {
-		t.Fatalf("error = %v, want %s", err, want)
-	}
+	require.ErrorAs(t, err, &remote)
+	require.Equal(t, want, remote.Code)
 }
 
 func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
@@ -148,16 +148,10 @@ func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
 		})
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+protocol.Path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("plain unauthenticated request = %d", response.StatusCode)
 	}
@@ -166,9 +160,7 @@ func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
 		t.Fatalf("subprotocol = %q", conn.Subprotocol())
 	}
 	_, response, err = websocket.Dial(ctx, server.URL+protocol.Path, &websocket.DialOptions{HTTPClient: server.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + appBrokerTestSecret}}, Subprotocols: []string{protocol.Subprotocol}})
-	if err == nil || response == nil || response.StatusCode != http.StatusConflict {
-		t.Fatalf("second app = %v, %v", response, err)
-	}
+	require.False(t, err == nil || response == nil || response.StatusCode != http.StatusConflict, "second app = %v, %v", response, err)
 }
 
 func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
@@ -201,9 +193,7 @@ func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
 			conn := appBrokerTestDial(t, ctx, server)
 			_ = conn.Write(ctx, websocket.MessageText, []byte(frame))
 			_, _, err := conn.Read(ctx)
-			if websocket.CloseStatus(err) != websocket.StatusProtocolError {
-				t.Fatalf("close = %v", err)
-			}
+			require.Equal(t, websocket.StatusProtocolError, websocket.CloseStatus(err), "close = %v", err)
 		})
 	}
 }
@@ -249,9 +239,7 @@ func TestAppBrokerInboundIDsCannotBeReusedOrMoveBackward(t *testing.T) {
 			}
 			appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": second, "method": "echo", "params": struct{}{}})
 			_, _, err := conn.Read(ctx)
-			if websocket.CloseStatus(err) != websocket.StatusProtocolError {
-				t.Fatalf("close = %v", err)
-			}
+			require.Equal(t, websocket.StatusProtocolError, websocket.CloseStatus(err), "close = %v", err)
 		})
 	}
 }
@@ -312,9 +300,7 @@ func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
 		id := fmt.Sprint(i + 1)
 		appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": id, "method": method, "params": struct{}{}})
 		message := appBrokerTestReadMessage(t, ctx, conn)
-		if message.ID != id {
-			t.Fatalf("extra response = %+v", message)
-		}
+		require.False(t, message.ID != id, "extra response = %+v", message)
 		want := "InternalServerError"
 		if method == "wrapped" {
 			want = "NoEligibleGrant"
@@ -338,9 +324,7 @@ func TestAppBrokerBrokerAnswersPing(t *testing.T) {
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
 	conn.CloseRead(ctx)
-	if err := conn.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, conn.Ping(ctx))
 }
 
 func TestAppBrokerDisconnectedBrokerAndInvalidSecrets(t *testing.T) {
@@ -395,8 +379,6 @@ func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testi
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": a.ID, "result": a.Params})
 	calls.Wait()
 	for range 2 {
-		if err := <-errors; err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, <-errors)
 	}
 }

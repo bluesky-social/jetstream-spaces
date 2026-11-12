@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCheerRKeyIsStableAndValid(t *testing.T) {
@@ -13,9 +16,7 @@ func TestCheerRKeyIsStableAndValid(t *testing.T) {
 
 	subject := "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.trailfeed/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.trailactivity/3abc"
 	first := cheerRKey(subject)
-	if len(first) != 32 || strings.Trim(first, "0123456789abcdef") != "" {
-		t.Fatalf("rkey = %q", first)
-	}
+	require.False(t, len(first) != 32 || strings.Trim(first, "0123456789abcdef") != "", "rkey = %q", first)
 	if second := cheerRKey(subject); second != first {
 		t.Fatalf("rkey changed: %q != %q", first, second)
 	}
@@ -45,11 +46,9 @@ func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if input.Space != own.Space || input.Repo != viewer.DID || input.Collection != app.cfg.CheerCollection ||
+			assert.False(t, input.Space != own.Space || input.Repo != viewer.DID || input.Collection != app.cfg.CheerCollection ||
 				input.Rkey != cheerRKey(subject) || record["$type"] != app.cfg.CheerCollection ||
-				record["subject"] != subject || record["createdAt"] == "" {
-				t.Errorf("unexpected cheer input: %+v record=%+v", input, record)
-			}
+				record["subject"] != subject || record["createdAt"] == "", "unexpected cheer input: %+v record=%+v", input, record)
 			created = true
 			_ = json.NewEncoder(w).Encode(map[string]string{
 				"uri": own.Space + "/" + viewer.DID + "/" + app.cfg.CheerCollection + "/" + input.Rkey,
@@ -63,10 +62,8 @@ func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if input.Space != own.Space || input.Repo != viewer.DID || input.Collection != app.cfg.CheerCollection ||
-				input.Rkey != cheerRKey(subject) {
-				t.Errorf("unexpected delete input: %+v", input)
-			}
+			assert.False(t, input.Space != own.Space || input.Repo != viewer.DID || input.Collection != app.cfg.CheerCollection ||
+				input.Rkey != cheerRKey(subject), "unexpected delete input: %+v", input)
 			deleted = true
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:
@@ -74,18 +71,10 @@ func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	if err := app.createCheer(context.Background(), api, viewer, own, subject); err != nil {
-		t.Fatal(err)
-	}
-	if !created {
-		t.Fatal("cheer was not created")
-	}
-	if err := app.deleteCheer(context.Background(), api, viewer, own, subject); err != nil {
-		t.Fatal(err)
-	}
-	if !deleted {
-		t.Fatal("cheer was not deleted")
-	}
+	require.NoError(t, app.createCheer(context.Background(), api, viewer, own, subject))
+	require.True(t, created, "cheer was not created")
+	require.NoError(t, app.deleteCheer(context.Background(), api, viewer, own, subject))
+	require.True(t, deleted, "cheer was not deleted")
 }
 
 func TestCreateCheerWritesOnlyTheSpaceRecord(t *testing.T) {
@@ -111,9 +100,7 @@ func TestCreateCheerWritesOnlyTheSpaceRecord(t *testing.T) {
 			"cid": "cid",
 		})
 	})
-	if err := app.createCheer(context.Background(), api, viewer, own, subject); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, app.createCheer(context.Background(), api, viewer, own, subject))
 	var count int
 	if err := app.store.DB.QueryRow(`SELECT COUNT(*) FROM cheers`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("cheer handler wrote the local projection: count=%d err=%v", count, err)
@@ -136,7 +123,5 @@ func TestCreateCheerTreatsExistingRecordAsCheered(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "RecordAlreadyExists", "message": "already exists"})
 	})
-	if err := app.createCheer(context.Background(), api, viewer, own, subject); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, app.createCheer(context.Background(), api, viewer, own, subject))
 }
