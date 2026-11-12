@@ -20,6 +20,8 @@ import (
 )
 
 func TestDeactivationProjectionDeletionAndConditionalDownloads(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	dir := t.TempDir()

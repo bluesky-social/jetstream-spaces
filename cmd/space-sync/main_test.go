@@ -207,6 +207,8 @@ func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 }
 
 func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
+	t.Parallel()
+
 	const did = "did:plc:abcdefghijklmnopqrstuvwx"
 	var plcHits, authorityHits, providerCalls atomic.Int32
 	reached := make(chan struct{}, 1)

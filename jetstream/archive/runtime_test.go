@@ -361,6 +361,8 @@ func TestAccountDeletionPurgesEveryPrivateNamespaceButNotOtherAuthors(t *testing
 }
 
 func TestSourceStartRunsAfterListenerIsServing(t *testing.T) {
+	t.Parallel()
+
 	u := &runtimeUpstream{sinks: make(chan *Sink, 1)}
 	var r *Runtime
 	u.start = func(ctx context.Context, state *State) error {
@@ -522,6 +524,8 @@ func TestPersistedMergingResumesJournalFenceWithoutRebootstrapping(t *testing.T)
 }
 
 func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	u := &runtimeUpstream{bootstrap: func(ctx context.Context, s *Sink) error {
 		_, err := s.Apply(ctx, testRows(testRecord("space:a", "did:plc:a", 1), testRecord("space:b", "did:plc:a", 2), testRecord("space:c", "did:plc:b", 3)), nil)
@@ -615,6 +619,8 @@ func TestAcceptedAccountFlagGatesWithoutInventingAccountEvent(t *testing.T) {
 }
 
 func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testing.T) {
+	t.Parallel()
+
 	for _, scope := range []string{"space", "account"} {
 		for _, resume := range []string{"row", "eof"} {
 			t.Run(scope+"/"+resume, func(t *testing.T) {

@@ -398,6 +398,8 @@ func TestLocalStagingFailureIsNotAnUpstreamRetry(t *testing.T) {
 }
 
 func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()

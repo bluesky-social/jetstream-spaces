@@ -56,6 +56,8 @@ func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
 // client's unversioned URLs while the fixture proxy adapts the Spaces backend.
 // Both account streams retain inclusive websocket resume after admission closes.
 func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	launch := func(source testSource, dir string) (*archive.Runtime, *archive.Sink) {

@@ -196,6 +196,8 @@ func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
 }
 
 func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	authors := []syntax.DID{"did:web:first.example", "did:web:second.example"}

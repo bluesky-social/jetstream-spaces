@@ -48,6 +48,8 @@ func TestServingPurgeCancelsAndDrainsStalledArtifactWrites(t *testing.T) {
 }
 
 func TestServingPurgeFailureStaysClosedUntilExplicitCompletion(t *testing.T) {
+	t.Parallel()
+
 	gate := NewServingGate()
 	gate.SetReady(true)
 	entered := make(chan struct{})
