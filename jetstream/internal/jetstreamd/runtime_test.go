@@ -278,7 +278,7 @@ func TestRuntimeServesArchiveWithoutOperatorUIOrImportState(t *testing.T) {
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode, path)
 	}
 	for _, url := range []string{
-		"http://" + rt.PublicAddr() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2",
+		"http://" + rt.PublicAddr() + "/xrpc/network.bsky.jetstream.spaces.listSegments",
 		"http://" + rt.server.DebugAddr() + "/metrics",
 	} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -310,7 +310,6 @@ func testOptions(t *testing.T) Options {
 			Close:     func() error { return nil },
 		},
 		Endpoints:                      endpoint.Spaces,
-		RequiredProtocolVersion:        2,
 		FormatVersion:                  segment.FormatVersion2,
 		OTelServiceName:                "jetstream-test",
 		LogLevel:                       "warn",

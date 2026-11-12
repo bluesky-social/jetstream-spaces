@@ -20,6 +20,7 @@ import (
 // needs the underlying *http.Request to drive http.ServeContent's Range and
 // conditional-request handling.
 type getSegmentHandler struct {
+	scoped               bool
 	src                  SegmentSource
 	logger               *slog.Logger
 	compactionCacheGrace time.Duration
@@ -77,8 +78,8 @@ func (h *getSegmentHandler) ServeXRPC(ctx context.Context, w http.ResponseWriter
 		return xrpcserver.InternalError("failed to read segment header")
 	}
 
-	if hdr.Version > 1 && r.Params.Int64Or("protocolVersion", 1) < 2 {
-		return xrpcserver.InvalidRequest("formatVersion=2 requires protocolVersion=2")
+	if hdr.Version > 1 && !h.scoped {
+		return xrpcserver.InvalidRequest("scoped archive artifacts require the Spaces API")
 	}
 	w.Header().Set(formatHeader, strconv.Itoa(int(hdr.Version)))
 	w.Header().Set("Content-Type", "application/octet-stream")

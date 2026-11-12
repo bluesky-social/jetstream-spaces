@@ -4,7 +4,7 @@ space-sync is a service for apps that use AT Protocol Spaces. It reads records w
 
 Your app supplies the spaces to follow and the authorization to read them. Start with [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for a trailfeed example with sequence diagrams that explain writes, synchronization, and viewer access. Use the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for the full integration rules.
 
-The private event stream uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Configure Go archive consumers with `jetstream.WithSpaces()` or TypeScript consumers with `mode: "spaces"`. Spaces uses fixed logical protocol 2 without `getCapabilities` discovery or public route fallback. The [endpoint table](docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists the archive, dictionary, and status routes. Public Jetstream account updates keep their existing routes.
+The private event stream uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Filter it by space type with `spaceTypes=rehab.syndrome.trailfeed`, or use `jetstream.WithSpaceTypes` in the Go client. The selector matches that type across all users and combines with collection filtering. Configure Go archive consumers with `jetstream.WithSpaces()` or TypeScript consumers with `mode: "spaces"`. The `network.bsky.jetstream.spaces` namespace selects the API contract. Clients use these routes directly, without `getCapabilities` discovery or public route fallback. The [endpoint table](docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists the archive, dictionary, and status routes. Public Jetstream account updates keep their existing routes.
 
 Go apps can import [`appclient`](appclient) to connect through their existing OAuth sessions and database. Read the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the exact contract, including TypeScript client requirements. The [Go integration section](docs/SPACE_SYNC_APP_GUIDE.md#go-integration-with-appclient) shows the reconnecting app client.
 
@@ -73,10 +73,12 @@ go test -race ./...
 
 The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `golangci-lint run --timeout 5m ./...` and `actionlint` before pushing.
 
+The Spaces service schemas live in [`lexicons`](lexicons).
+Non-Spaces schemas and shared Jetstream definitions stay in [`jetstream/lexicons`](jetstream/lexicons).
 Regenerate the status binding from the repository root with the pinned Indigo generator:
 
 ```sh
-go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons
+go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons/network/bsky/jetstream/spaces/getStatus.json
 ```
 
 The archive engine and Go client live in [`jetstream`](jetstream), within this Go module. Its README records the source revision, attribution, and retained scope. The root test command includes these packages.

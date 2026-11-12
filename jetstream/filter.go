@@ -3,10 +3,11 @@ package jetstream
 import (
 	"strings"
 
+	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 )
 
-// matcher applies the caller's exact kind/DID/collection/seq filters to decoded
+// matcher applies exact kind/DID/collection/space-type/seq filters to decoded
 // segment rows. The snapshot planner is a one-sided transport hint (no false
 // negatives, possible false positives via DID blooms and per-block collection
 // summaries), so the client MUST re-apply exact filtering after decode.
@@ -21,14 +22,17 @@ import (
 //     no collection — always bypass the collection filter (subject to the DID
 //     filter), because they are the consumer's only signal to purge a dead
 //     account's records; hiding them would create a permanently stale view.
+//   - Space-type filters retain matching scoped events and unscoped account/identity
+//     events. Other unscoped events are excluded by an explicit type selection.
 //   - With no collection filter: every kind is delivered (subject to the DID
-//     filter), matching "give me the whole stream".
+//     and space-type filters).
 //
 // The seq window is the client's exact (afterSeq, beforeSeq] bound, applied on
 // top of the planner's coarse per-segment/block seq pruning.
 type matcher struct {
 	kinds        map[Kind]struct{}   // nil = match all kinds
 	dids         map[string]struct{} // nil = match all DIDs
+	spaceTypes   spacefilter.Filter  // nil = match all spaces
 	fullPaths    map[string]struct{} // exact collection NSIDs
 	prefixes     []string            // wildcard collection prefixes ("app.bsky.feed.")
 	afterSeq     uint64              // exclusive lower bound
@@ -41,6 +45,7 @@ type matcher struct {
 // or namespace wildcards ending in ".*" (e.g. "app.bsky.feed.*").
 func newMatcher(req planRequest) *matcher {
 	m := &matcher{
+		spaceTypes:   spacefilter.New(req.SpaceTypes),
 		afterSeq:     req.AfterSeq,
 		hasBeforeSeq: req.HasBeforeSeq,
 		beforeSeq:    req.BeforeSeq,
@@ -74,7 +79,7 @@ func newMatcher(req planRequest) *matcher {
 
 // wantsSegment reports whether a stored row passes the exact filters.
 func (m *matcher) wantsSegment(ev *segment.Event) bool {
-	return m.wants(ev.Seq, ev.DID, publicKind(ev.Kind), ev.Collection)
+	return m.wants(ev.Seq, ev.DID, ev.Space, publicKind(ev.Kind), ev.Collection)
 }
 
 // wantsEvent reports whether a decoded live event passes the exact filters.
@@ -84,14 +89,17 @@ func (m *matcher) wantsEvent(ev *Event) bool {
 	if isCommit && ev.Commit != nil {
 		collection = ev.Commit.Collection
 	}
-	return m.wants(ev.Seq, ev.DID, ev.Kind, collection)
+	return m.wants(ev.Seq, ev.DID, ev.Space, ev.Kind, collection)
 }
 
-func (m *matcher) wants(seq uint64, did string, kind Kind, collection string) bool {
+func (m *matcher) wants(seq uint64, did, space string, kind Kind, collection string) bool {
 	if m == nil {
 		return true
 	}
 	if !m.wantsSeq(seq) {
+		return false
+	}
+	if !m.spaceTypes.Matches(space, kind == KindAccount || kind == KindIdentity) {
 		return false
 	}
 	if m.kinds != nil {

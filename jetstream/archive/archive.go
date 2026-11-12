@@ -179,7 +179,7 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	inner, err := jetstreamd.Build(context.Background(), jetstreamd.Options{
 		DataDir: cfg.DataDir, PublicAddr: cfg.Addr, DebugAddr: cfg.DebugAddr, MetricsRegistry: cfg.MetricsRegistry, Source: source,
-		ServingGate: gate, Routes: routes, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2, FormatVersion: segment.FormatVersion2,
+		ServingGate: gate, Routes: routes, Endpoints: endpoint.Spaces, FormatVersion: segment.FormatVersion2,
 		ShutdownTimeout: cfg.ShutdownTimeout, ClientDrainTimeout: cfg.ShutdownTimeout,
 		// Purge closes every live reader before rewriting. Reconnect must replay
 		// its inclusive cursor rather than silently starting past the marker.

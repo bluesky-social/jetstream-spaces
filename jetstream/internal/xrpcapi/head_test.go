@@ -432,14 +432,14 @@ func TestArchiveHead_RoutingIsolation(t *testing.T) {
 func TestSpacesArchiveHeadAndRanges(t *testing.T) {
 	t.Parallel()
 	base, _ := newTestServer(t, 1)
-	s := New(Config{Src: base.src, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2})
+	s := New(Config{Src: base.src, Endpoints: endpoint.Spaces})
 	ts := httptest.NewServer(archiveMux(s))
 	t.Cleanup(ts.Close)
 	for _, path := range []string{
 		endpoint.Spaces.Path(endpoint.GetSegment) + "?name=" + ingest.SegmentFilename(0),
 		endpoint.Spaces.Path(endpoint.GetBlock) + "?segment=" + ingest.SegmentFilename(0) + "&blockIndex=0",
 	} {
-		url := ts.URL + path + "&protocolVersion=2"
+		url := ts.URL + path
 		fullGet := doGet(t, url)
 		defer func() { _ = fullGet.Body.Close() }()
 		fullHead := doHead(t, url)

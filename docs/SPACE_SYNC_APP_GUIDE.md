@@ -102,7 +102,7 @@ User <---- OAuth ----> App <---- OAuth ----> User's PDS
                        |                       |
                     space-sync <----> Space authority and writer PDSes
                        |
-                       | private Jetstream protocol 2
+                       | private Spaces Jetstream API
                        v
                 App projection ----> Viewer-authorized UI
 
@@ -308,9 +308,9 @@ Do not replace authority signatures with the broker secret. Keep Lexicon byte en
 
 ## 7. Consume the private archive into a projection
 
-The event consumer needs a client that supports Spaces protocol 2, format 2, and scope events. Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
+The event consumer needs a client that supports the `network.bsky.jetstream.spaces` API, archive format 2, and scope events. Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
 
-Use a compatible revision rather than assuming that every release with the same package name has Spaces support. Spaces clients use fixed logical `protocolVersion=2` without capability discovery. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients still validate protocol headers and artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
+Use a compatible revision rather than assuming that every release with the same package name has Spaces support. The `network.bsky.jetstream.spaces` namespace selects the Spaces API contract. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients validate archive format headers and support artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
 
 In the Go client, `WithSpaces()` selects the private provider factory during `Subscribe`. It does not switch modes inside the replay engine. The default factory keeps the fixed public Jetstream contract without discovery. Both providers share replay, downloads, decoding, batching, and recovery. Existing `errors.Is` checks for `ErrFatal` and `ErrLiveCursorTooOld` still work. `errors.As` still finds `*CursorTooOldError` and underlying `*xrpc.Error` values, including HTTP status and host attribution.
 
@@ -330,7 +330,30 @@ These routes do not alias the public `network.bsky.jetstream.*` routes. Event pa
 
 The `jetstream-print` command reads the Spaces archive by default. Pass `-public` to select public Jetstream endpoints. Pass `-snapshot-only` to print the sealed archive and exit without live updates.
 
-The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field, and keep the event's original `did` as the author. Replacing it with the space authority would merge distinct authors' contributions.
+The archive retains records from all managed spaces. To select event delivery by space type, add repeated `spaceTypes` parameters to the Spaces subscription:
+
+```text
+/xrpc/network.bsky.jetstream.spaces.subscribeEvents?spaceTypes=rehab.syndrome.trailfeed
+```
+
+A space type is the schema name inside a space reference. This selector matches every authority and space key with that type, including spaces added later. Multiple values select any listed type. Type selection combines with the existing kind, author DID, and collection filters.
+
+Go consumers use `WithSpaceTypes` together with `WithSpaces`:
+
+```go
+client, err := jetstream.Subscribe(syncURL,
+    jetstream.WithSpaces(),
+    jetstream.WithSpaceTypes([]string{"rehab.syndrome.trailfeed"}),
+)
+```
+
+Use exact type names, with at most 100 values. Empty values, wildcards, and invalid names fail before connection. Omit the selector to receive all types. The public Jetstream endpoint does not accept `spaceTypes`.
+
+Matching scoped sync and removal events remain in the feed under the existing kind and author filters. Space-wide deletion markers still bypass author filtering. Unscoped account and identity events bypass type selection because they can affect records in several spaces. Other unscoped events do not match an explicit type selection.
+
+The Go client preserves the selector across reconnects and applies it to decoded archive rows during replay and recovery. Download plans and stored segments remain shared across types. This filter selects event delivery and does not restrict access to archive bytes. A quiet filtered feed can require archive recovery if its saved cursor falls below the live retention window.
+
+Keep each scoped event's original `space` and `did` fields. The DID identifies the author. Replacing it with the space authority merges distinct authors' contributions.
 
 A fold is the operation that applies one stream event to local state. For an authoritative projection, consume raw events sequentially and parse record puts inside the fold. Typed record filtering can hide a replacement record that is invalid for your app. If the fold never sees that replacement, it can leave the previous, valid value visible even though it is no longer current.
 

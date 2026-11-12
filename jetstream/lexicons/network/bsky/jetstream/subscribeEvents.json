@@ -9,7 +9,6 @@
       "parameters": {
         "type": "params",
         "properties": {
-          "protocolVersion": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Logical data contract. Omitted means 1; aggregate Spaces streams require 2." },
           "cursor": {
             "type": "integer",
             "description": "Resume position, inclusive: the server replays events with seq >= cursor and the client dedups the overlap. Values >= 1e15 are interpreted as a unix-microseconds timestamp instead of a seq and translated to the first seq witnessed at or after that instant; a timestamp below the retention floor clamps up to the floor and an #info OutdatedCursor frame is sent. Omitted: start at the live tip."

@@ -1,8 +1,8 @@
 // Package subscribe — filterv2.go owns the network.bsky.jetstream.subscribeEvents
-// (v2) subscriber filter: the kinds/dids/collections query parameters and
+// (v2) subscriber filter: kinds/dids/collections and Spaces-only spaceTypes, plus
 // the Wants(evt) predicate.
 //
-// The three axes are independent predicates ANDed together (design note
+// The public axes are independent predicates ANDed together (design note
 // specs/notes/2026-08-10-subscribe-v2-proposal-0015-design.md §5):
 //
 //	deliver(evt) =
@@ -10,6 +10,9 @@
 //	  AND (dids unset        OR evt.did ∈ dids)
 //	  AND (evt.kind ≠ commit OR collections unset
 //	                         OR matches(evt.collection, collections))
+//
+// Spaces also matches each scoped event against an optional set of space types.
+// Unscoped account and identity events bypass that extra axis.
 //
 // Unset means match-all on that axis, so no parameters is "one big
 // stream". The collections axis constrains only commit events — the only
@@ -32,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/jcalabro/atmos"
 )
@@ -85,6 +89,7 @@ type FilterV2 struct {
 	kinds               kindMask
 	dids                map[string]struct{} // nil = match-all
 	collections         *wantedCollections  // nil = match-all
+	spaceTypes          spacefilter.Filter  // nil = match-all; Spaces endpoint only
 	maxMessageSizeBytes uint32              // 0 = no cap
 }
 
@@ -99,7 +104,7 @@ func (f *FilterV2) MaxMessageSizeBytes() uint32 {
 }
 
 // Wants reports whether the subscriber should receive evt: the
-// conjunction of the three independently-evaluated axis predicates.
+// conjunction of the independently-evaluated axis predicates.
 func (f *FilterV2) Wants(evt *segment.Event) bool {
 	if f == nil {
 		return true
@@ -117,6 +122,9 @@ func (f *FilterV2) Wants(evt *segment.Event) bool {
 		if _, ok := f.dids[evt.DID]; !ok {
 			return false
 		}
+	}
+	if !f.spaceTypes.Matches(evt.Space, evt.Kind == segment.KindAccount || evt.Kind == segment.KindIdentity) {
+		return false
 	}
 
 	// Collections axis: constrains commit events only; other kinds are
@@ -149,6 +157,15 @@ func (wc *wantedCollections) matches(collection string) bool {
 // ErrInvalidOptions-wrapped error, which the handler maps to a
 // pre-upgrade HTTP 400 InvalidRequest envelope.
 func ParseQueryV2(q url.Values) (*FilterV2, error) {
+	return parseQueryV2(q, false)
+}
+
+// ParseSpacesQueryV2 also accepts spaceTypes on the private Spaces endpoint.
+func ParseSpacesQueryV2(q url.Values) (*FilterV2, error) {
+	return parseQueryV2(q, true)
+}
+
+func parseQueryV2(q url.Values, spaces bool) (*FilterV2, error) {
 	// Unknown selectors must fail rather than silently broadening the stream.
 	if _, ok := q["wantedDids"]; ok {
 		return nil, fmt.Errorf("%w: wantedDids is the legacy /subscribe parameter; use dids", ErrInvalidOptions)
@@ -162,18 +179,16 @@ func ParseQueryV2(q url.Values) (*FilterV2, error) {
 	for name, values := range q {
 		switch name {
 		case "kinds", "dids", "collections":
-		case "cursor", "maxMessageSizeBytes", "zstdDictionary", "protocolVersion":
+		case "spaceTypes":
+			if !spaces || len(values) == 0 {
+				return nil, fmt.Errorf("%w: spaceTypes requires the Spaces endpoint and at least one value", ErrInvalidOptions)
+			}
+		case "cursor", "maxMessageSizeBytes", "zstdDictionary":
 			if len(values) != 1 || values[0] == "" {
 				return nil, fmt.Errorf("%w: %s must be one nonempty value", ErrInvalidOptions, name)
 			}
 		default:
 			return nil, fmt.Errorf("%w: unsupported query parameter %q", ErrInvalidOptions, name)
-		}
-	}
-	if raw := q.Get("protocolVersion"); raw != "" {
-		version, err := strconv.Atoi(raw)
-		if err != nil || version < 1 || version > 2 {
-			return nil, fmt.Errorf("%w: protocolVersion must be 1 or 2", ErrInvalidOptions)
 		}
 	}
 	if raw := q.Get("cursor"); raw != "" {
@@ -240,11 +255,15 @@ func ParseQueryV2(q url.Values) (*FilterV2, error) {
 		return nil, err
 	}
 
+	if err := spacefilter.Validate(q["spaceTypes"]); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidOptions, err)
+	}
 	return &FilterV2{
 		kindsSet:            kindsSet,
 		kinds:               kinds,
 		dids:                dids,
 		collections:         collections,
+		spaceTypes:          spacefilter.New(q["spaceTypes"]),
 		maxMessageSizeBytes: maxMessageSizeBytes,
 	}, nil
 }

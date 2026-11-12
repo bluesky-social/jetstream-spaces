@@ -87,9 +87,11 @@ type archivePlan struct {
 // and collection slices mean "match all". AfterSeq is an exclusive lower bound;
 // BeforeSeq (when set) is an inclusive upper bound.
 type planRequest struct {
-	Kinds        []Kind
-	DIDs         []string
-	Collections  []string
+	Kinds       []Kind
+	DIDs        []string
+	Collections []string
+	// SpaceTypes is applied after decode; snapshot plans stay unchanged.
+	SpaceTypes   []string
 	AfterSeq     uint64
 	HasBeforeSeq bool
 	BeforeSeq    uint64
@@ -117,9 +119,6 @@ func (p *planner) archivePlan(ctx context.Context, req planRequest) (*archivePla
 		return nil, fmt.Errorf("jetstream: beforeSeq %d exceeds int64 max", req.BeforeSeq)
 	}
 	in := planInput(req)
-	if p.scoped {
-		in.ProtocolVersion = optInt64(2)
-	}
 	var out checkedPlanOutput
 	if err := p.xc.Procedure(ctx, p.nsid, in, &out); err != nil {
 		return nil, fmt.Errorf("jetstream: planSnapshot: %w", err)

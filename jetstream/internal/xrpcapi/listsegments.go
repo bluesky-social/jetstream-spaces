@@ -15,7 +15,7 @@ const (
 	listMaxLimit     = 1000
 )
 
-func newListSegmentsHandler(src SegmentSource) xrpcserver.Handler {
+func newListSegmentsHandler(src SegmentSource, scoped bool) xrpcserver.Handler {
 	return xrpcserver.Query(func(ctx context.Context, p xrpcserver.Params) (*jetstream.JetstreamListSegments_Output, error) {
 		limit := listDefaultLimit
 		if p.Has("limit") {
@@ -43,8 +43,8 @@ func newListSegmentsHandler(src SegmentSource) xrpcserver.Handler {
 
 		entries, nextIdx, more := src.ListFrom(startIdx, limit)
 		for _, entry := range entries {
-			if artifactFormatVersion(entry.FormatVersion) > 1 && p.Int64Or("protocolVersion", 1) < 2 {
-				return nil, xrpcserver.InvalidRequest("formatVersion=2 inventory requires protocolVersion=2")
+			if artifactFormatVersion(entry.FormatVersion) > 1 && !scoped {
+				return nil, xrpcserver.InvalidRequest("scoped archive inventory requires the Spaces API")
 			}
 		}
 

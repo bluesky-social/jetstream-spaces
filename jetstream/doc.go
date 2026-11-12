@@ -44,9 +44,9 @@
 // rather than failing delivery.
 // Subscribe constructs one private provider and uses one shared replay engine.
 // The default public provider uses network.bsky.jetstream methods and the fixed
-// public wire contract, without capability discovery or protocolVersion fields.
+// public wire contract.
 // WithSpaces selects the provider factory during construction. Its provider uses
-// network.bsky.jetstream.spaces methods and sends the required protocolVersion=2.
+// network.bsky.jetstream.spaces methods. The namespace selects the contract.
 // Neither provider discovers capabilities or falls back to another contract.
 // Archive format checks and compression dictionary lookup still apply.
 // All managed spaces are included, with no space selector. Include Event.Space

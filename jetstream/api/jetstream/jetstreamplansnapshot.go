@@ -614,13 +614,12 @@ type JetstreamPlanSnapshot_Output struct {
 
 // Precomputed JSON key tokens for JetstreamPlanSnapshot_Input.
 var (
-	jsonKey_JetstreamPlanSnapshot_Input_dollar_type     = []byte("\"$type\":")
-	jsonKey_JetstreamPlanSnapshot_Input_afterSeq        = []byte("\"afterSeq\":")
-	jsonKey_JetstreamPlanSnapshot_Input_beforeSeq       = []byte("\"beforeSeq\":")
-	jsonKey_JetstreamPlanSnapshot_Input_collections     = []byte("\"collections\":")
-	jsonKey_JetstreamPlanSnapshot_Input_dids            = []byte("\"dids\":")
-	jsonKey_JetstreamPlanSnapshot_Input_kinds           = []byte("\"kinds\":")
-	jsonKey_JetstreamPlanSnapshot_Input_protocolVersion = []byte("\"protocolVersion\":")
+	jsonKey_JetstreamPlanSnapshot_Input_dollar_type = []byte("\"$type\":")
+	jsonKey_JetstreamPlanSnapshot_Input_afterSeq    = []byte("\"afterSeq\":")
+	jsonKey_JetstreamPlanSnapshot_Input_beforeSeq   = []byte("\"beforeSeq\":")
+	jsonKey_JetstreamPlanSnapshot_Input_collections = []byte("\"collections\":")
+	jsonKey_JetstreamPlanSnapshot_Input_dids        = []byte("\"dids\":")
+	jsonKey_JetstreamPlanSnapshot_Input_kinds       = []byte("\"kinds\":")
 )
 
 func (s *JetstreamPlanSnapshot_Input) MarshalJSON() ([]byte, error) {
@@ -697,14 +696,6 @@ func (s *JetstreamPlanSnapshot_Input) AppendJSON(buf []byte) ([]byte, error) {
 			buf = cbor.AppendJSONString(buf, item)
 		}
 		buf = append(buf, ']')
-		first = false
-	}
-	if s.ProtocolVersion.HasVal() {
-		if !first {
-			buf = append(buf, ',')
-		}
-		buf = append(buf, jsonKey_JetstreamPlanSnapshot_Input_protocolVersion...)
-		buf = cbor.AppendJSONInt(buf, s.ProtocolVersion.Val())
 		first = false
 	}
 	for _, ef := range s.extra {
@@ -861,20 +852,6 @@ func (s *JetstreamPlanSnapshot_Input) UnmarshalJSONAt(data []byte, pos int) (int
 					return 0, err
 				}
 			}
-		case "protocolVersion":
-			if cbor.IsJSONNull(data, pos) {
-				pos, err = cbor.SkipJSONNull(data, pos)
-				if err != nil {
-					return 0, err
-				}
-			} else {
-				var v int64
-				v, pos, err = cbor.ReadJSONInt(data, pos)
-				if err != nil {
-					return 0, err
-				}
-				s.ProtocolVersion = gt.Some(v)
-			}
 		default:
 			valueStart := pos
 			pos, err = cbor.SkipJSONValue(data, pos)
@@ -889,13 +866,12 @@ func (s *JetstreamPlanSnapshot_Input) UnmarshalJSONAt(data []byte, pos int) (int
 
 // Precomputed CBOR key tokens for JetstreamPlanSnapshot_Input.
 var (
-	cborKey_JetstreamPlanSnapshot_Input_dids            = cbor.AppendTextKey(nil, "dids")
-	cborKey_JetstreamPlanSnapshot_Input_dollar_type     = cbor.AppendTextKey(nil, "$type")
-	cborKey_JetstreamPlanSnapshot_Input_kinds           = cbor.AppendTextKey(nil, "kinds")
-	cborKey_JetstreamPlanSnapshot_Input_afterSeq        = cbor.AppendTextKey(nil, "afterSeq")
-	cborKey_JetstreamPlanSnapshot_Input_beforeSeq       = cbor.AppendTextKey(nil, "beforeSeq")
-	cborKey_JetstreamPlanSnapshot_Input_collections     = cbor.AppendTextKey(nil, "collections")
-	cborKey_JetstreamPlanSnapshot_Input_protocolVersion = cbor.AppendTextKey(nil, "protocolVersion")
+	cborKey_JetstreamPlanSnapshot_Input_dids        = cbor.AppendTextKey(nil, "dids")
+	cborKey_JetstreamPlanSnapshot_Input_dollar_type = cbor.AppendTextKey(nil, "$type")
+	cborKey_JetstreamPlanSnapshot_Input_kinds       = cbor.AppendTextKey(nil, "kinds")
+	cborKey_JetstreamPlanSnapshot_Input_afterSeq    = cbor.AppendTextKey(nil, "afterSeq")
+	cborKey_JetstreamPlanSnapshot_Input_beforeSeq   = cbor.AppendTextKey(nil, "beforeSeq")
+	cborKey_JetstreamPlanSnapshot_Input_collections = cbor.AppendTextKey(nil, "collections")
 )
 
 func (s *JetstreamPlanSnapshot_Input) MarshalCBOR() ([]byte, error) {
@@ -920,9 +896,6 @@ func (s *JetstreamPlanSnapshot_Input) AppendCBOR(buf []byte) ([]byte, error) {
 		n++
 	}
 	if len(s.Collections) > 0 {
-		n++
-	}
-	if s.ProtocolVersion.HasVal() {
 		n++
 	}
 	buf = cbor.AppendMapHeader(buf, uint64(n))
@@ -967,11 +940,6 @@ func (s *JetstreamPlanSnapshot_Input) AppendCBOR(buf []byte) ([]byte, error) {
 				buf = cbor.AppendText(buf, item)
 			}
 		}
-		ei, buf = appendCBORExtrasBefore(s.extra, ei, "protocolVersion", buf)
-		if s.ProtocolVersion.HasVal() {
-			buf = append(buf, cborKey_JetstreamPlanSnapshot_Input_protocolVersion...)
-			buf = cbor.AppendInt(buf, s.ProtocolVersion.Val())
-		}
 		_, buf = appendCBORExtrasBefore(s.extra, ei, "", buf)
 	} else {
 		if len(s.Dids) > 0 {
@@ -1006,10 +974,6 @@ func (s *JetstreamPlanSnapshot_Input) AppendCBOR(buf []byte) ([]byte, error) {
 			for _, item := range s.Collections {
 				buf = cbor.AppendText(buf, item)
 			}
-		}
-		if s.ProtocolVersion.HasVal() {
-			buf = append(buf, cborKey_JetstreamPlanSnapshot_Input_protocolVersion...)
-			buf = cbor.AppendInt(buf, s.ProtocolVersion.Val())
 		}
 	}
 	return buf, nil
@@ -1171,26 +1135,6 @@ func (s *JetstreamPlanSnapshot_Input) UnmarshalCBORAt(data []byte, pos int) (int
 				}
 				s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
 			}
-		case 15:
-			if string(data[keyStart:keyEnd]) == "protocolVersion" {
-				if cbor.IsNull(data, pos) {
-					pos++
-				} else {
-					var v int64
-					v, pos, err = cbor.ReadInt(data, pos)
-					if err != nil {
-						return 0, err
-					}
-					s.ProtocolVersion = gt.Some(v)
-				}
-			} else {
-				valueStart := pos
-				pos, err = cbor.SkipValue(data, pos)
-				if err != nil {
-					return 0, err
-				}
-				s.extra = append(s.extra, extraField{Key: string(data[keyStart:keyEnd]), Value: append([]byte(nil), data[valueStart:pos]...), Encoding: extraEncodingCBOR})
-			}
 		default:
 			valueStart := pos
 			pos, err = cbor.SkipValue(data, pos)
@@ -1204,13 +1148,12 @@ func (s *JetstreamPlanSnapshot_Input) UnmarshalCBORAt(data []byte, pos int) (int
 }
 
 type JetstreamPlanSnapshot_Input struct {
-	LexiconTypeID   string           `json:"$type,omitempty"`
-	AfterSeq        gt.Option[int64] `json:"afterSeq,omitzero"`        // Start after this sequence number. Events at or below it are not included.
-	BeforeSeq       gt.Option[int64] `json:"beforeSeq,omitzero"`       // Stop at this sequence number. Events above it are not included.
-	Collections     []string         `json:"collections,omitempty"`    // Collection NSIDs or namespace wildcards such as app.bsky.feed.*; constrains commit events only. N...
-	Dids            []string         `json:"dids,omitempty"`           // Only include data for these DIDs. Omit this field or pass an empty array to include all DIDs.
-	Kinds           []string         `json:"kinds,omitempty"`          // Event kinds to include. Omit this field or pass an empty array to include all kinds.
-	ProtocolVersion gt.Option[int64] `json:"protocolVersion,omitzero"` // Logical data contract. Omitted means 1; aggregate Spaces archives require 2.
+	LexiconTypeID string           `json:"$type,omitempty"`
+	AfterSeq      gt.Option[int64] `json:"afterSeq,omitzero"`     // Start after this sequence number. Events at or below it are not included.
+	BeforeSeq     gt.Option[int64] `json:"beforeSeq,omitzero"`    // Stop at this sequence number. Events above it are not included.
+	Collections   []string         `json:"collections,omitempty"` // Collection NSIDs or namespace wildcards such as app.bsky.feed.*; constrains commit events only. N...
+	Dids          []string         `json:"dids,omitempty"`        // Only include data for these DIDs. Omit this field or pass an empty array to include all DIDs.
+	Kinds         []string         `json:"kinds,omitempty"`       // Event kinds to include. Omit this field or pass an empty array to include all kinds.
 
 	// extra preserves unknown fields for same-format round-trips.
 	extra []extraField

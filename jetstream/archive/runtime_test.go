@@ -545,7 +545,7 @@ func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T
 		_, err = s.Apply(context.Background(), testRows(testRecord(space, "did:plc:a", 4)), nil)
 		require.ErrorIs(t, err, ErrDeletedScope)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments", nil)
 	require.NoError(t, err)
 	response, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
@@ -692,7 +692,7 @@ func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testi
 				_, found, err := getOwned(s.State().store, deletion.key())
 				require.NoError(t, err)
 				require.True(t, found, "deletion intent is already synced, not merely queued")
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments", nil)
 				require.NoError(t, err)
 				response, err := testhttp.Client(t).Do(req)
 				require.NoError(t, err)
@@ -841,15 +841,15 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode)
 		require.NoError(t, resp.Body.Close())
 	}
-	resp := get(endpoint.Spaces.Path(endpoint.ListSegments) + "?protocolVersion=2")
+	resp := get(endpoint.Spaces.Path(endpoint.ListSegments))
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
-	legacyVersion := get(endpoint.Spaces.Path(endpoint.SubscribeEvents) + "?protocolVersion=1")
-	require.Equal(t, http.StatusBadRequest, legacyVersion.StatusCode)
-	require.NoError(t, legacyVersion.Body.Close())
+	obsoleteVersion := get(endpoint.Spaces.Path(endpoint.SubscribeEvents) + "?protocolVersion=1")
+	require.Equal(t, http.StatusBadRequest, obsoleteVersion.StatusCode)
+	require.NoError(t, obsoleteVersion.Body.Close())
 
 	// Same-origin browser subscriptions still work; cross-origin upgrades remain forbidden.
-	stream := "ws://" + r.Addr() + endpoint.Spaces.Path(endpoint.SubscribeEvents) + "?protocolVersion=2"
+	stream := "ws://" + r.Addr() + endpoint.Spaces.Path(endpoint.SubscribeEvents)
 	conn, upgraded, err := websocket.Dial(t.Context(), stream, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {base}}})
 	if upgraded != nil && upgraded.Body != nil {
 		defer func() { _ = upgraded.Body.Close() }()

@@ -117,7 +117,6 @@ func TestAccountDeactivationHidesConsumerBytesReversiblyAcrossRestart(t *testing
 
 func deactivationDownload(t *testing.T, ctx context.Context, runtime *archive.Runtime, method string, query url.Values) []byte {
 	t.Helper()
-	query.Set("protocolVersion", "2")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces."+method+"?"+query.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
