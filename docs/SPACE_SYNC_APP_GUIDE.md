@@ -328,8 +328,6 @@ The private listener serves these Spaces endpoints:
 
 These routes do not alias the public `network.bsky.jetstream.*` routes. Event payloads keep their `network.bsky.jetstream.subscribeEvents#...` `$type` identifiers. Request and event fields, `xrpc.v1.json` framing, dictionary compression, and archive cursors retain their existing contracts. The `/app` control connection and public authority callbacks do not change.
 
-The `jetstream-print` command reads the Spaces archive by default. Pass `-public` to select public Jetstream endpoints. Pass `-snapshot-only` to print the sealed archive and exit without live updates.
-
 The archive serves all managed spaces and has no space filter. Route scoped events by their `space` field, and keep the event's original `did` as the author. Replacing it with the space authority would merge distinct authors' contributions.
 
 A fold is the operation that applies one stream event to local state. For an authoritative projection, consume raw events sequentially and parse record puts inside the fold. Typed record filtering can hide a replacement record that is invalid for your app. If the fold never sees that replacement, it can leave the previous, valid value visible even though it is no longer current.
