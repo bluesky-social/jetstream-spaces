@@ -33,8 +33,8 @@ jobs:
         run: nix develop .#ci --command just lint
       - name: Lint workflows
         run: nix develop .#ci --command just lint-workflows
-      - name: Race tests
-        run: nix develop .#ci --command just test
+      - name: Unit race tests
+        run: nix develop .#ci --command just test-unit
 
   docker-build:
     name: docker build

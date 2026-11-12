@@ -72,15 +72,15 @@ nix develop --extra-experimental-features 'nix-command flakes' .#ci
 just --list
 ```
 
-Compile the daemon, run the race tests, or run all standard CI checks:
+Compile the daemon, run tests without the integration build tag, or run all standard CI checks:
 
 ```sh
 just build  # writes bin/space-sync
-just test
+just test-unit
 just check
 ```
 
-Use `just fmt` to format Go files, `just lint` to lint Go code, and `just lint-workflows` to lint GitHub Actions workflows. Test recipes accept extra Go test flags, such as `just test -short`.
+Use `just fmt` to format Go files, `just lint` to lint Go code, and `just lint-workflows` to lint GitHub Actions workflows. Test recipes accept extra Go test flags, such as `just test-unit -short`. The `just test` command is an alias for `just test-unit`.
 
 Run the full storage integration stress tests with:
 

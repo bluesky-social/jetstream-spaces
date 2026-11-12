@@ -10,8 +10,11 @@ default:
 build *args:
     go build "$@" -o bin/space-sync ./cmd/space-sync
 
-# Run the standard race tests. Extra arguments are Go test flags.
-test *args:
+# Keep the shorter command as an alias for the non-integration suite.
+alias test := test-unit
+
+# Run race tests without the integration build tag. Extra arguments are Go test flags.
+test-unit *args:
     go test -race "$@" ./...
 
 # Run all race tests, including the full storage integration stress tests.
@@ -35,4 +38,4 @@ lint-workflows:
     actionlint
 
 # Run the same standard checks as CI.
-check: fmt-check build lint lint-workflows test
+check: fmt-check build lint lint-workflows test-unit
