@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/stretchr/testify/require"
 )
 
 func TestTail_ReadFrom_ConcurrentEvictionNoRace(t *testing.T) {
