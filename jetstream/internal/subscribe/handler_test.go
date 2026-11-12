@@ -1329,15 +1329,24 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Metrics: metrics,
 	})
-	srv := httptest.NewServer(h)
+	handlerDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		h.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
+	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 
-	conn, resp, err := websocket.Dial(ctx, wsURL, nil)
+	// The limit applies to decoded bytes. Compress the repeated spaces so
+	// parallel race tests need not transfer a 10 MB masked frame.
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	cancelDial()
 	require.NoError(t, err)
 	if resp != nil && resp.Body != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -1347,24 +1356,31 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 	// websocket layer's read-limit close (StatusMessageTooBig), which
 	// the application path observes as a Read error and counts via
 	// the optionsUpdateErrorReasonOversize metric label.
-	defer func() { _ = conn.Close(websocket.StatusInternalError, "test done") }()
+	defer func() { _ = conn.CloseNow() }()
 	waitForTailBlocked(t, b)
 
 	// Send a payload just over MaxSubscriberMessageBytes.
-	big := make([]byte, MaxSubscriberMessageBytes+1)
-	for i := range big {
-		big[i] = ' '
-	}
-	require.NoError(t, conn.Write(ctx, websocket.MessageText, big))
+	big := bytes.Repeat([]byte(" "), MaxSubscriberMessageBytes+1)
+	// Setup and payload preparation must not consume the upload or close
+	// observation windows when the other race tests compete for CPU.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, 10*time.Second)
+	err = conn.Write(writeCtx, websocket.MessageText, big)
+	cancelWrite()
+	require.NoError(t, err)
 
-	rctx, rcancel := context.WithTimeout(ctx, 2*time.Second)
+	rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
 	defer rcancel()
 	_, _, err = conn.Read(rctx)
 	require.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(err),
 		"expected read-limit close after oversize subscriber message: %v", err)
-	require.Eventually(t, func() bool {
-		return testutil.ToFloat64(metrics.OptionsUpdateErrors.WithLabelValues(optionsUpdateErrorReasonOversize)) == 1
-	}, time.Second, time.Millisecond, "oversize rejection was not counted")
+	// The close frame can arrive before runReader records the error. Joining
+	// the handler orders the metric assertion after that update.
+	select {
+	case <-handlerDone:
+	case <-rctx.Done():
+		t.Fatal("subscriber handler did not finish after oversize rejection")
+	}
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.OptionsUpdateErrors.WithLabelValues(optionsUpdateErrorReasonOversize)))
 }
 
 func TestHandler_OptionsUpdate_UnknownTypeIgnored(t *testing.T) {
