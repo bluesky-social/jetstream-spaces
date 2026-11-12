@@ -4,32 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"github.com/jcalabro/atmos/xrpcserver"
 )
 
-const protocolHeader = "Jetstream-Protocol-Version"
 const formatHeader = "Jetstream-Format-Version"
-
-func protocolVersion(raw string, present bool, required int) (int, error) {
-	version := 1
-	if present {
-		var err error
-		version, err = strconv.Atoi(raw)
-		if err != nil || version < 1 || version > 2 {
-			return 0, xrpcserver.InvalidRequest("protocolVersion must be 1 or 2")
-		}
-	}
-	if version < required {
-		return 0, xrpcserver.InvalidRequest(fmt.Sprintf("this archive requires protocolVersion=%d", required))
-	}
-	return version, nil
-}
 
 func validateQuery(r *http.Request, allowed ...string) (url.Values, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -54,28 +36,16 @@ func validateQuery(r *http.Request, allowed ...string) (url.Values, error) {
 	return q, nil
 }
 
-func withQueryContract(required int, versioned bool, h xrpcserver.Handler, fields ...string) xrpcserver.Handler {
-	if versioned {
-		fields = append(fields, "protocolVersion")
-	}
+func withQueryContract(h xrpcserver.Handler, fields ...string) xrpcserver.Handler {
 	return xrpcserver.HandlerFunc(func(ctx context.Context, w http.ResponseWriter, r *xrpcserver.Request) error {
-		q, err := validateQuery(r.HTTPReq, fields...)
-		if err != nil {
+		if _, err := validateQuery(r.HTTPReq, fields...); err != nil {
 			return err
-		}
-		if versioned {
-			_, present := q["protocolVersion"]
-			version, err := protocolVersion(q.Get("protocolVersion"), present, required)
-			if err != nil {
-				return err
-			}
-			w.Header().Set(protocolHeader, strconv.Itoa(version))
 		}
 		return h.ServeXRPC(ctx, w, r)
 	})
 }
 
-func withPlanContract(required int, h xrpcserver.Handler) xrpcserver.Handler {
+func withPlanContract(h xrpcserver.Handler) xrpcserver.Handler {
 	return xrpcserver.HandlerFunc(func(ctx context.Context, w http.ResponseWriter, r *xrpcserver.Request) error {
 		if _, err := validateQuery(r.HTTPReq); err != nil {
 			return err
@@ -92,7 +62,6 @@ func withPlanContract(required int, h xrpcserver.Handler) xrpcserver.Handler {
 			return xrpcserver.InvalidRequest("request body must be an object")
 		}
 		seen := make(map[string]bool, 7)
-		version := 1
 		for dec.More() {
 			token, err := dec.Token()
 			if err != nil {
@@ -112,15 +81,6 @@ func withPlanContract(required int, h xrpcserver.Handler) xrpcserver.Handler {
 				if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 					return xrpcserver.InvalidRequest(name + " must not be null")
 				}
-			case "protocolVersion":
-				var v int
-				if err := json.Unmarshal(value, &v); err != nil {
-					return xrpcserver.InvalidRequest("protocolVersion must be 1 or 2")
-				}
-				version, err = protocolVersion(strconv.Itoa(v), true, required)
-				if err != nil {
-					return err
-				}
 			case "$type":
 				var typ string
 				if err := json.Unmarshal(value, &typ); err != nil || (typ != "network.bsky.jetstream.planSnapshot" && typ != "network.bsky.jetstream.planSnapshot#input") {
@@ -136,11 +96,7 @@ func withPlanContract(required int, h xrpcserver.Handler) xrpcserver.Handler {
 		if _, err := dec.Token(); err != io.EOF {
 			return xrpcserver.InvalidRequest("trailing request data")
 		}
-		if version < required {
-			return xrpcserver.InvalidRequest(fmt.Sprintf("this archive requires protocolVersion=%d", required))
-		}
 		r.HTTPReq.Body = io.NopCloser(bytes.NewReader(body))
-		w.Header().Set(protocolHeader, strconv.Itoa(version))
 		return h.ServeXRPC(ctx, w, r)
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
@@ -21,9 +22,9 @@ func TestAggregateSubscriptionRejectsLegacyBeforeUpgrade(t *testing.T) {
 			t.Parallel()
 			store := newSteadyStateStore(t)
 			tail, _ := newReadLogTail(t, 1<<20, noCold)
-			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: v2, RequiredProtocolVersion: 2}))
+			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: v2, Endpoints: endpoint.Spaces}))
 			defer srv.Close()
-			for _, query := range []string{"", "?protocolVersion=1", "?protocolVersion=3", "?protocolVersion=2&spaces=ignored"} {
+			for _, query := range []string{"?protocolVersion=1", "?protocolVersion=2", "?protocolVersion=3", "?spaces=ignored"} {
 				_, resp, err := dialV2Opts(t, t.Context(), srv, query, nil)
 				require.Error(t, err)
 				require.NotNil(t, resp)
@@ -33,11 +34,18 @@ func TestAggregateSubscriptionRejectsLegacyBeforeUpgrade(t *testing.T) {
 				require.Equal(t, "InvalidRequest", name)
 			}
 			if v2 {
-				conn, resp, err := dialV2Opts(t, t.Context(), srv, "?protocolVersion=2", nil)
+				conn, resp, err := dialV2Opts(t, t.Context(), srv, "", nil)
 				require.NoError(t, err)
 				require.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
-				require.Equal(t, "2", resp.Header.Get("Jetstream-Protocol-Version"))
+				require.Empty(t, resp.Header.Get("Jetstream-Protocol-Version"))
 				_ = conn.CloseNow()
+			} else {
+				_, resp, err := dialV2Opts(t, t.Context(), srv, "", nil)
+				require.Error(t, err)
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				name, _ := xrpcErrorBody(t, resp)
+				_ = resp.Body.Close()
+				require.Equal(t, "InvalidRequest", name)
 			}
 		})
 	}
@@ -61,11 +69,11 @@ func TestAggregateValidationPrecedesSourceReadiness(t *testing.T) {
 	store := newSteadyStateStore(t)
 	tail, _ := newReadLogTail(t, 1<<20, noCold)
 	var readinessCalls atomic.Int64
-	srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: true, RequiredProtocolVersion: 2,
+	srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: true, Endpoints: endpoint.Spaces,
 		Ready: func(context.Context) error { readinessCalls.Add(1); return errors.New("scope purge in progress") },
 	}))
 	defer srv.Close()
-	for _, query := range []string{"", "?protocolVersion=1", "?protocolVersion=2&spaces=ignored", "?protocolVersion=2&kinds=unsupported"} {
+	for _, query := range []string{"?protocolVersion=2", "?spaces=ignored", "?kinds=unsupported"} {
 		_, resp, err := dialV2Opts(t, t.Context(), srv, query, nil)
 		require.Error(t, err)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -74,7 +82,7 @@ func TestAggregateValidationPrecedesSourceReadiness(t *testing.T) {
 		require.Equal(t, "InvalidRequest", name)
 	}
 	require.Zero(t, readinessCalls.Load())
-	_, resp, err := dialV2Opts(t, t.Context(), srv, "?protocolVersion=2", nil)
+	_, resp, err := dialV2Opts(t, t.Context(), srv, "", nil)
 	require.Error(t, err)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	name, _ := xrpcErrorBody(t, resp)
@@ -85,20 +93,20 @@ func TestAggregateValidationPrecedesSourceReadiness(t *testing.T) {
 
 func TestAggregateSubscriptionRejectsForeignOrigin(t *testing.T) {
 	t.Parallel()
-	for _, required := range []int{1, 2} {
-		t.Run(map[int]string{1: "public", 2: "private aggregate"}[required], func(t *testing.T) {
+	for _, family := range []endpoint.Family{endpoint.Public, endpoint.Spaces} {
+		t.Run(map[endpoint.Family]string{endpoint.Public: "public", endpoint.Spaces: "private aggregate"}[family], func(t *testing.T) {
 			t.Parallel()
 			store := newSteadyStateStore(t)
 			tail, _ := newReadLogTail(t, 1<<20, noCold)
-			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: true, RequiredProtocolVersion: required}))
+			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: store, Logger: slog.Default(), V2: true, Endpoints: family}))
 			defer srv.Close()
 			for _, origin := range []string{"https://foreign.example", srv.URL, ""} {
 				headers := http.Header{}
 				if origin != "" {
 					headers.Set("Origin", origin)
 				}
-				conn, resp, err := dialV2Opts(t, t.Context(), srv, "?protocolVersion=2", &websocket.DialOptions{HTTPHeader: headers})
-				if required == 2 && origin == "https://foreign.example" {
+				conn, resp, err := dialV2Opts(t, t.Context(), srv, "", &websocket.DialOptions{HTTPHeader: headers})
+				if family == endpoint.Spaces && origin == "https://foreign.example" {
 					if conn != nil {
 						_ = conn.CloseNow()
 					}

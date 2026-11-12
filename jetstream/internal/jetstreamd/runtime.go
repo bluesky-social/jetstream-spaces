@@ -305,17 +305,17 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	// "/xrpc/" xrpcserver subtree registered below, so the bespoke
 	// handler owns this one NSID while atmos xrpcserver keeps the rest.
 	registerData("GET "+opts.Endpoints.Path(endpoint.SubscribeEvents), subscribe.NewHandler(subscribe.Subscription{
-		Tail:                    tail,
-		Store:                   metaStore,
-		Manifest:                mft,
-		FS:                      opts.StorageFS,
-		WriterRef:               &writerPtr,
-		Logger:                  processLogger,
-		Metrics:                 subscribeMetrics,
-		Lookback:                opts.CursorLookback,
-		V2:                      true,
-		RequiredProtocolVersion: opts.RequiredProtocolVersion,
-		AllowEvent:              allowEvent,
+		Tail:       tail,
+		Store:      metaStore,
+		Manifest:   mft,
+		FS:         opts.StorageFS,
+		WriterRef:  &writerPtr,
+		Logger:     processLogger,
+		Metrics:    subscribeMetrics,
+		Lookback:   opts.CursorLookback,
+		V2:         true,
+		Endpoints:  opts.Endpoints,
+		AllowEvent: allowEvent,
 		Ready: func(ctx context.Context) error {
 			return opts.ServingGate.CheckReady(ctx)
 		},
@@ -327,10 +327,9 @@ func Build(ctx context.Context, opts Options) (*Runtime, error) {
 	// which only tracks sealed (immutable) segments.
 	xrpcMetrics := xrpcapi.NewMetrics(metrics.Registry)
 	xrpcSrv := xrpcapi.New(xrpcapi.Config{
-		Endpoints:               opts.Endpoints,
-		Src:                     servingSource,
-		Logger:                  processLogger,
-		RequiredProtocolVersion: opts.RequiredProtocolVersion,
+		Endpoints: opts.Endpoints,
+		Src:       servingSource,
+		Logger:    processLogger,
 		Ready: func(ctx context.Context) error {
 			if err := opts.ServingGate.CheckReady(ctx); err != nil {
 				return err

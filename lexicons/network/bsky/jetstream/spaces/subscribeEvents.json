@@ -4,17 +4,11 @@
   "defs": {
     "main": {
       "type": "subscription",
-      "description": "Stream every archived and live Jetstream event in seq order, framed per the xrpc.v1.json subprotocol. The kinds, dids, and collections filters are independent predicates ANDed together; each is match-all when omitted. See the parameter and error descriptions for cursor, filtering, and compression semantics.",
+      "description": "Stream every archived and live Jetstream event in seq order, framed per the xrpc.v1.json subprotocol. The kinds, dids, collections, and spaceTypes filters are independent predicates ANDed together; each is match-all when omitted. See the parameter and error descriptions for cursor, filtering, and compression semantics.",
       "subprotocol": "xrpc.v1.json",
       "parameters": {
         "type": "params",
         "properties": {
-          "protocolVersion": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 2,
-            "description": "Logical data contract. Spaces streams and archives require 2."
-          },
           "cursor": {
             "type": "integer",
             "description": "Resume position, inclusive: the server replays events with seq >= cursor and the client dedups the overlap. Values >= 1e15 are interpreted as a unix-microseconds timestamp instead of a seq and translated to the first seq witnessed at or after that instant; a timestamp below the retention floor clamps up to the floor and an #info OutdatedCursor frame is sent. Omitted: start at the live tip."
@@ -51,6 +45,15 @@
             "maxLength": 100,
             "description": "Collection NSIDs or '<prefix>.*' patterns; constrains which commit events are delivered. Non-commit kinds are unaffected \u2014 combine with kinds=commit for a commits-only collection stream. Rejected pre-upgrade with HTTP 400 (InvalidRequest) when kinds is set and excludes commit, since the filter could never apply. Omitted or empty: all collections."
           },
+          "spaceTypes": {
+            "type": "array",
+            "maxLength": 100,
+            "items": {
+              "type": "string",
+              "format": "nsid"
+            },
+            "description": "Exact space-type NSIDs across all authorities and space keys. Repeat the parameter to select multiple types. Omitted: all spaces. Empty, invalid, wildcard, and more than 100 values are rejected before upgrade. Scoped events must match a selected type; unscoped account and identity events bypass this selector under their existing kind and author filters. Other unscoped events are excluded."
+          },
           "maxMessageSizeBytes": {
             "type": "integer",
             "minimum": 0,
@@ -63,10 +66,7 @@
             "minimum": 1,
             "description": "Jetstream extension: opt into dict-zstd frame compression with the given zstd dictionary ID (obtained via network.bsky.jetstream.spaces.getZstdDictionary). Frames then arrive as binary websocket messages, each one zstd frame whose decompressed bytes are exactly the xrpc.v1.json text frame. An unknown or retired ID is rejected pre-upgrade with HTTP 400 carrying the current ID."
           }
-        },
-        "required": [
-          "protocolVersion"
-        ]
+        }
       },
       "message": {
         "schema": {

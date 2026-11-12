@@ -61,10 +61,9 @@ func newArchiveProvider(host string, cfg config, family endpoint.Family) archive
 	}
 	scoped := family == endpoint.Spaces
 	if scoped {
-		short.HTTPClient = gt.Some(spacesHTTP(short.HTTPClient.ValOr(nil), family.Path(endpoint.PlanSnapshot), family.Path(endpoint.GetSegment), family.Path(endpoint.GetBlock)))
-		bulk.HTTPClient = gt.Some(spacesHTTP(bulk.HTTPClient.ValOr(nil), family.Path(endpoint.PlanSnapshot), family.Path(endpoint.GetSegment), family.Path(endpoint.GetBlock)))
+		bulk.HTTPClient = gt.Some(spacesHTTP(bulk.HTTPClient.ValOr(nil), family.Path(endpoint.GetSegment), family.Path(endpoint.GetBlock)))
 	}
-	artifacts := newArtifactFetcher(bulk, family.Path(endpoint.GetSegment), family.Path(endpoint.GetBlock), scoped)
+	artifacts := newArtifactFetcher(bulk, family.Path(endpoint.GetSegment), family.Path(endpoint.GetBlock))
 	if cfg.segmentStripes > 0 {
 		artifacts.segStripes = cfg.segmentStripes
 	}
@@ -94,21 +93,17 @@ func (p *archiveProvider) SubscribeEvents(ctx context.Context, req subscribeRequ
 type artifactFetcher struct {
 	xc                     *xrpc.Client
 	segmentPath, blockPath string
-	scoped                 bool
 	segPartSize            int64
 	segStripes             int
 	partRetryDelay         time.Duration
 }
 
-func newArtifactFetcher(xc *xrpc.Client, segmentPath, blockPath string, scoped bool) *artifactFetcher {
-	return &artifactFetcher{xc: xc, segmentPath: segmentPath, blockPath: blockPath, scoped: scoped, segPartSize: segmentPartSize, segStripes: defaultSegmentStripes, partRetryDelay: 500 * time.Millisecond}
+func newArtifactFetcher(xc *xrpc.Client, segmentPath, blockPath string) *artifactFetcher {
+	return &artifactFetcher{xc: xc, segmentPath: segmentPath, blockPath: blockPath, segPartSize: segmentPartSize, segStripes: defaultSegmentStripes, partRetryDelay: 500 * time.Millisecond}
 }
 
 func (d *artifactFetcher) fetchBlock(ctx context.Context, name string, block uint64) ([]byte, error) {
 	q := url.Values{"segment": {name}, "blockIndex": {strconv.FormatUint(block, 10)}}
-	if d.scoped {
-		q.Set("protocolVersion", "2")
-	}
 	u := strings.TrimSuffix(d.xc.Host, "/") + d.blockPath + "?" + q.Encode()
 	var lastErr error
 	for attempt := range d.partAttempts() {

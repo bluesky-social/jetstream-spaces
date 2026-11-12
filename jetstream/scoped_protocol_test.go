@@ -65,10 +65,27 @@ func scopedRows(t *testing.T) []segment.Event {
 
 func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"segment", "blocks"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		filtered   bool
+	}{
+		{"segment", "segment", false},
+		{"blocks", "blocks", false},
+		{"space type segment", "segment", true},
+		{"space type blocks", "blocks", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rows := scopedRows(t)
+			if tc.filtered {
+				for i := range rows {
+					if rows[i].Space == "at://did:plc:authority/com.atproto.space.space/a" {
+						rows[i].Space = trailSpace
+					} else {
+						rows[i].Space = boardSpace
+					}
+				}
+			}
 			dir := t.TempDir()
 			writer, err := segment.New(segment.Config{Path: filepath.Join(dir, ingest.SegmentFilename(0)), MaxEventsPerBlock: 1, FormatVersion: segment.FormatVersion2})
 			require.NoError(t, err)
@@ -86,10 +103,10 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, m.Wait(t.Context()))
 			threshold := 0.5
-			if mode == "blocks" {
+			if tc.mode == "blocks" {
 				threshold = 1
 			}
-			archive := xrpcapi.New(xrpcapi.Config{Src: m, Endpoints: endpoint.Spaces, RequiredProtocolVersion: 2,
+			archive := xrpcapi.New(xrpcapi.Config{Src: m, Endpoints: endpoint.Spaces,
 				Plan:       xrpcapi.PlanConfig{MaxDIDs: 10000, MaxCollections: 100, WholeSegmentThreshold: threshold},
 				Dictionary: xrpcapi.DictionaryConfig{ID: subscribe.DictionaryV2ID, Bytes: subscribe.DictionaryV2()}})
 			var capabilities, segments, blocks, upgrades, dictionaries, plans, unexpected atomic.Int64
@@ -100,21 +117,19 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 					capabilities.Add(1)
 				case "/xrpc/network.bsky.jetstream.spaces.getSegment":
 					segments.Add(1)
-					require.Equal(t, "2", r.URL.Query().Get("protocolVersion"))
+					require.NotContains(t, r.URL.Query(), "protocolVersion")
 				case "/xrpc/network.bsky.jetstream.spaces.getBlock":
 					blocks.Add(1)
-					require.Equal(t, "2", r.URL.Query().Get("protocolVersion"))
+					require.NotContains(t, r.URL.Query(), "protocolVersion")
 				case "/xrpc/network.bsky.jetstream.spaces.getZstdDictionary":
 					dictionaries.Add(1)
 				case "/xrpc/network.bsky.jetstream.spaces.planSnapshot":
 					plans.Add(1)
 					body, err := io.ReadAll(r.Body)
 					require.NoError(t, err)
-					var request struct {
-						ProtocolVersion int `json:"protocolVersion"`
-					}
+					var request map[string]any
 					require.NoError(t, json.Unmarshal(body, &request))
-					require.Equal(t, 2, request.ProtocolVersion)
+					require.NotContains(t, request, "protocolVersion")
 					r.Body = io.NopCloser(bytes.NewReader(body))
 				default:
 					unexpected.Add(1)
@@ -123,10 +138,12 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			}))
 			mux.HandleFunc("/xrpc/network.bsky.jetstream.spaces.subscribeEvents", func(w http.ResponseWriter, r *http.Request) {
 				upgrades.Add(1)
-				require.Equal(t, "2", r.URL.Query().Get("protocolVersion"))
+				require.NotContains(t, r.URL.Query(), "protocolVersion")
 				require.Equal(t, "6", r.URL.Query().Get("cursor"))
+				if tc.filtered {
+					require.Equal(t, []string{boardType}, r.URL.Query()["spaceTypes"])
+				}
 				require.Equal(t, strconv.FormatUint(uint64(subscribe.DictionaryV2ID), 10), r.URL.Query().Get("zstdDictionary"))
-				w.Header().Set(protocolVersionHeader, "2")
 				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
 				if err != nil {
 					return
@@ -146,8 +163,12 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
-			client, err := Subscribe(srv.URL, WithSpaces(), WithAfterSeq(0), WithBatchSize(1),
-				WithDIDs([]string{"did:plc:author"}), WithCollections([]string{"app.bsky.feed.post"}))
+			opts := []Option{WithSpaces(), WithAfterSeq(0), WithBatchSize(1),
+				WithDIDs([]string{"did:plc:author"}), WithCollections([]string{"app.bsky.feed.post"})}
+			if tc.filtered {
+				opts = append(opts, WithSpaceTypes([]string{boardType}))
+			}
+			client, err := Subscribe(srv.URL, opts...)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = client.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -159,6 +180,15 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 				if batch.LastCursor() == 9 {
 					break
 				}
+			}
+			if tc.filtered {
+				require.Equal(t, []uint64{2, 5, 7, 9}, seqs(got))
+				for _, event := range got {
+					require.Equal(t, boardSpace, event.Space)
+				}
+				require.Positive(t, plans.Load())
+				require.EqualValues(t, 1, upgrades.Load())
+				return
 			}
 			require.Len(t, got, 8)
 			require.NotEqual(t, got[0].Space, got[1].Space)
@@ -191,7 +221,7 @@ func TestSpacesClientArchiveAndCompressedLive(t *testing.T) {
 			require.Positive(t, plans.Load())
 			require.EqualValues(t, 1, dictionaries.Load())
 			require.EqualValues(t, 1, upgrades.Load())
-			if mode == "blocks" {
+			if tc.mode == "blocks" {
 				require.Zero(t, segments.Load())
 				require.Positive(t, blocks.Load())
 			} else {
@@ -240,14 +270,12 @@ func TestLiveConnectedDoesNotRequireFirstEvent(t *testing.T) {
 func TestRawBlockHeaderAndBodyVersionFailuresSurfaceOnce(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name           string
-		protocolHeader string
-		formatHeader   string
-		bodyVersion    uint16
+		name         string
+		formatHeader string
+		bodyVersion  uint16
 	}{
-		{"wrong protocol header", "1", "2", 1},
-		{"wrong format header", "2", "1", 1},
-		{"body disagrees with metadata", "2", "2", 1},
+		{"wrong format header", "1", 1},
+		{"body disagrees with metadata", "2", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -257,7 +285,6 @@ func TestRawBlockHeaderAndBodyVersionFailuresSurfaceOnce(t *testing.T) {
 			var requests atomic.Int64
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				w.Header().Set(protocolVersionHeader, tc.protocolHeader)
 				w.Header().Set(formatVersionHeader, tc.formatHeader)
 				_, _ = w.Write(frame)
 			}))
@@ -318,29 +345,22 @@ func TestSpacesDoesNotDiscoverOrFallBackToPublic(t *testing.T) {
 	}
 }
 
-func TestSpacesHeaderFailureIsConsumerVisible(t *testing.T) {
+func TestSpacesFormatHeaderFailureIsConsumerVisible(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		method      endpoint.Method
-		protocol    string
 		format      string
 		errorHeader string
 	}{
-		{"live missing protocol", endpoint.SubscribeEvents, "", "", protocolVersionHeader},
-		{"live mismatched protocol", endpoint.SubscribeEvents, "1", "", protocolVersionHeader},
-		{"plan mismatched protocol", endpoint.PlanSnapshot, "1", "", protocolVersionHeader},
-		{"segment mismatched protocol", endpoint.GetSegment, "1", "1", protocolVersionHeader},
-		{"block mismatched protocol", endpoint.GetBlock, "1", "1", protocolVersionHeader},
-		{"segment unsupported format", endpoint.GetSegment, "2", "3", formatVersionHeader},
-		{"block missing format", endpoint.GetBlock, "2", "", formatVersionHeader},
+		{"segment unsupported format", endpoint.GetSegment, "3", formatVersionHeader},
+		{"block missing format", endpoint.GetBlock, "", formatVersionHeader},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var failuresAtSource atomic.Int64
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == endpoint.Spaces.Path(endpoint.PlanSnapshot) && tc.method != endpoint.PlanSnapshot {
-					w.Header().Set(protocolVersionHeader, "2")
+				if r.URL.Path == endpoint.Spaces.Path(endpoint.PlanSnapshot) {
 					mode := "segment"
 					if tc.method == endpoint.GetBlock {
 						mode = "blocks"
@@ -354,23 +374,12 @@ func TestSpacesHeaderFailureIsConsumerVisible(t *testing.T) {
 				}
 				require.Equal(t, endpoint.Spaces.Path(tc.method), r.URL.Path)
 				failuresAtSource.Add(1)
-				w.Header().Set(protocolVersionHeader, tc.protocol)
 				w.Header().Set(formatVersionHeader, tc.format)
-				if tc.method == endpoint.SubscribeEvents {
-					conn, err := websocket.Accept(w, r, nil)
-					if err == nil {
-						defer func() { _ = conn.CloseNow() }()
-						_, _, _ = conn.Read(r.Context())
-					}
-					return
-				}
 				_, _ = w.Write([]byte("unreachable without valid headers"))
 			}))
 			defer srv.Close()
 			opts := []Option{WithSpaces(), WithZstdCompression(false), WithMaxDownloadAttempts(1)}
-			if tc.method != endpoint.SubscribeEvents {
-				opts = append(opts, WithAfterSeq(0), WithSnapshotOnly())
-			}
+			opts = append(opts, WithAfterSeq(0), WithSnapshotOnly())
 			client, err := Subscribe(srv.URL, opts...)
 			require.NoError(t, err)
 			defer func() { _ = client.Close() }()
@@ -398,9 +407,8 @@ func TestSpacesDictionaryFailureKeepsLiveInSelectedFamily(t *testing.T) {
 			writeXRPCError(w, http.StatusNotFound, "MethodNotFound")
 		case "/xrpc/network.bsky.jetstream.spaces.subscribeEvents":
 			upgrades.Add(1)
-			require.Equal(t, "2", r.URL.Query().Get("protocolVersion"))
+			require.NotContains(t, r.URL.Query(), "protocolVersion")
 			require.Empty(t, r.URL.Query().Get("zstdDictionary"))
-			w.Header().Set(protocolVersionHeader, "2")
 			conn, err := websocket.Accept(w, r, nil)
 			if err != nil {
 				return

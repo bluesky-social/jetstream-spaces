@@ -28,7 +28,7 @@ Spaces still exposes its machine-readable status endpoint and Prometheus metrics
 ## Compatibility and maintenance
 
 The package move does not change the stored segment formats or the Spaces wire contract.
-Spaces uses `network.bsky.jetstream.spaces.*` with logical protocol 2.
+Spaces uses `network.bsky.jetstream.spaces.*`. The namespace selects the API contract.
 Event `$type` identifiers retain the `network.bsky.jetstream.subscribeEvents#...` namespace.
 The client retains format 1 and format 2 readers and dictionary compression.
 See [segment/doc.go](segment/doc.go) and the [app guide](../docs/SPACE_SYNC_APP_GUIDE.md) for the contracts.
@@ -43,6 +43,8 @@ Run all tests from the repository root:
 go test -race ./...
 ```
 
+The Spaces service schemas live in the root [`lexicons`](../lexicons) directory.
+Non-Spaces schemas and shared event definitions live in this directory's [`lexicons`](lexicons).
 Regenerate the retained API bindings from the repository root:
 
 ```sh

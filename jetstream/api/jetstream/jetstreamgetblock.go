@@ -16,12 +16,9 @@ const (
 // JetstreamGetBlock calls the XRPC query "network.bsky.jetstream.getBlock".
 //
 // Download a single block within a sealed segment file by index. Returns the raw zstd-compressed block frame exactly as stored on disk.
-func JetstreamGetBlock(ctx context.Context, c *xrpc.Client, blockIndex int64, protocolVersion int64, segment string) ([]byte, error) {
+func JetstreamGetBlock(ctx context.Context, c *xrpc.Client, blockIndex int64, segment string) ([]byte, error) {
 	params := map[string]any{}
 	params["blockIndex"] = blockIndex
-	if protocolVersion != 0 {
-		params["protocolVersion"] = protocolVersion
-	}
 	params["segment"] = segment
 	return c.QueryRaw(ctx, "network.bsky.jetstream.getBlock", params)
 }

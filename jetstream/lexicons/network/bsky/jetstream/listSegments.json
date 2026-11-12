@@ -8,7 +8,6 @@
       "parameters": {
         "type": "params",
         "properties": {
-          "protocolVersion": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Logical data contract. Omitted means 1; aggregate Spaces archives require 2." },
           "limit": {
             "type": "integer",
             "minimum": 1,

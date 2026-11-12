@@ -14,6 +14,7 @@ func newEngine(host string, cfg config) engine {
 			Kinds:        cfg.kinds,
 			DIDs:         cfg.dids,
 			Collections:  cfg.collections,
+			SpaceTypes:   cfg.spaceTypes,
 			AfterSeq:     cfg.afterSeq,
 			HasBeforeSeq: cfg.hasBeforeSeq,
 			BeforeSeq:    cfg.beforeSeq,

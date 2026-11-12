@@ -99,9 +99,6 @@ func (d *artifactFetcher) partAttempts() int {
 
 func (d *artifactFetcher) segmentURL(name string) string {
 	q := url.Values{"name": {name}}
-	if d.scoped {
-		q.Set("protocolVersion", "2")
-	}
 	return strings.TrimSuffix(d.xc.Host, "/") + d.segmentPath + "?" + q.Encode()
 }
 

@@ -15,11 +15,8 @@ const (
 // JetstreamGetSegment calls the XRPC query "network.bsky.jetstream.getSegment".
 //
 // Download a sealed segment file by name.
-func JetstreamGetSegment(ctx context.Context, c *xrpc.Client, name string, protocolVersion int64) ([]byte, error) {
+func JetstreamGetSegment(ctx context.Context, c *xrpc.Client, name string) ([]byte, error) {
 	params := map[string]any{}
 	params["name"] = name
-	if protocolVersion != 0 {
-		params["protocolVersion"] = protocolVersion
-	}
 	return c.QueryRaw(ctx, "network.bsky.jetstream.getSegment", params)
 }

@@ -38,7 +38,7 @@ func TestDeactivationProjectionDeletionAndConditionalDownloads(t *testing.T) {
 	originals := map[string]segment.Event{a.DID: a, b.DID: b, c.DID: c}
 	get := func(headers http.Header) ([]byte, string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.getSegment?protocolVersion=2&name="+url.QueryEscape(name), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.getSegment?name="+url.QueryEscape(name), nil)
 		require.NoError(t, err)
 		req.Header = headers
 		response, err := testhttp.Client(t).Do(req)

@@ -37,7 +37,7 @@ func stripedDownloader(host string, concurrency int, partSize int64) *artifactFe
 // singleStreamDownloader selects the stripes=1 resumable-stream mode, with a
 // small part size so the probe/remainder split is exercised.
 func singleStreamDownloader(host string, concurrency int, partSize int64) *artifactFetcher {
-	d := newArtifactFetcher(&xrpc.Client{Host: host}, "/xrpc/network.bsky.jetstream.getSegment", "/xrpc/network.bsky.jetstream.getBlock", false)
+	d := newArtifactFetcher(&xrpc.Client{Host: host}, "/xrpc/network.bsky.jetstream.getSegment", "/xrpc/network.bsky.jetstream.getBlock")
 	d.segStripes = 1
 	d.segPartSize = partSize
 	d.partRetryDelay = time.Millisecond

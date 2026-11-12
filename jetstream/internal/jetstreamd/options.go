@@ -33,15 +33,14 @@ type Options struct {
 	DataDir    string
 	// MetricsRegistry, when non-nil, is the Prometheus registry shared by the
 	// runtime and its embedding process. The debug /metrics endpoint serves it.
-	MetricsRegistry         *prometheus.Registry
-	Source                  *orchestrator.Source
-	ServingGate             *ServingGate
-	Routes                  []Route
-	Endpoints               endpoint.Family
-	RequiredProtocolVersion int
-	FormatVersion           uint16
-	MaxSegmentBytes         int64
-	MaxEventsPerBlock       int
+	MetricsRegistry   *prometheus.Registry
+	Source            *orchestrator.Source
+	ServingGate       *ServingGate
+	Routes            []Route
+	Endpoints         endpoint.Family
+	FormatVersion     uint16
+	MaxSegmentBytes   int64
+	MaxEventsPerBlock int
 	// StorageFS is the filesystem for Jetstream-owned durable storage under
 	// DataDir (segments + Pebble). Nil uses the host OS filesystem.
 	StorageFS          vfs.FS

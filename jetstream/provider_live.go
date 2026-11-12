@@ -66,7 +66,7 @@ func (t liveTransport) SubscribeEvents(ctx context.Context, request subscribeReq
 	if t.dial != nil {
 		conn, err = t.dial(ctx, rawURL)
 	} else {
-		conn, err = dialWebsocket(ctx, rawURL, t.httpClient, t.scoped)
+		conn, err = dialWebsocket(ctx, rawURL, t.httpClient)
 	}
 	if err != nil {
 		if conn != nil {
@@ -103,11 +103,11 @@ func (t liveTransport) subscribeURL(request subscribeRequest, dictID uint32) str
 	for _, collection := range request.Collections {
 		q.Add("collections", collection)
 	}
+	for _, spaceType := range request.SpaceTypes {
+		q.Add("spaceTypes", spaceType)
+	}
 	if request.ZstdDictionary != nil {
 		q.Set("zstdDictionary", strconv.FormatUint(uint64(dictID), 10))
-	}
-	if t.scoped {
-		q.Set("protocolVersion", "2")
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -171,7 +171,7 @@ func (s *liveEventStream) Read(ctx context.Context) (Event, *liveInfo, error) {
 		return Event{}, nil, &frameError{err: err}
 	}
 	if !s.scoped && (ev.Space != "" || ev.Kind == KindScope) {
-		return Event{}, nil, fmt.Errorf("%w: received scoped event without protocolVersion=2", errLiveInvalidRequest)
+		return Event{}, nil, fmt.Errorf("%w: received scoped event on the public API", errLiveInvalidRequest)
 	}
 	return ev, info, nil
 }
@@ -231,7 +231,7 @@ type liveHandshakeError struct {
 func (e *liveHandshakeError) Error() string   { return e.causes[0].Error() }
 func (e *liveHandshakeError) Unwrap() []error { return e.causes[:] }
 
-func dialWebsocket(ctx context.Context, rawURL string, hc *http.Client, scoped bool) (wsConn, error) {
+func dialWebsocket(ctx context.Context, rawURL string, hc *http.Client) (wsConn, error) {
 	conn, resp, err := websocket.Dial(ctx, rawURL, liveDialOptions(hc))
 	if err != nil {
 		if resp == nil {
@@ -285,14 +285,6 @@ func dialWebsocket(ctx context.Context, rawURL string, hc *http.Client, scoped b
 	if echoed := conn.Subprotocol(); echoed != "" && echoed != subscribeSubprotocol {
 		_ = conn.CloseNow()
 		return nil, fmt.Errorf("%w: server selected unoffered subprotocol %q", errLiveInvalidRequest, echoed)
-	}
-	if scoped && (resp == nil || resp.Header.Get(protocolVersionHeader) != "2") {
-		_ = conn.CloseNow()
-		got := ""
-		if resp != nil {
-			got = resp.Header.Get(protocolVersionHeader)
-		}
-		return nil, &permanentError{err: fmt.Errorf("jetstream: missing or mismatched %s (got %q, selected 2)", protocolVersionHeader, got)}
 	}
 	return conn, nil
 }
