@@ -9,6 +9,8 @@ import (
 )
 
 func TestTrailfeedOAuthScopes(t *testing.T) {
+	t.Parallel()
+
 	cfg := Config{
 		SpaceType:          "rehab.syndrome.trailfeed",
 		ActivityCollection: "rehab.syndrome.trailactivity",
@@ -34,6 +36,8 @@ func TestTrailfeedOAuthScopes(t *testing.T) {
 }
 
 func TestSpaceCreateDetailScopeHint(t *testing.T) {
+	t.Parallel()
+
 	detail := spaceCreateDetail(&atclient.APIError{StatusCode: http.StatusForbidden, Name: "ScopeMissingError"})
 	if !strings.Contains(detail, "Sign out and sign in again") {
 		t.Fatalf("detail = %q", detail)

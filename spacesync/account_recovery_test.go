@@ -89,6 +89,8 @@ func assertAccountCursor(t *testing.T, m *Manager, key string, want uint64) {
 }
 
 func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
@@ -221,6 +223,8 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 }
 
 func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:deleted.example")
@@ -296,6 +300,8 @@ func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.
 }
 
 func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"network", "wrong-did", "canceled"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -414,6 +420,8 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 }
 
 func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
@@ -500,6 +508,8 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 }
 
 func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
@@ -576,6 +586,8 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 }
 
 func TestRuntimeCloseStopsAccountSubscription(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	connected := make(chan struct{})

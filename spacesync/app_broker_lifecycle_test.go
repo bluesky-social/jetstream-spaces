@@ -19,6 +19,8 @@ import (
 )
 
 func TestAppBrokerOutgoingCallsAreBounded(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -50,6 +52,8 @@ func TestAppBrokerOutgoingCallsAreBounded(t *testing.T) {
 }
 
 func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{}, 257)
 	release := make(chan struct{})
 	defer close(release)
@@ -87,6 +91,8 @@ func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
 }
 
 func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.T) {
+	t.Parallel()
+
 	ready := make(chan struct{}, 1)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -168,6 +174,8 @@ func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.
 }
 
 func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
+	t.Parallel()
+
 	handler := func(_ context.Context, _ string, raw json.RawMessage, respond func(any) error) error {
 		return respond(raw)
 	}
@@ -221,6 +229,8 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 }
 
 func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(appBrokerTestContext(t))
 	defer cancel()
 	var connections atomic.Int32
@@ -305,6 +315,8 @@ func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
 }
 
 func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	stopped := make(chan struct{})
 	broker, server := appBrokerTestNew(t, func(ctx context.Context, _ string, _ json.RawMessage, _ func(any) error) error {
@@ -347,6 +359,8 @@ func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
 }
 
 func TestAppBrokerRunRejectsUnsafeURLsAndDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+
 	for _, root := range []string{"http://example.com", "http://8.8.8.8", "ws://127.0.0.1:3003", "http://127.0.0.1/path", "http://user:password@127.0.0.1", "http://127.0.0.1?", "http://127.0.0.1#fragment"} {
 		if err := appwire.Run(t.Context(), root, appBrokerTestSecret, nil, nil); err == nil {
 			t.Fatalf("unsafe URL accepted: %s", root)
@@ -375,6 +389,8 @@ func TestAppBrokerRunRejectsUnsafeURLsAndDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestAppBrokerDecodeRejectsAmbiguousPayloads(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{`null`, `[]`, `{"space":"a","unknown":true}`, `{"space":"a","space":"b"}`, `{"space":"a"} {}`, `{"space":"a","nested":{"x":1,"x":2}}`} {
 		var result struct {
 			Space  string         `json:"space"`

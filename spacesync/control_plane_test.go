@@ -57,6 +57,8 @@ func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address st
 }
 
 func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "inventory-race")
@@ -195,6 +197,8 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 }
 
 func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "not-yet-crawled")
@@ -285,6 +289,8 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 }
 
 func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "coalescing")
@@ -400,6 +406,8 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 }
 
 func TestStartupRejectsCorruptReceiptHistoryBeforeDiscovery(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"missing-payload", "malformed-payload", "mismatched-space", "mismatched-pointer", "invalid-index-space"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

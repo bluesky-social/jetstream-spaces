@@ -20,6 +20,8 @@ import (
 )
 
 func TestStatusUsesSpacesNamespaceOnly(t *testing.T) {
+	t.Parallel()
+
 	manager := &Manager{phase: "starting"}
 	mux := http.NewServeMux()
 	for _, route := range manager.Routes() {
@@ -42,6 +44,8 @@ func TestStatusUsesSpacesNamespaceOnly(t *testing.T) {
 }
 
 func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "notifications")
@@ -198,6 +202,8 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 }
 
 func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a")
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")
 	m := &Manager{catalogue: catalogue{spaces: map[syntax.SpaceRef]struct{}{refB: {}, refA: {}}}, phase: "catchup-incomplete", globalError: "authority unavailable", completed: map[syntax.SpaceRef]bool{refA: true}, errors: map[string]string{refB.String(): "registration unavailable"}, accountReceived: 9007199254740993, accountApplied: 9007199254740990, accountError: "account reconnect pending"}
@@ -257,6 +263,8 @@ func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T
 }
 
 func TestAppEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "hinted")

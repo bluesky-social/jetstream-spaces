@@ -10,6 +10,8 @@ import (
 )
 
 func TestPublicOriginNormalization(t *testing.T) {
+	t.Parallel()
+
 	for _, origin := range []string{"https://sync.example.com", "https://Sync.Example.com/", "https://Sync.Example.com:443/"} {
 		t.Run(origin, func(t *testing.T) {
 			m, err := New(Options{PublicOrigin: origin, PublicJetstreamURL: "https://jetstream.example", App: testAppCaller{root: "http://127.0.0.1:1"}, Authorization: fixtureAuthorization(), DataDir: t.TempDir()})
@@ -43,6 +45,8 @@ func TestPublicOriginNormalization(t *testing.T) {
 }
 
 func TestPublicOriginRejectsUnresolvableOrigins(t *testing.T) {
+	t.Parallel()
+
 	for _, origin := range []string{"", "http://sync.example.com", "https://sync.example.com:8443", "https://sync.example.com:80", "https://user@sync.example.com", "https://sync.example.com/path", "https://sync.example.com/?query=value", "https://sync.example.com/#fragment", "https://127.0.0.1", "https://[::1]", "https://localhost", "https://bad_host.example", "https://-bad.example", "https://sync..example", "sync.example.com"} {
 		t.Run(origin, func(t *testing.T) {
 			m, err := New(Options{PublicOrigin: origin, PublicJetstreamURL: "https://jetstream.example", App: testAppCaller{root: "http://127.0.0.1:1"}, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), AllowLoopback: true})
@@ -55,6 +59,8 @@ func TestPublicOriginRejectsUnresolvableOrigins(t *testing.T) {
 }
 
 func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
+	t.Parallel()
+
 	m, err := New(Options{PublicOrigin: "https://sync.example.com", PublicJetstreamURL: "https://jetstream.example", BrokerSecret: appBrokerTestSecret, Authorization: fixtureAuthorization(), DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +129,8 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 }
 
 func TestLoopbackPublicOriginRequiresLoopbackOptIn(t *testing.T) {
+	t.Parallel()
+
 	for _, origin := range []string{"http://localhost:4300", "http://LocalHost:04300/"} {
 		t.Run(origin, func(t *testing.T) {
 			if _, err := newNotificationIdentity(origin, false); err == nil {

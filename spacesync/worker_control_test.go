@@ -24,6 +24,8 @@ import (
 )
 
 func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "inventory")
 	did := syntax.DID("did:web:writer.example")
 	other := syntax.DID("did:web:other.example")
@@ -76,6 +78,8 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 }
 
 func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"repeated-cursor", "later-http-failure", "missing-repos", "null-repos", "empty-repos"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -189,6 +193,8 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 }
 
 func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "renewal")
@@ -358,6 +364,8 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 }
 
 func TestManagerCloseCancelsCredentialMaintenanceAndWaitingWork(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	started := make(chan struct{})
@@ -397,6 +405,8 @@ func TestManagerCloseCancelsCredentialMaintenanceAndWaitingWork(t *testing.T) {
 }
 
 func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "incremental")

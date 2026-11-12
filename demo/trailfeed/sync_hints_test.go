@@ -14,6 +14,8 @@ import (
 )
 
 func TestSpaceHintRetriesTemporaryFailures(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []error{&protocol.Error{Code: protocol.CodeUnavailable}, context.DeadlineExceeded} {
 		t.Run(failure.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -39,6 +41,8 @@ func TestSpaceHintRetriesTemporaryFailures(t *testing.T) {
 }
 
 func TestSpaceHintStopsAfterSuccessOrPermanentFailure(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []error{nil, &protocol.Error{Code: protocol.CodeInvalidRequest}, &protocol.Error{Code: protocol.CodeMethodNotFound}, &protocol.Error{Code: protocol.CodeInternalServerError}, errors.New("unexpected failure"), context.Canceled} {
 		name := "success"
 		if failure != nil {
@@ -61,6 +65,8 @@ func TestSpaceHintStopsAfterSuccessOrPermanentFailure(t *testing.T) {
 }
 
 func TestSpaceHintRetryBudgetIncludesCallsAndBackoff(t *testing.T) {
+	t.Parallel()
+
 	for _, slow := range []bool{false, true} {
 		for _, budget := range []time.Duration{hintRetryBudget, 150 * time.Millisecond} {
 			t.Run(fmt.Sprintf("slow=%v/budget=%s", slow, budget), func(t *testing.T) {
@@ -87,6 +93,8 @@ func TestSpaceHintRetryBudgetIncludesCallsAndBackoff(t *testing.T) {
 }
 
 func TestSpaceHintCancellationStopsBackoff(t *testing.T) {
+	t.Parallel()
+
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -107,6 +115,8 @@ func TestSpaceHintCancellationStopsBackoff(t *testing.T) {
 }
 
 func TestSpaceHintFailurePreservesCommittedCatalogue(t *testing.T) {
+	t.Parallel()
+
 	a := webTestApp(t)
 	if _, err := a.store.DB.ExecContext(t.Context(), "INSERT INTO spaces(space,owner,handle,created_at) VALUES(?,?,?,?)", webSpaceRef, webOwnerDID, "alice.example", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)

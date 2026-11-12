@@ -9,6 +9,8 @@ import (
 )
 
 func TestCheerRKeyIsStableAndValid(t *testing.T) {
+	t.Parallel()
+
 	subject := "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.trailfeed/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.trailactivity/3abc"
 	first := cheerRKey(subject)
 	if len(first) != 32 || strings.Trim(first, "0123456789abcdef") != "" {
@@ -23,6 +25,8 @@ func TestCheerRKeyIsStableAndValid(t *testing.T) {
 }
 
 func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
 	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}
@@ -85,6 +89,8 @@ func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
 }
 
 func TestCreateCheerWritesOnlyTheSpaceRecord(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
 	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}
@@ -115,6 +121,8 @@ func TestCreateCheerWritesOnlyTheSpaceRecord(t *testing.T) {
 }
 
 func TestCreateCheerTreatsExistingRecordAsCheered(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
 	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}

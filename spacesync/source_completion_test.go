@@ -15,6 +15,8 @@ import (
 )
 
 func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
@@ -56,6 +58,8 @@ func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
 }
 
 func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")

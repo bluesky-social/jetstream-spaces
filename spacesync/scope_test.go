@@ -19,6 +19,8 @@ import (
 )
 
 func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "withdrawn")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()

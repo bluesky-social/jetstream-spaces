@@ -53,6 +53,8 @@ func (f *authorizationFixture) counts() (repoCalls, listCalls, registrations int
 // existing writers are never downloaded, every space still registers, and
 // completion reports registration rather than historical coverage.
 func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board", "org.unrelated.community", "com.example.stopped")
@@ -133,6 +135,8 @@ func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, af
 // Reconcile then inventories only the headed space and still never snapshots
 // a head-less writer.
 func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")

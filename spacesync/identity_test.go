@@ -18,6 +18,8 @@ import (
 )
 
 func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
@@ -95,6 +97,8 @@ func (d *heldIdentityDirectory) LookupHandle(ctx context.Context, handle syntax.
 }
 
 func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
+	t.Parallel()
+
 	for _, lookup := range []string{"did", "handle"} {
 		t.Run(lookup, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -163,6 +167,8 @@ func TestAccountMigrationFencesPrePurgeIdentityLookups(t *testing.T) {
 }
 
 func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")

@@ -16,6 +16,8 @@ import (
 )
 
 func TestCatalogueRejectsInvalidPaginationWithoutPartialResult(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a").String()
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b").String()
 	page := func(refs []string, cursor *string) string {
@@ -66,6 +68,8 @@ func TestCatalogueRejectsInvalidPaginationWithoutPartialResult(t *testing.T) {
 }
 
 func TestCatalogueChangedPageRestartsWholeSelection(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a").String()
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b").String()
 	t.Run("revision", func(t *testing.T) {
@@ -106,6 +110,8 @@ func TestCatalogueChangedPageRestartsWholeSelection(t *testing.T) {
 }
 
 func TestCatalogueStaleCursorRestartsWholeSelection(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a").String()
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b").String()
 	var requests atomic.Int32
@@ -142,6 +148,8 @@ func TestCatalogueStaleCursorRestartsWholeSelection(t *testing.T) {
 }
 
 func TestCatalogueRepeatedStaleCursorsAndCancellationAreBounded(t *testing.T) {
+	t.Parallel()
+
 	t.Run("stale-restart-limit", func(t *testing.T) {
 		var requests atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

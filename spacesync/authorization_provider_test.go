@@ -18,6 +18,8 @@ import (
 )
 
 func TestHTTPAuthorizationProviderFailures(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.board", "test")
 	for _, tc := range []struct {
 		name        string
@@ -74,6 +76,8 @@ func TestHTTPAuthorizationProviderFailures(t *testing.T) {
 }
 
 func TestHTTPAuthorizationProviderRejectsRedirectAndBroker(t *testing.T) {
+	t.Parallel()
+
 	var redirected atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected.Add(1) }))
 	defer target.Close()
@@ -98,8 +102,11 @@ func TestHTTPAuthorizationProviderRejectsRedirectAndBroker(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestHTTPAuthorizationProviderIgnoresEnvironmentProxy(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_PROVIDER_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestHTTPAuthorizationProviderIgnoresEnvironmentProxy$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_PROVIDER_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {

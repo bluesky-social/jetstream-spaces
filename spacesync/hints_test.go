@@ -21,6 +21,8 @@ import (
 )
 
 func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
+
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
 			m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -81,6 +83,8 @@ func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
 }
 
 func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
+	t.Parallel()
+
 	for _, relayOnly := range []bool{false, true} {
 		for _, initiallyListed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("relay=%v/listed=%v", relayOnly, initiallyListed), func(t *testing.T) {
@@ -139,6 +143,8 @@ func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
 }
 
 func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
+	t.Parallel()
+
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
 	}))
@@ -180,6 +186,8 @@ func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
 }
 
 func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
+	t.Parallel()
+
 	m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	a := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a")
 	b := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")
@@ -204,6 +212,8 @@ func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
 }
 
 func TestHintsRetireUncataloguedSpacesWithoutRepeatedFetches(t *testing.T) {
+	t.Parallel()
+
 	listed := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "listed")
 	absent := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "absent")
 	var requests atomic.Int32
@@ -239,6 +249,8 @@ func TestHintsRetireUncataloguedSpacesWithoutRepeatedFetches(t *testing.T) {
 }
 
 func TestHintsRetireUncataloguedSpacesToFreeCapacity(t *testing.T) {
+	t.Parallel()
+
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
 	}))
@@ -264,6 +276,8 @@ func TestHintsRetireUncataloguedSpacesToFreeCapacity(t *testing.T) {
 }
 
 func TestHintsSurviveIncompleteCatalogueFetch(t *testing.T) {
+	t.Parallel()
+
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%v", partial), func(t *testing.T) {
 			var recovered atomic.Bool
@@ -297,6 +311,8 @@ func TestHintsSurviveIncompleteCatalogueFetch(t *testing.T) {
 }
 
 func TestReconcileEnrollsSpaceAfterItsHintWasRetired(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "later")
 	var added atomic.Bool
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

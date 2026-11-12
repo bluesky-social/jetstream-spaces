@@ -18,6 +18,8 @@ func authorizationBody(ids []string) string {
 	return string(raw)
 }
 func TestAuthorizationStrictRequestBounds(t *testing.T) {
+	t.Parallel()
+
 	calls := 0
 	s := server(t, &memoryBackend{authorize: func(context.Context, AuthorizationRequest, func(Authorization) error) error {
 		calls++
@@ -37,6 +39,8 @@ func TestAuthorizationStrictRequestBounds(t *testing.T) {
 	}
 }
 func TestAuthorizationWritesInsidePolicyGuard(t *testing.T) {
+	t.Parallel()
+
 	guarded, calls := false, 0
 	s := server(t, &memoryBackend{authorize: func(ctx context.Context, request AuthorizationRequest, respond func(Authorization) error) error {
 		calls++
@@ -76,6 +80,8 @@ func TestAuthorizationWritesInsidePolicyGuard(t *testing.T) {
 	}
 }
 func TestAuthorizationErrorsAreSanitized(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		err  error
 		code string
@@ -94,6 +100,8 @@ func TestAuthorizationErrorsAreSanitized(t *testing.T) {
 	}
 }
 func TestAuthorizationResponseBounds(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		proof Authorization
 		code  string
@@ -119,6 +127,8 @@ func TestAuthorizationResponseBounds(t *testing.T) {
 	}
 }
 func TestAuthorizationCallbackLifetime(t *testing.T) {
+	t.Parallel()
+
 	var retained func(Authorization) error
 	s := server(t, &memoryBackend{authorize: func(_ context.Context, _ AuthorizationRequest, respond func(Authorization) error) error {
 		retained = respond

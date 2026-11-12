@@ -112,6 +112,8 @@ func appBrokerTestAssertCode(t *testing.T, err error, want string) {
 }
 
 func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	for _, scenario := range []struct {
@@ -170,6 +172,8 @@ func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
 }
 
 func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
+	t.Parallel()
+
 	for _, frame := range []string{
 		`[]`, `null`, `{}`, `{} {}`,
 		`{"id":"0","method":"echo","params":{}}`,
@@ -205,6 +209,8 @@ func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
 }
 
 func TestAppBrokerBrokerRejectsBinaryAndOversizedMessages(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []struct {
 		name   string
 		typ    websocket.MessageType
@@ -228,6 +234,8 @@ func TestAppBrokerBrokerRejectsBinaryAndOversizedMessages(t *testing.T) {
 }
 
 func TestAppBrokerInboundIDsCannotBeReusedOrMoveBackward(t *testing.T) {
+	t.Parallel()
+
 	for _, second := range []string{"2", "1"} {
 		t.Run(second, func(t *testing.T) {
 			_, server := appBrokerTestNew(t, func(_ context.Context, _ string, _ json.RawMessage, respond func(any) error) error {
@@ -249,6 +257,8 @@ func TestAppBrokerInboundIDsCannotBeReusedOrMoveBackward(t *testing.T) {
 }
 
 func TestAppBrokerHandlersCanReplyOutOfOrder(t *testing.T) {
+	t.Parallel()
+
 	release := make(chan struct{})
 	defer close(release)
 	_, server := appBrokerTestNew(t, func(ctx context.Context, method string, _ json.RawMessage, respond func(any) error) error {
@@ -271,6 +281,8 @@ func TestAppBrokerHandlersCanReplyOutOfOrder(t *testing.T) {
 }
 
 func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, func(_ context.Context, method string, _ json.RawMessage, respond func(any) error) error {
 		switch method {
 		case "private":
@@ -320,6 +332,8 @@ func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
 }
 
 func TestAppBrokerBrokerAnswersPing(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -330,6 +344,8 @@ func TestAppBrokerBrokerAnswersPing(t *testing.T) {
 }
 
 func TestAppBrokerDisconnectedBrokerAndInvalidSecrets(t *testing.T) {
+	t.Parallel()
+
 	broker, _ := appBrokerTestNew(t, nil)
 	appBrokerTestAssertCode(t, broker.Call(t.Context(), "echo", struct{}{}, new(struct{})), "Unavailable")
 	for _, secret := range []string{"", "with space", "with\nnewline", "é"} {
@@ -343,6 +359,8 @@ func TestAppBrokerDisconnectedBrokerAndInvalidSecrets(t *testing.T) {
 }
 
 func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)

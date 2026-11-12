@@ -46,6 +46,8 @@ func webNativeClient(t *testing.T, handler http.HandlerFunc) *atclient.APIClient
 }
 
 func TestWebMembershipIsCurrentAndPaginated(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	var allowed atomic.Bool
 	allowed.Store(true)
@@ -79,6 +81,8 @@ func TestWebMembershipIsCurrentAndPaginated(t *testing.T) {
 }
 
 func TestWebIncompleteMembershipNeverGrantsAccess(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, first, second string
 		secondStatus        int
@@ -108,6 +112,8 @@ func TestWebIncompleteMembershipNeverGrantsAccess(t *testing.T) {
 }
 
 func TestWebUncertainRevocationStaysDeniedUntilConfirmedAdd(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	ctx := context.Background()
 	space := ManagedSpace{Space: webSpaceRef, Owner: webOwnerDID}
@@ -158,6 +164,8 @@ func TestWebUncertainRevocationStaysDeniedUntilConfirmedAdd(t *testing.T) {
 }
 
 func TestWebLocalCommitFailureCannotUnblockReader(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	ctx := context.Background()
 	_, err := app.store.DB.Exec(`CREATE TRIGGER reject_unblock BEFORE DELETE ON reader_denials BEGIN SELECT RAISE(ABORT,'storage failed'); END`)
@@ -180,6 +188,8 @@ func TestWebLocalCommitFailureCannotUnblockReader(t *testing.T) {
 }
 
 func TestWebOwnerMembershipCannotBeDemoted(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	api := webNativeClient(t, func(w http.ResponseWriter, r *http.Request) { t.Error("owner mutation reached the PDS") })
 	space := ManagedSpace{Space: webSpaceRef, Owner: webOwnerDID}
@@ -191,6 +201,8 @@ func TestWebOwnerMembershipCannotBeDemoted(t *testing.T) {
 }
 
 func TestArchivedActivitiesHideInactiveAndDeleted(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	ctx := context.Background()
 	space := ManagedSpace{Space: webSpaceRef, Owner: webOwnerDID}
@@ -226,6 +238,8 @@ func TestArchivedActivitiesHideInactiveAndDeleted(t *testing.T) {
 }
 
 func TestShowRouteRequiresSignInAndValidAddress(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	for _, tc := range []struct {
 		name, target string
@@ -245,6 +259,8 @@ func TestShowRouteRequiresSignInAndValidAddress(t *testing.T) {
 }
 
 func TestMemberHandleCache(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	ctx := context.Background()
 	if _, err := app.store.DB.Exec(`INSERT INTO member_handles(did,handle,updated_at) VALUES(?,?,?)`, webReaderDID, "alice.example", "now"); err != nil {
@@ -257,6 +273,8 @@ func TestMemberHandleCache(t *testing.T) {
 }
 
 func TestAddActivityRequiresSignIn(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	rec := httptest.NewRecorder()
 	app.showAddActivity(rec, httptest.NewRequest(http.MethodGet, "/add", nil))

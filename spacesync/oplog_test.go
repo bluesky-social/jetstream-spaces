@@ -55,6 +55,8 @@ func (s testSource) Close() error {
 }
 
 func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"incremental", "newer-final-value-repairs", "truncated-repair-keeps-head-and-receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
@@ -287,6 +289,8 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 }
 
 func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "recreated")
 	otherRef := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "untouched")
 	did := syntax.DID("did:web:writer.example")

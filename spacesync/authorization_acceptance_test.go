@@ -522,6 +522,8 @@ func waitAuthorizationState(t *testing.T, ctx context.Context, runtime *archive.
 }
 
 func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board", "org.unrelated.community")
@@ -584,6 +586,8 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceAppIsolation(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, client, allowed string
 		confidential          bool
@@ -615,6 +619,8 @@ func TestAuthorizationAcceptanceAppIsolation(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		failures []string
@@ -670,6 +676,8 @@ func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceInvalidProofsAndBroker(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name             string
 		invalid, short   int
@@ -702,6 +710,8 @@ func TestAuthorizationAcceptanceInvalidProofsAndBroker(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceProviderStopsAreIsolated(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -753,6 +763,8 @@ func TestAuthorizationAcceptanceProviderStopsAreIsolated(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceProviderRecovery(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
@@ -775,6 +787,8 @@ func TestAuthorizationAcceptanceProviderRecovery(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceCredentialRejectedAndInvalid(t *testing.T) {
+	t.Parallel()
+
 	for _, invalid := range []bool{false, true} {
 		t.Run(fmt.Sprintf("expired=%t", invalid), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -801,6 +815,8 @@ func TestAuthorizationAcceptanceCredentialRejectedAndInvalid(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceRevokedGrantExpiresWithoutPurging(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
@@ -842,6 +858,8 @@ func TestAuthorizationAcceptanceRevokedGrantExpiresWithoutPurging(t *testing.T) 
 }
 
 func TestAuthorizationAcceptanceOnlyCurrentAuthorityDeletes(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
@@ -906,6 +924,8 @@ func (f *authorizationFixture) assertRedacted(t *testing.T, status string) {
 }
 
 func TestAuthorizationAcceptanceTwoDeploymentsKeepPerSpaceAppIsolation(t *testing.T) {
+	t.Parallel()
+
 	for _, client := range []string{"https://one.example/client.json", "https://two.example/client.json"} {
 		t.Run(client, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -932,6 +952,8 @@ func TestAuthorizationAcceptanceTwoDeploymentsKeepPerSpaceAppIsolation(t *testin
 }
 
 func TestAuthorizationAcceptanceGrantExclusionsResetAfterStop(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
@@ -949,6 +971,8 @@ func TestAuthorizationAcceptanceGrantExclusionsResetAfterStop(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceAcquisitionRateBoundsBoot(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	types := make([]string, 6)
@@ -978,6 +1002,8 @@ func TestAuthorizationAcceptanceAcquisitionRateBoundsBoot(t *testing.T) {
 }
 
 func TestAuthorizationAcceptanceMalformedCredentialResponse(t *testing.T) {
+	t.Parallel()
+
 	for i, token := range []string{"", "not-a-jwt", "invalid\r\ncredential"} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

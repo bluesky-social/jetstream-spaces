@@ -13,6 +13,8 @@ import (
 )
 
 func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	live := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "live")

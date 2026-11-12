@@ -55,6 +55,8 @@ func defaultPolicyRequest(t *testing.T, manager *Manager, base *identity.BaseDir
 }
 
 func TestDefaultSourceIdentityLoopbackPolicy(t *testing.T) {
+	t.Parallel()
+
 	for _, plc := range []bool{false, true} {
 		name := "HTTP"
 		if plc {
@@ -82,10 +84,13 @@ func TestDefaultSourceIdentityLoopbackPolicy(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestDefaultSourceIdentityRejectsProxyAndRedirect(t *testing.T) {
 	// ProxyFromEnvironment caches process state. Isolate this regression so it
 	// still detects accidentally restoring an environment-proxy transport.
 	if os.Getenv("SPACE_SYNC_DEFAULT_IDENTITY_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestDefaultSourceIdentityRejectsProxyAndRedirect$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_DEFAULT_IDENTITY_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {

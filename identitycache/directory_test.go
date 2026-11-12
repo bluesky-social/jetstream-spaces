@@ -20,6 +20,8 @@ import (
 )
 
 func TestDefaultDirectoryRejectsLoopbackPLC(t *testing.T) {
+	t.Parallel()
+
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -36,9 +38,12 @@ func TestDefaultDirectoryRejectsLoopbackPLC(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestDefaultDirectoryRejectsProxyAndRedirect(t *testing.T) {
 	const helper = "SPACE_SYNC_IDENTITYCACHE_POLICY_TEST"
 	if os.Getenv(helper) != "1" {
+		t.Parallel()
+
 		command := exec.Command(os.Args[0], "-test.run=^TestDefaultDirectoryRejectsProxyAndRedirect$")
 		command.Env = append(os.Environ(), helper+"=1")
 		if output, err := command.CombinedOutput(); err != nil {
@@ -103,6 +108,8 @@ func TestDefaultDirectoryRejectsProxyAndRedirect(t *testing.T) {
 }
 
 func TestDefaultDirectoryDoesNotDialAdvertisedNameservers(t *testing.T) {
+	t.Parallel()
+
 	dns, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -182,6 +189,8 @@ func testIdentity(name string) *identity.Identity {
 }
 
 func TestIndependentBoundedLRUs(t *testing.T) {
+	t.Parallel()
+
 	ctx := t.Context()
 	a, b, c := testIdentity("a"), testIdentity("b"), testIdentity("c")
 	identities := map[syntax.DID]*identity.Identity{a.DID: a, b.DID: b, c.DID: c}
@@ -230,6 +239,8 @@ func TestIndependentBoundedLRUs(t *testing.T) {
 }
 
 func TestCapacityZeroIsUnlimited(t *testing.T) {
+	t.Parallel()
+
 	var calls int
 	inner := &directoryFuncs{did: func(_ context.Context, did syntax.DID) (*identity.Identity, error) {
 		calls++
@@ -249,6 +260,8 @@ func TestCapacityZeroIsUnlimited(t *testing.T) {
 }
 
 func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			a, b := testIdentity("a"), testIdentity("b")
@@ -306,6 +319,8 @@ func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
 }
 
 func TestShortLivedIdentityEntries(t *testing.T) {
+	t.Parallel()
+
 	cachedErr := errors.New("cached resolution failure")
 	for _, kind := range []string{"valid", "invalid handle", "error"} {
 		for _, stale := range []bool{false, true} {
@@ -343,6 +358,8 @@ func TestShortLivedIdentityEntries(t *testing.T) {
 }
 
 func TestHandleErrorTTL(t *testing.T) {
+	t.Parallel()
+
 	for _, stale := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
 			ident := testIdentity("a")
@@ -370,6 +387,8 @@ func TestHandleErrorTTL(t *testing.T) {
 }
 
 func TestLookupHandleRechecksCachedMapping(t *testing.T) {
+	t.Parallel()
+
 	for _, declaration := range []string{"other.example", ""} {
 		t.Run(declaration, func(t *testing.T) {
 			original := testIdentity("a")
@@ -456,6 +475,8 @@ func awaitError(t *testing.T, ctx context.Context, result <-chan error) error {
 }
 
 func TestCoalescedWaiterCanCancel(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -504,6 +525,8 @@ func TestCoalescedWaiterCanCancel(t *testing.T) {
 }
 
 func TestCoalescedUncacheableErrorsDeliveredDirectly(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 			t.Run(kind+"/"+cause.Error(), func(t *testing.T) {
@@ -553,6 +576,8 @@ func TestCoalescedUncacheableErrorsDeliveredDirectly(t *testing.T) {
 }
 
 func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -638,6 +663,8 @@ func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
 }
 
 func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	old, current := testIdentity("a"), testIdentity("a")
@@ -708,6 +735,8 @@ func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
 }
 
 func TestOldCompletionCannotDetachCurrentPendingLookup(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		kind      string
 		purgeKind string

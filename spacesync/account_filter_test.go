@@ -21,6 +21,8 @@ import (
 )
 
 func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const unrelated = "did:web:unrelated.example"
@@ -80,6 +82,8 @@ func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
 }
 
 func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{"authenticated-write-before-staging", "authenticated-write-in-flight", "inventory-first-snapshot-in-flight"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

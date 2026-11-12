@@ -102,6 +102,8 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 }
 
 func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", syntax.RecordKey(strings.Repeat("s", 512)))
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
@@ -218,6 +220,8 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 }
 
 func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a").String()
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b").String()
 	var requests atomic.Int32
@@ -261,6 +265,8 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 }
 
 func TestAccountPayloadKeepsInactiveReasonAndUpstreamEnvelope(t *testing.T) {
+	t.Parallel()
+
 	account := jetstream.Account{DID: "did:web:writer.example", Active: false, Status: "deactivated", Seq: 901, Time: "2026-10-08T00:00:00Z"}
 	payload, err := accountPayload(account)
 	if err != nil {
@@ -276,6 +282,8 @@ func TestAccountPayloadKeepsInactiveReasonAndUpstreamEnvelope(t *testing.T) {
 }
 
 func TestAccountDeletionRequiresFreshCurrentPDSEvidence(t *testing.T) {
+	t.Parallel()
+
 	did := syntax.DID("did:web:writer.example")
 	var status atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -317,6 +325,8 @@ func (d failedDIDDirectory) LookupDID(context.Context, syntax.DID) (*identity.Id
 }
 
 func TestDeletedSignalDistinguishesAbsentDIDFromResolutionFailure(t *testing.T) {
+	t.Parallel()
+
 	did := syntax.DID("did:web:deleted.example")
 	directory := identity.NewMockDirectory()
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: directory}}
@@ -332,6 +342,8 @@ func TestDeletedSignalDistinguishesAbsentDIDFromResolutionFailure(t *testing.T) 
 }
 
 func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
+	t.Parallel()
+
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(500) }))
 	defer server.Close()
@@ -381,6 +393,8 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 }
 
 func TestLocalStagingFailureIsNotAnUpstreamRetry(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()

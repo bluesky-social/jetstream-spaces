@@ -103,6 +103,8 @@ func projectionDeleteEvent(seq uint64, space, did, rkey string) jetstream.Event 
 }
 
 func TestProjectionStoresOwnerActivity(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -125,6 +127,8 @@ func TestProjectionStoresOwnerActivity(t *testing.T) {
 }
 
 func TestProjectionRejectsInvalidRecords(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -168,6 +172,8 @@ func TestProjectionRejectsInvalidRecords(t *testing.T) {
 }
 
 func TestProjectionIgnoresOtherWritersAndCollections(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -189,6 +195,8 @@ func TestProjectionIgnoresOtherWritersAndCollections(t *testing.T) {
 }
 
 func TestProjectionDeletesAndLifecycle(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -235,6 +243,8 @@ func TestProjectionDeletesAndLifecycle(t *testing.T) {
 }
 
 func TestArchivedActivitiesRejectsOtherWritersAndCollections(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	space := ManagedSpace{Space: projSpace, Owner: projOwner}
@@ -255,6 +265,8 @@ func TestArchivedActivitiesRejectsOtherWritersAndCollections(t *testing.T) {
 }
 
 func TestVisibleActivityRequiresActiveAuthor(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -274,6 +286,8 @@ func TestVisibleActivityRequiresActiveAuthor(t *testing.T) {
 }
 
 func TestRouteCacheRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	view := routeView{
@@ -298,6 +312,8 @@ func TestRouteCacheRoundTrip(t *testing.T) {
 }
 
 func TestProjectionRebuildPublishesOnlyVisibleOwners(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -364,6 +380,8 @@ func projectionCheerEvent(seq uint64, space, did, rkey, subject string, raw []by
 }
 
 func TestProjectionIndexesCheersAndRemovesThemWithActivity(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -399,6 +417,8 @@ func TestProjectionIndexesCheersAndRemovesThemWithActivity(t *testing.T) {
 }
 
 func TestProjectionRejectsInvalidCheers(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	routeCID := projectionRouteCID(t, []byte("route bytes"))
@@ -433,6 +453,8 @@ func TestProjectionRejectsInvalidCheers(t *testing.T) {
 }
 
 func TestProjectionRebuildPublishesCheers(t *testing.T) {
+	t.Parallel()
+
 	app := projectionTestApp(t)
 	ctx := context.Background()
 	for _, did := range []string{projOwner, projOther} {

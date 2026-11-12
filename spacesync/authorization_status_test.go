@@ -13,6 +13,8 @@ import (
 )
 
 func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
+	t.Parallel()
+
 	m := &Manager{catalogue: catalogue{spaces: make(map[syntax.SpaceRef]struct{})}, completed: make(map[syntax.SpaceRef]bool), errors: make(map[string]string), phase: "steady"}
 	var expected []string
 	for _, key := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {

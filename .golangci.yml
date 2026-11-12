@@ -2,6 +2,16 @@ version: "2"
 
 linters:
   default: standard
+  enable:
+    - paralleltest
+  settings:
+    paralleltest:
+      ignore-missing-subtests: true
+  exclusions:
+    rules:
+      - path: ^jetstream/
+        linters:
+          - paralleltest
 
 issues:
   max-issues-per-linter: 0

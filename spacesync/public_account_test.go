@@ -19,6 +19,8 @@ import (
 )
 
 func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const did = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
@@ -118,6 +120,8 @@ func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
 }
 
 func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:deleted.example")

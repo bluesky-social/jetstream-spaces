@@ -26,6 +26,8 @@ func dagCBORCID(t *testing.T, data []byte) cid.Cid {
 }
 
 func TestUploadRouteBlobVerifiesContent(t *testing.T) {
+	t.Parallel()
+
 	data := []byte("<gpx></gpx>")
 	blobCID := projectionRouteCID(t, data)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +73,8 @@ func TestUploadRouteBlobVerifiesContent(t *testing.T) {
 }
 
 func TestCreateActivityRecordShape(t *testing.T) {
+	t.Parallel()
+
 	owner := projOwner
 	space := ManagedSpace{Space: projSpace, Owner: owner}
 	blobCID := projectionRouteCID(t, []byte("route bytes"))
@@ -127,6 +131,8 @@ func TestCreateActivityRecordShape(t *testing.T) {
 }
 
 func TestRouteBounds(t *testing.T) {
+	t.Parallel()
+
 	points := []latLng{{Lat: 10, Lng: -5}, {Lat: -2, Lng: 8}, {Lat: 4, Lng: 1}}
 	bounds := routeBounds(points)
 	if bounds[0] != (latLng{Lat: -2, Lng: -5}) || bounds[1] != (latLng{Lat: 10, Lng: 8}) {

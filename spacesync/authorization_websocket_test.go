@@ -14,6 +14,8 @@ import (
 )
 
 func TestAuthorizationSourceOverAppWebSocket(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ready := make(chan struct{}, 1)
@@ -69,6 +71,8 @@ func (f testAppCallFunc) Call(ctx context.Context, method string, params, result
 }
 
 func TestAuthorizationSourceRejectsInvalidExclusionsBeforeCallingApp(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "exclusions")
 	for _, ids := range [][]string{make([]string, 9), {string(make([]byte, 257))}, {string([]byte{0xff})}} {
 		source := NewAuthorizationSource(testAppCallFunc(func(context.Context, string, any, any) error {

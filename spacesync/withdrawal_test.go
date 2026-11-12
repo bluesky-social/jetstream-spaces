@@ -33,6 +33,8 @@ import (
 // Notifications use genuine authority signatures; snapshots, admission, restart,
 // canonical scope events, segment rewrites and source-state purge are production.
 func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"overlapping-callback", "missing-receipt-recovery", "missing-payload-recovery", "late-callback"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -366,6 +368,8 @@ func assertWithdrawalPhysicalPurge(t *testing.T, dir string, deleted, retained s
 }
 
 func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "reselected")

@@ -24,6 +24,8 @@ import (
 )
 
 func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"wrong-previous-cid", "create-over-existing", "revision-regression", "value-cid-mismatch", "missing-terminal", "bad-mac", "missing-mac", "wrong-terminal-digest", "terminal-before-operation", "nonterminal-head", "cursor-cycle"} {
 		t.Run(failure, func(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "integrity")

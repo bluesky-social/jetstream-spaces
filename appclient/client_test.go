@@ -64,6 +64,8 @@ func assertCode(t *testing.T, err error, code string) {
 	}
 }
 func TestConfig(t *testing.T) {
+	t.Parallel()
+
 	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1"} {
 		if _, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}}); err != nil {
 			t.Fatal(err)
@@ -86,6 +88,8 @@ func TestConfig(t *testing.T) {
 	}
 }
 func TestDisconnectedHintAndUnknownMethod(t *testing.T) {
+	t.Parallel()
+
 	s := server(t, &memoryBackend{})
 	assertCode(t, s.NotifySpaceAvailable(context.Background(), refA), "Unavailable")
 	_, err := invoke(s, "unknown", `{}`)

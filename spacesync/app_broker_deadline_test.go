@@ -9,6 +9,8 @@ import (
 )
 
 func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -42,6 +44,8 @@ func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
 }
 
 func TestAppBrokerReceiverCancelsHandlerAtRequestDeadline(t *testing.T) {
+	t.Parallel()
+
 	canceled := make(chan error, 1)
 	_, server := appBrokerTestNew(t, func(ctx context.Context, _ string, _ json.RawMessage, _ func(any) error) error {
 		<-ctx.Done()
@@ -63,6 +67,8 @@ func TestAppBrokerReceiverCancelsHandlerAtRequestDeadline(t *testing.T) {
 }
 
 func TestAppBrokerResponseCallbackCannotOutliveHandler(t *testing.T) {
+	t.Parallel()
+
 	callbacks := make(chan func(any) error, 1)
 	_, server := appBrokerTestNew(t, func(_ context.Context, _ string, _ json.RawMessage, respond func(any) error) error {
 		callbacks <- respond

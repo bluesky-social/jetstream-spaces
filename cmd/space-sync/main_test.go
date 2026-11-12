@@ -172,8 +172,11 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_IDENTITY_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityRejectsEnvironmentProxyRedirect$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -299,6 +302,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Clears a process-wide environment variable.
 func TestCLIBrokerSecretRequired(t *testing.T) {
 	const message = "--broker-token-file (SPACE_SYNC_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
 	t.Setenv("SPACE_SYNC_BROKER_TOKEN_FILE", "")
@@ -315,6 +319,8 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 }
 
 func TestCLIRejectsPublicPrivateListener(t *testing.T) {
+	t.Parallel()
+
 	for _, address := range []string{"0.0.0.0:3002", ":3002", "8.8.8.8:3002"} {
 		err := newApp().Run(context.Background(), []string{"space-sync", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
 		if err == nil || !strings.Contains(err.Error(), "invalid --listen") {
@@ -323,8 +329,11 @@ func TestCLIRejectsPublicPrivateListener(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -350,6 +359,7 @@ func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Clears a process-wide environment variable.
 func TestCLIRequiresValidPublicOrigin(t *testing.T) {
 	t.Setenv("SPACE_SYNC_PUBLIC_ORIGIN", "")
 	for _, origin := range []string{"", "http://sync.example.com", "https://sync.example.com:8443", "https://sync.example.com/path"} {

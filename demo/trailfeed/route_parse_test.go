@@ -20,6 +20,8 @@ func testNowTime(t *testing.T) time.Time {
 }
 
 func TestParseGPXTrack(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
   <trk><name>Ridge</name><trkseg>
@@ -50,6 +52,8 @@ func TestParseGPXTrack(t *testing.T) {
 }
 
 func TestParseGPXSegmentsDoNotAddGapDistance(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<gpx><trk>
     <trkseg><trkpt lat="0" lon="0"/><trkpt lat="0.001" lon="0"/></trkseg>
     <trkseg><trkpt lat="40" lon="40"/><trkpt lat="40.001" lon="40"/></trkseg>
@@ -67,6 +71,8 @@ func TestParseGPXSegmentsDoNotAddGapDistance(t *testing.T) {
 }
 
 func TestParseGPXWithoutTimesUsesUploadTime(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<gpx><trk><trkseg>
     <trkpt lat="10" lon="20"></trkpt>
     <trkpt lat="10.001" lon="20"></trkpt>
@@ -84,6 +90,8 @@ func TestParseGPXWithoutTimesUsesUploadTime(t *testing.T) {
 }
 
 func TestParseTCXWithLapTotals(t *testing.T) {
+	t.Parallel()
+
 	tcx := `<?xml version="1.0"?>
 <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
   <Activities><Activity Sport="Running">
@@ -112,6 +120,8 @@ func TestParseTCXWithLapTotals(t *testing.T) {
 }
 
 func TestParseTCXIndoorActivityHasNoMap(t *testing.T) {
+	t.Parallel()
+
 	tcx := `<TrainingCenterDatabase><Activities><Activity><Id>2026-10-30T07:30:00Z</Id>
     <Lap><TotalTimeSeconds>600</TotalTimeSeconds><DistanceMeters>2000</DistanceMeters><Track></Track></Lap>
   </Activity></Activities></TrainingCenterDatabase>`
@@ -125,6 +135,8 @@ func TestParseTCXIndoorActivityHasNoMap(t *testing.T) {
 }
 
 func TestParseFITRecordsAndCompressedTimestamp(t *testing.T) {
+	t.Parallel()
+
 	data := fitTestFile(t)
 	summary, err := parseRouteFile(data, testNowTime(t))
 	if err != nil {
@@ -142,6 +154,8 @@ func TestParseFITRecordsAndCompressedTimestamp(t *testing.T) {
 }
 
 func TestParseFITIndoorSessionTotals(t *testing.T) {
+	t.Parallel()
+
 	data := fitTestIndoorFile(t)
 	summary, err := parseRouteFile(data, testNowTime(t))
 	if err != nil {
@@ -156,6 +170,8 @@ func TestParseFITIndoorSessionTotals(t *testing.T) {
 }
 
 func TestParseRouteRejectsMalformedFiles(t *testing.T) {
+	t.Parallel()
+
 	now := testNowTime(t)
 	for name, data := range map[string][]byte{
 		"empty":         {},
@@ -173,6 +189,8 @@ func TestParseRouteRejectsMalformedFiles(t *testing.T) {
 }
 
 func TestSimplifyPositionsKeepsEndpoints(t *testing.T) {
+	t.Parallel()
+
 	points := make([]latLng, 5000)
 	for i := range points {
 		points[i] = latLng{Lat: float64(i) / 1000, Lng: -122 + float64(i)/10000}
@@ -187,6 +205,8 @@ func TestSimplifyPositionsKeepsEndpoints(t *testing.T) {
 }
 
 func TestSimplifySegmentsPreservesBreaks(t *testing.T) {
+	t.Parallel()
+
 	points := make([]latLng, 0, 3000)
 	for segment := 0; segment < 3; segment++ {
 		for i := 0; i < 1000; i++ {
@@ -212,6 +232,8 @@ func TestSimplifySegmentsPreservesBreaks(t *testing.T) {
 }
 
 func TestLatin1Reader(t *testing.T) {
+	t.Parallel()
+
 	reader, err := xmlCharsetReader("ISO-8859-1", strings.NewReader("caf\xe9"))
 	if err != nil {
 		t.Fatal(err)

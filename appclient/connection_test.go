@@ -16,6 +16,8 @@ import (
 )
 
 func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	connected := make(chan *appwire.Peer, 1)
@@ -108,6 +110,8 @@ func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
 }
 
 func TestCatalogueSnapshotsDoNotSurviveReconnectOrShutdown(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	connected := make(chan *appwire.Peer, 2)

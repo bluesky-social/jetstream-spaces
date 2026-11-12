@@ -20,6 +20,8 @@ import (
 )
 
 func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:fresh-disconnect.example")
@@ -115,6 +117,8 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 }
 
 func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:quiet.example")

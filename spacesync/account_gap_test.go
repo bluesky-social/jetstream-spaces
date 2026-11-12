@@ -48,6 +48,8 @@ func accountFixtureRecord(t *testing.T, did string) segment.Event {
 }
 
 func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	deleted := syntax.DID("did:web:deleted.example")

@@ -47,6 +47,8 @@ func catalogueRetained(s *Client) bool {
 }
 
 func TestCatalogueSnapshotPagination(t *testing.T) {
+	t.Parallel()
+
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refB, refA}}
 	s := server(t, backend)
 	defer s.catalogue.clear()
@@ -80,6 +82,8 @@ func TestCatalogueSnapshotPagination(t *testing.T) {
 }
 
 func TestCatalogueNewTraversalRetiresCursor(t *testing.T) {
+	t.Parallel()
+
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB}}
 	s := server(t, backend)
 	defer s.catalogue.clear()
@@ -97,6 +101,8 @@ func TestCatalogueNewTraversalRetiresCursor(t *testing.T) {
 }
 
 func TestCatalogueSnapshotExpiresAfterIdleTimeout(t *testing.T) {
+	t.Parallel()
+
 	synctest.Test(t, func(t *testing.T) {
 		refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
 		backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}}
@@ -132,6 +138,8 @@ func TestCatalogueSnapshotExpiresAfterIdleTimeout(t *testing.T) {
 }
 
 func TestCatalogueContinuationAdmissionRenewsExpiry(t *testing.T) {
+	t.Parallel()
+
 	synctest.Test(t, func(t *testing.T) {
 		refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
 		s := server(t, &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}})
@@ -166,6 +174,8 @@ func TestCatalogueContinuationAdmissionRenewsExpiry(t *testing.T) {
 }
 
 func TestCatalogueResponseFailureRetiresSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for _, continuation := range []bool{false, true} {
 		t.Run(map[bool]string{false: "first-page", true: "continuation"}[continuation], func(t *testing.T) {
 			refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
@@ -190,6 +200,8 @@ func TestCatalogueResponseFailureRetiresSnapshot(t *testing.T) {
 }
 
 func TestCatalogueNextPageCanArriveBeforeResponseReturns(t *testing.T) {
+	t.Parallel()
+
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB}}
 	s := server(t, backend)
 	defer s.catalogue.clear()
@@ -213,6 +225,8 @@ func TestCatalogueNextPageCanArriveBeforeResponseReturns(t *testing.T) {
 }
 
 func TestCatalogueFailedResponseDoesNotRetireReplacement(t *testing.T) {
+	t.Parallel()
+
 	s := server(t, &memoryBackend{spaces: []syntax.SpaceRef{refA, refB}})
 	defer s.catalogue.clear()
 	var replacement cataloguePage
@@ -231,6 +245,8 @@ func TestCatalogueFailedResponseDoesNotRetireReplacement(t *testing.T) {
 }
 
 func TestCatalogueFailedResponseDoesNotRetireLaterPage(t *testing.T) {
+	t.Parallel()
+
 	refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}}
 	s := server(t, backend)
@@ -256,6 +272,8 @@ func TestCatalogueFailedResponseDoesNotRetireLaterPage(t *testing.T) {
 }
 
 func TestCatalogueConcurrentLoadsAreBounded(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	release := make(chan struct{})
 	backend := &memoryBackend{list: func(context.Context) ([]syntax.SpaceRef, error) {
@@ -281,6 +299,8 @@ func TestCatalogueConcurrentLoadsAreBounded(t *testing.T) {
 }
 
 func TestCatalogueCanceledLoadDoesNotRetainSnapshot(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	backend := &memoryBackend{list: func(context.Context) ([]syntax.SpaceRef, error) {
@@ -300,6 +320,8 @@ func TestCatalogueCanceledLoadDoesNotRetainSnapshot(t *testing.T) {
 }
 
 func TestCatalogueValidation(t *testing.T) {
+	t.Parallel()
+
 	backend := &memoryBackend{}
 	s := server(t, backend)
 	for _, params := range []string{`null`, `[]`, `{} {}`, `{"limit":0}`, `{"limit":1001}`, `{"limit":1.5}`, `{"limit":"1"}`, `{"limit":null}`, `{"cursor":null}`, `{"cursor":""}`, `{"cursor":"invalid"}`, `{"unknown":true}`} {

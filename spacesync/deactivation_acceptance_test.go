@@ -24,6 +24,8 @@ import (
 // standard replay paths are real. The two authors share a block so hiding A
 // cannot be implemented by making B's segment unavailable.
 func TestAccountDeactivationHidesConsumerBytesReversiblyAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	a := accountFixtureRecord(t, "did:web:deactivated.example")

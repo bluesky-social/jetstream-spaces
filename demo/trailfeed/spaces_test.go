@@ -12,6 +12,8 @@ import (
 )
 
 func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	app.cfg.SpaceType = "com.example.trailfeed"
 	app.cfg.ActivityCollection = "com.example.trailactivity"
@@ -85,6 +87,8 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 }
 
 func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
+	t.Parallel()
+
 	app := webTestApp(t)
 	app.cfg.SpaceType = "com.example.trailfeed"
 	app.cfg.ActivityCollection = "com.example.trailactivity"

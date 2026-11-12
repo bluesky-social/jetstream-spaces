@@ -85,6 +85,8 @@ func assertMigrationReplay(t *testing.T, ctx context.Context, host string, want 
 }
 
 func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "migration")
@@ -132,6 +134,8 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 }
 
 func TestRepoHeadMigrationRejectsMalformedJSONWithoutPurgingOrAdvancing(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "invalid-migration")
