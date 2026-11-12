@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/bluesky-social/space-sync/jetstream/internal/subscribe"
 	"github.com/bluesky-social/space-sync/jetstream/internal/xrpcapi"
@@ -65,7 +66,7 @@ func TestServingPurgeFailureStaysClosedUntilExplicitCompletion(t *testing.T) {
 	err = gate.BeginPurge(ctx)
 	require.True(t, errors.Is(err, context.Canceled))
 	require.False(t, gate.Ready(), "failed drain is not evidence that copied payloads are safe to serve")
-	response, err := http.Get(server.URL + "/another-artifact")
+	response, err := testhttp.Client(t).Get(server.URL + "/another-artifact")
 	require.NoError(t, err)
 	_ = response.Body.Close()
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)

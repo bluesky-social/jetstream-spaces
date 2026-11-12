@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -31,7 +32,7 @@ func doGetWith(t *testing.T, url string, customize func(*http.Request)) *http.Re
 	if customize != nil {
 		customize(req)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	return resp
 }
@@ -48,7 +49,7 @@ func doHeadWith(t *testing.T, url string, customize func(*http.Request)) *http.R
 	if customize != nil {
 		customize(req)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	return resp
 }
@@ -60,7 +61,7 @@ func doPostJSON(t *testing.T, url string, body any) *http.Response {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(b))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	return resp
 }

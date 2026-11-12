@@ -17,6 +17,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -252,7 +253,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	})
 	assertClosed := func() {
 		t.Helper()
-		response, err := http.Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
+		response, err := testhttp.Client(t).Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
 		if err != nil {
 			t.Fatal(err)
 		}

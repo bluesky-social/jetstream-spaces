@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,7 +46,7 @@ func get(t *testing.T, url string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	return resp
 }
@@ -116,7 +117,7 @@ func TestGetZstdDictionary_ConditionalGet(t *testing.T) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+dictNSID, nil)
 	require.NoError(t, err)
 	req.Header.Set("If-None-Match", `"zstd-dict-7"`)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNotModified, resp.StatusCode,

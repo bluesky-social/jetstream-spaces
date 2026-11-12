@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -644,7 +645,7 @@ func TestPlanSnapshot_InvalidJSON(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+planURLPath, bytes.NewBufferString(`{`))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)

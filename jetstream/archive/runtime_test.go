@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
@@ -367,7 +368,7 @@ func TestSourceStartRunsAfterListenerIsServing(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		response, err := http.DefaultClient.Do(request)
+		response, err := testhttp.Client(t).Do(request)
 		if err != nil {
 			return err
 		}
@@ -542,7 +543,7 @@ func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 	require.NoError(t, err)
-	response, err := http.DefaultClient.Do(req)
+	response, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
@@ -687,7 +688,7 @@ func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testi
 				require.True(t, found, "deletion intent is already synced, not merely queued")
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 				require.NoError(t, err)
-				response, err := http.DefaultClient.Do(req)
+				response, err := testhttp.Client(t).Do(req)
 				require.NoError(t, err)
 				require.NoError(t, response.Body.Close())
 				require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
@@ -796,7 +797,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 	get := func(path string) *http.Response {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+path, nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		return resp
 	}
@@ -810,7 +811,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 		}
 		req, err := http.NewRequestWithContext(t.Context(), verb, base+endpoint.Public.Path(method), nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode, req.URL.Path)
 		require.NoError(t, resp.Body.Close())
@@ -829,7 +830,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 	for _, ns := range []string{"network.bsky.jetstream", "network.bsky.jetstream.spaces"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/xrpc/"+ns+".importTimestamps", nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode)
 		require.NoError(t, resp.Body.Close())

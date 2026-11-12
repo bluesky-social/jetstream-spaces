@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/jcalabro/atmos/api/comatproto"
@@ -38,7 +39,7 @@ func TestDeactivationProjectionDeletionAndConditionalDownloads(t *testing.T) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.getSegment?protocolVersion=2&name="+url.QueryEscape(name), nil)
 		require.NoError(t, err)
 		req.Header = headers
-		response, err := http.DefaultClient.Do(req)
+		response, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		defer func() { _ = response.Body.Close() }()
 		require.Equal(t, http.StatusOK, response.StatusCode, "stale full-view validators must not select a 304 or an old Range generation")
