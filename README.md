@@ -73,10 +73,11 @@ go test -race ./...
 
 The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `golangci-lint run --timeout 5m ./...` and `actionlint` before pushing.
 
+The service schemas and their shared definitions live in [`lexicons`](lexicons).
 Regenerate the status binding from the repository root with the pinned Indigo generator:
 
 ```sh
-go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons
+go run github.com/bluesky-social/indigo/cmd/lexgen@v0.0.0-20261026183537-803adb37d550 --modern --build-file cmd/lexgen/spacesync.json lexicons/network/bsky/jetstream/spaces/getStatus.json
 ```
 
 The archive engine and Go client live in [`jetstream`](jetstream), within this Go module. Its README records the source revision, attribution, and retained scope. The root test command includes these packages.

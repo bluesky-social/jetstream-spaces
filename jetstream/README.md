@@ -43,6 +43,7 @@ Run all tests from the repository root:
 go test -race ./...
 ```
 
+The service schemas and shared event definitions live in the root [`lexicons`](../lexicons) directory.
 Regenerate the retained API bindings from the repository root:
 
 ```sh
