@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
 	"github.com/bluesky-social/space-sync/jetstream/internal/version"
 	"github.com/stretchr/testify/require"
@@ -85,7 +86,7 @@ func TestDebugHandler_Readyz(t *testing.T) {
 
 	// Without a Run() call, the server has not flipped ready, so /readyz
 	// should report 503.
-	resp, err := doGet(t.Context(), base+"/readyz")
+	resp, err := doGet(t, t.Context(), base+"/readyz")
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
@@ -100,7 +101,7 @@ func TestDebugHandler_Pprof(t *testing.T) {
 	t.Parallel()
 	base := mountDebug(t, newServer(t))
 
-	resp, err := doGet(t.Context(), base+"/debug/pprof/")
+	resp, err := doGet(t, t.Context(), base+"/debug/pprof/")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -145,7 +146,7 @@ func TestPublicHandler_XRPCHealth(t *testing.T) {
 	srv.RegisterPublicRoute("/xrpc/", http.NotFoundHandler())
 	base := mountPublic(t, srv)
 
-	resp, err := doGet(t.Context(), base+"/xrpc/_health")
+	resp, err := doGet(t, t.Context(), base+"/xrpc/_health")
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -169,7 +170,7 @@ func TestServer_MetricsCaptureNon200StatusCodes(t *testing.T) {
 	debugURL := mountDebug(t, srv)
 
 	// An unregistered path is a 404.
-	resp, err := doGet(t.Context(), publicURL+"/no-such-path")
+	resp, err := doGet(t, t.Context(), publicURL+"/no-such-path")
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -206,7 +207,7 @@ func TestServer_LifecycleAndGracefulShutdown(t *testing.T) {
 		if addr == "" {
 			return false
 		}
-		resp, err := doGet(t.Context(), "http://"+addr+"/readyz")
+		resp, err := doGet(t, t.Context(), "http://"+addr+"/readyz")
 		if err != nil {
 			return false
 		}
@@ -242,7 +243,7 @@ func TestServer_DebugListenerDisabledWhenUnset(t *testing.T) {
 		if addr == "" {
 			return false
 		}
-		resp, err := doGet(t.Context(), "http://"+addr+"/xrpc/_health")
+		resp, err := doGet(t, t.Context(), "http://"+addr+"/xrpc/_health")
 		if err != nil {
 			return false
 		}
@@ -296,7 +297,7 @@ func TestServer_ShutdownClosesUnstartedConnectionsAndDrainsActiveRequests(t *tes
 
 	requestDone := make(chan error, 1)
 	go func() {
-		resp, err := doGet(t.Context(), "http://"+srv.PublicAddr()+"/active")
+		resp, err := doGet(t, t.Context(), "http://"+srv.PublicAddr()+"/active")
 		if err == nil {
 			defer func() { _ = resp.Body.Close() }()
 			body, readErr := io.ReadAll(resp.Body)
@@ -476,12 +477,12 @@ func TestServer_InjectedListeners(t *testing.T) {
 // doGet issues an HTTP GET that respects ctx. Required by the linter and a
 // genuine improvement: a hung server fails tests fast instead of blocking
 // until the package timeout.
-func doGet(ctx context.Context, url string) (*http.Response, error) {
+func doGet(t *testing.T, ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	return http.DefaultClient.Do(req)
+	return testhttp.Client(t).Do(req)
 }
 
 // mustGet GETs url under a 5s deadline, asserts a 200 status, and returns
@@ -492,7 +493,7 @@ func mustGet(t *testing.T, url string) string {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	resp, err := doGet(ctx, url)
+	resp, err := doGet(t, ctx, url)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 
@@ -507,7 +508,7 @@ func TestPublicHandler_StatusUnwired(t *testing.T) {
 	t.Parallel()
 	base := mountPublic(t, newServer(t))
 
-	resp, err := doGet(t.Context(), base+"/status")
+	resp, err := doGet(t, t.Context(), base+"/status")
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -540,7 +541,7 @@ func TestRegisterPublicRoute(t *testing.T) {
 	}
 	require.NotEmpty(t, srv.PublicAddr())
 
-	resp, err := doGet(ctx, "http://"+srv.PublicAddr()+"/custom")
+	resp, err := doGet(t, ctx, "http://"+srv.PublicAddr()+"/custom")
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)

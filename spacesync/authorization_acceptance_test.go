@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net"
@@ -482,7 +483,7 @@ func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Run
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.DefaultClient.Do(req)
+	response, err := testhttp.Client(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/coder/websocket"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
@@ -145,7 +146,7 @@ func TestHandlerV2_RejectsLegacyZstdOptIns(t *testing.T) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
 	req.Header.Set("Socket-Encoding", "zstd")
-	hresp, err := http.DefaultClient.Do(req)
+	hresp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = hresp.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, hresp.StatusCode)

@@ -19,7 +19,9 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
@@ -113,6 +115,63 @@ func runUntil(t *testing.T, args []string, reached <-chan struct{}) {
 	}
 }
 
+func runUntilIdentityFailure(t *testing.T, args []string) {
+	t.Helper()
+	var address string
+	for i, arg := range args {
+		if arg == "--listen" {
+			address = args[i+1]
+		}
+	}
+	if address == "" {
+		t.Fatal("identity fixture has no private listener")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = newApp().Run(ctx, args)
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			t.Error(runErr)
+		}
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := testhttp.Client(t).Do(request)
+		if err == nil {
+			var status spacesyncapi.JetstreamSpacesGetStatus_Output
+			decodeErr := json.NewDecoder(response.Body).Decode(&status)
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK && decodeErr == nil {
+				for _, source := range status.Sources {
+					// This state follows a completed credential exchange attempt,
+					// so proxy and redirect assertions cannot run before the lookup.
+					if source.Authorization != nil && *source.Authorization == "authorityUnavailable" {
+						return
+					}
+				}
+			}
+		}
+		select {
+		case <-done:
+			t.Fatalf("daemon stopped before identity resolution failed: %v", runErr)
+		case <-ctx.Done():
+			t.Fatal("identity resolution failure was not reached")
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_IDENTITY_PROXY_TEST") != "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityRejectsEnvironmentProxyRedirect$")
@@ -141,19 +200,15 @@ func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 	for _, name := range []string{"NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
 		t.Setenv(name, "")
 	}
-	// A short observation window also lets an unsafe redirect contact its target.
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	err := newApp().Run(ctx, identityCLIArgs(t, plc.URL, true, &providerCalls))
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal(err)
-	}
+	runUntilIdentityFailure(t, identityCLIArgs(t, plc.URL, true, &providerCalls))
 	if originHits.Load() == 0 || providerCalls.Load() == 0 || proxyHits.Load() != 0 || privateHits.Load() != 0 {
 		t.Fatalf("identity transport: origin=%d provider=%d proxy=%d private=%d", originHits.Load(), providerCalls.Load(), proxyHits.Load(), privateHits.Load())
 	}
 }
 
 func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
+	t.Parallel()
+
 	const did = "did:plc:abcdefghijklmnopqrstuvwx"
 	var plcHits, authorityHits, providerCalls atomic.Int32
 	reached := make(chan struct{}, 1)
@@ -197,7 +252,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		}()
 		for {
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
-			response, err := http.DefaultClient.Do(req)
+			response, err := testhttp.Client(t).Do(req)
 			known := false
 			if err == nil {
 				var status struct {
@@ -229,7 +284,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+notificationAddress+"/xrpc/"+method.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
-		response, err := http.DefaultClient.Do(req)
+		response, err := testhttp.Client(t).Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,12 +344,7 @@ func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	for _, name := range []string{"NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
 		t.Setenv(name, "")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	err := newApp().Run(ctx, identityCLIArgs(t, "https://10.255.255.1:54321", true, &providerCalls))
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal(err)
-	}
+	runUntilIdentityFailure(t, identityCLIArgs(t, "https://10.255.255.1:54321", true, &providerCalls))
 	if providerCalls.Load() == 0 || proxyHits.Load() != 0 {
 		t.Fatalf("identity used environment proxy or did not reach resolution: provider=%d proxy=%d", providerCalls.Load(), proxyHits.Load())
 	}

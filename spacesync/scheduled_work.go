@@ -39,7 +39,9 @@ func (m *Manager) finishSpace(ctx context.Context, ref syntax.SpaceRef, w *worke
 
 func (m *Manager) enqueueHint(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, cat catalogue) error {
 	if _, present := cat.spaces[ref]; !present {
-		return sourceFailure(errors.New("hinted space is not in the app catalogue"))
+		// Hints only reduce latency. Retire an absent ref after a complete
+		// catalogue fetch; regular reconciliation discovers it if added later.
+		return nil
 	}
 	w := m.ensureWorker(ref)
 	if w == nil {

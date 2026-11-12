@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
@@ -360,6 +361,8 @@ func TestAccountDeletionPurgesEveryPrivateNamespaceButNotOtherAuthors(t *testing
 }
 
 func TestSourceStartRunsAfterListenerIsServing(t *testing.T) {
+	t.Parallel()
+
 	u := &runtimeUpstream{sinks: make(chan *Sink, 1)}
 	var r *Runtime
 	u.start = func(ctx context.Context, state *State) error {
@@ -367,7 +370,7 @@ func TestSourceStartRunsAfterListenerIsServing(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		response, err := http.DefaultClient.Do(request)
+		response, err := testhttp.Client(t).Do(request)
 		if err != nil {
 			return err
 		}
@@ -521,6 +524,8 @@ func TestPersistedMergingResumesJournalFenceWithoutRebootstrapping(t *testing.T)
 }
 
 func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	u := &runtimeUpstream{bootstrap: func(ctx context.Context, s *Sink) error {
 		_, err := s.Apply(ctx, testRows(testRecord("space:a", "did:plc:a", 1), testRecord("space:b", "did:plc:a", 2), testRecord("space:c", "did:plc:b", 3)), nil)
@@ -542,7 +547,7 @@ func TestAcceptedDeletionJournalClosesServingUntilEveryMarkerPurges(t *testing.T
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 	require.NoError(t, err)
-	response, err := http.DefaultClient.Do(req)
+	response, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
@@ -614,6 +619,8 @@ func TestAcceptedAccountFlagGatesWithoutInventingAccountEvent(t *testing.T) {
 }
 
 func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testing.T) {
+	t.Parallel()
+
 	for _, scope := range []string{"space", "account"} {
 		for _, resume := range []string{"row", "eof"} {
 			t.Run(scope+"/"+resume, func(t *testing.T) {
@@ -687,7 +694,7 @@ func TestReceiptAdmissionInterruptsStreamWithoutPoisoningCanonicalPurge(t *testi
 				require.True(t, found, "deletion intent is already synced, not merely queued")
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+r.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
 				require.NoError(t, err)
-				response, err := http.DefaultClient.Do(req)
+				response, err := testhttp.Client(t).Do(req)
 				require.NoError(t, err)
 				require.NoError(t, response.Body.Close())
 				require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
@@ -796,7 +803,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 	get := func(path string) *http.Response {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+path, nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		return resp
 	}
@@ -810,7 +817,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 		}
 		req, err := http.NewRequestWithContext(t.Context(), verb, base+endpoint.Public.Path(method), nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode, req.URL.Path)
 		require.NoError(t, resp.Body.Close())
@@ -829,7 +836,7 @@ func TestSpacesRuntimeRouteFamily(t *testing.T) {
 	for _, ns := range []string{"network.bsky.jetstream", "network.bsky.jetstream.spaces"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/xrpc/"+ns+".importTimestamps", nil)
 		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.Client(t).Do(req)
 		require.NoError(t, err)
 		require.Contains(t, []int{http.StatusNotFound, http.StatusNotImplemented}, resp.StatusCode)
 		require.NoError(t, resp.Body.Close())

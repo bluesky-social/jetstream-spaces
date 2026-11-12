@@ -28,6 +28,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/semaphore"
 )
 
 type Options struct {
@@ -70,10 +71,15 @@ type Options struct {
 }
 
 type Manager struct {
-	broker                          *appBroker
-	notification                    notificationIdentity
-	opts                            Options
-	mu                              sync.Mutex
+	broker       *appBroker
+	notification notificationIdentity
+	opts         Options
+	mu           sync.Mutex
+	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
+	// Catalogue requests and enrollment never hold it.
+	// A single semaphore slot lets waiters stop when their context ends.
+	hintMu                          *semaphore.Weighted
+	nextHintGeneration              uint64 // guarded by hintMu
 	log                             sourceLogger
 	admission                       sync.Mutex
 	accountStages                   map[syntax.DID]int // guarded by admission
@@ -109,7 +115,7 @@ type Manager struct {
 	statusCountsValid               bool
 	errors                          map[string]string
 	completed                       map[syntax.SpaceRef]bool
-	pendingHints                    map[syntax.SpaceRef]bool
+	pendingHints                    map[syntax.SpaceRef]uint64 // guarded by mu
 	retryAt                         map[repoID]time.Time
 	globalError                     string
 	backgroundError                 error
@@ -186,7 +192,8 @@ func New(opts Options) (*Manager, error) {
 	if opts.FullInventoryInterval <= 0 {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
-	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]bool), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m.hintMu = semaphore.NewWeighted(1)
 	m.broker = broker
 	m.notification = notification
 	if broker != nil {
@@ -422,15 +429,9 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if err := m.loadAccountCursors(); err != nil {
 		return err
 	}
-	hints, err := state.Scan([]byte("source/hint/"))
-	if err != nil {
+	if err := m.restoreHints(m.ctx); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	for _, hint := range hints {
-		m.pendingHints[syntax.SpaceRef(string(hint.Value))] = true
-	}
-	m.mu.Unlock()
 	m.wg.Go(func() { m.consumeAccounts(m.ctx) })
 	// One heap and a fixed pool maintain registration leases for all spaces.
 	m.startScheduler()

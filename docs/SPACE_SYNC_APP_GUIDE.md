@@ -59,6 +59,16 @@ Return `ErrSpaceNotManaged`, `ErrNoEligibleGrant`, `ErrInsufficientScope`, or `E
 
 After committing a new space to the catalogue, call `appClient.NotifySpaceAvailable(ctx, space)`. This sends a hint over the current connection, or returns `Unavailable` when disconnected. A failed hint does not undo the catalogue commit: periodic reconciliation lets the daemon discover it later.
 
+`NotifySpaceAvailable` makes one submission attempt. The package reconnects its control connection, but it does not queue or retry failed hints. Apps own the retry policy. Inspect submission errors as `*protocol.Error`, rather than the backend sentinel `appclient.ErrUnavailable`.
+
+If the daemon or connection reaches capacity, retry `protocol.CodeUnavailable` with exponential backoff and jitter. Backoff increases the delay after each failure. Jitter adds random variation to spread concurrent retries. Use one total deadline for calls and waits, and limit concurrent submissions. Stop on cancellation or permanent errors. If one attempt times out while the total budget remains active, submitting the same space again is safe.
+
+Release authorization and membership guards before hint submission and retry waits. Keep the committed catalogue entry if submission fails or the budget expires. Report the failure locally and let periodic reconciliation recover discovery. Do not repeat space creation or replay authorization proofs as part of a hint retry. A successful hint response confirms durable acceptance, but synchronization can still be incomplete.
+
+Trailfeed's [hint helper](../demo/trailfeed/sync_hints.go) retries for at most three seconds, including calls and waits. It releases its policy guard first. Signup and manual space creation can take up to three additional seconds before the browser receives the redirect. The helper logs submission failures and preserves successful signup and catalogue commits.
+
+The helper keeps its retry state in memory. After an app restart, catalogue reconciliation remains the recovery path. Recovery time depends on catalogue availability and pending work, in addition to the configured reconciliation interval.
+
 `SyncURL` is the daemon's shared private root for app control, the archive, and the event stream. Use localhost or a supported literal private address. The control client appends `/app` and converts HTTP to WebSocket. It does not use environment proxies or follow redirects. Read the protocol specification before choosing remote addresses or TLS.
 
 Trailfeed's [control adapter](../demo/trailfeed/sync.go) and [startup code](../demo/trailfeed/main.go) show how to connect the client to OAuth and SQLite. The sections below explain the app-owned rules that remain necessary when using the package.
@@ -212,6 +222,18 @@ After successful upstream creation, commit the space to your catalogue before se
 The two directions have independent request IDs, so the app's hint can use the same ID as a daemon request. A hint prompts catalogue reconciliation; it cannot enroll an uncatalogued space or prove that import finished. If the hint fails, keep the catalogue commit. Periodic reconciliation recovers missed hints.
 
 Do not remove catalogue entries because a grant expires or a provider request fails. Those failures concern the ability to read a space, not whether the space exists. Treat an uncatalogued space as unknown until your app explicitly registers it.
+
+### Removing and re-adding a space
+
+To stop syncing a space, remove it from your catalogue and change its `revision`. Leave the space out of every page of the new snapshot. There is no removal method, and no hint is needed. Do not send `notifySpaceAvailable` for the removed space.
+
+The daemon applies withdrawal during a full catalogue reconciliation. This runs at startup, after app connection or reconnection, and every `--reconcile-interval`, which defaults to one minute. A long reconciliation pass can delay the next pass, so the interval is not a withdrawal deadline. Until withdrawal takes effect, the daemon can still send `getAuthorization` for the removed space. Return `SpaceNotManaged` for these requests. Refusing authorization alone leaves the space enrolled and does not replace catalogue removal.
+
+When the daemon observes the removal, it cancels synchronization and retires the space's source state. It emits one scope `repoRemoved` event with `cause: "catalogueWithdrawn"` for each author with an imported repository. There is no space-level withdrawal event. A space with no imported authors produces no event. Your app must remove its own metadata for the withdrawn space without waiting for a stream event. The space also leaves the daemon's `getStatus` catalogue.
+
+Withdrawal retains previously accepted write notifications and the marker that identifies a previously known space. The daemon defers those writes while the space is outside the catalogue and refuses new write notifications for it. An authenticated `notifySpaceDeleted` can still apply after withdrawal. Catalogue removal does not delete the space at its authority.
+
+With default backfill enabled, re-adding a withdrawn space starts a full inventory and fresh author snapshots. Each snapshot emits a scoped `sync` followed by replacement records. `--relay-only` still omits historical backfill. The daemon also processes retained write notifications. If removal and re-addition both occur between catalogue reconciliations, the daemon can miss the removal and continue without withdrawal or re-import.
 
 ## 5. Implement the authorization provider
 
@@ -391,6 +413,16 @@ Lifecycle events change which records exist or can be shown, so the projection m
 | Identity | Update identity metadata without treating it as deletion |
 
 Keep the scope of each lifecycle event intact. A reset for one `(space, authorDid)` must not become a global author deletion, and `repoRemoved` must not remove that author's records in other spaces. Collection filters must retain the lifecycle events that affect their records; subscribing only to commits leaves the projection unable to apply these changes.
+
+Scope events also include a `cause` field that explains the removal:
+
+| Operation | Current `cause` | Meaning |
+| --- | --- | --- |
+| `repoRemoved` | `catalogueWithdrawn` | The app removed the space from its catalogue. |
+| `repoRemoved` | `authorityInventoryWithdrawn` | The authority's complete inventory no longer lists that author. |
+| `spaceDeleted` | `authenticatedAuthority` | The authority authenticated the space deletion. |
+
+Use `operation` to apply the projection change. Use `cause` for context, and accept unknown cause values without skipping the operation. Withdrawal does not produce individual record deletes. Replay can deliver older records before a `repoRemoved` event, so apply the removal in sequence. Archive compaction, which rewrites stored segments, removes older record events for that author in that space.
 
 Keep the projection writer separate from mutations made through OAuth. Send `com.atproto.space.createRecord`, `putRecord`, and `deleteRecord` through the authenticated user's PDS, then let committed stream events update the projection. Notify the UI only after the local transaction commits. This gives live writes and replay the same path into local state.
 

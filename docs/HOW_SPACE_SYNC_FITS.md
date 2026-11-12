@@ -104,6 +104,8 @@ When Bob signs in, trailfeed adds Bob's own space to the same catalogue. Alice a
 
 The app remains responsible for deciding whether it can authorize synchronization. It must refuse a request if the saved consent or read permission is no longer valid. The [app development guide](SPACE_SYNC_APP_GUIDE.md#5-implement-the-authorization-provider) covers grant selection and the checks required before returning authorization.
 
+To stop following a space, remove it from the catalogue and change the catalogue revision. The next full catalogue reconciliation applies the withdrawal. See [removing and re-adding a space](SPACE_SYNC_APP_GUIDE.md#removing-and-re-adding-a-space) for timing and event behavior.
+
 ## An activity write returns through the event stream
 
 When Alice uploads an activity, the app writes to her PDS rather than directly to its local activity table. It uploads the original route file as a blob, then creates an activity record containing the blob reference and activity summary.

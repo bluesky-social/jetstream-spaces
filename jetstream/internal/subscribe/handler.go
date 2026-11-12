@@ -578,7 +578,7 @@ func runReader(
 	for {
 		msgType, payload, rerr := conn.Read(ctx)
 		if rerr != nil {
-			if websocket.CloseStatus(rerr) == websocket.StatusMessageTooBig {
+			if errors.Is(rerr, websocket.ErrMessageTooBig) {
 				deps.Metrics.incOptionsUpdateError(optionsUpdateErrorReasonOversize)
 			}
 			return
