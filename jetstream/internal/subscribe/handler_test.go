@@ -1322,10 +1322,12 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 
 	st := newSteadyStateStore(t)
 	b, _ := newReadLogTail(t, 1<<20, noCold)
+	metrics := NewMetrics(prometheus.NewRegistry())
 	h := NewHandler(Subscription{
-		Tail:   b,
-		Store:  st,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Tail:    b,
+		Store:   st,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Metrics: metrics,
 	})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -1358,7 +1360,11 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 	rctx, rcancel := context.WithTimeout(ctx, 2*time.Second)
 	defer rcancel()
 	_, _, err = conn.Read(rctx)
-	require.Error(t, err, "expected close after oversize subscriber message")
+	require.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(err),
+		"expected read-limit close after oversize subscriber message: %v", err)
+	require.Eventually(t, func() bool {
+		return testutil.ToFloat64(metrics.OptionsUpdateErrors.WithLabelValues(optionsUpdateErrorReasonOversize)) == 1
+	}, time.Second, time.Millisecond, "oversize rejection was not counted")
 }
 
 func TestHandler_OptionsUpdate_UnknownTypeIgnored(t *testing.T) {
