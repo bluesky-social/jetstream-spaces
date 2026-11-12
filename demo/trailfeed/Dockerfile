@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 
 FROM --platform=$BUILDPLATFORM node:24-bookworm AS web
 
