@@ -73,7 +73,8 @@ go test -race ./...
 
 The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `golangci-lint run --timeout 5m ./...` and `actionlint` before pushing.
 
-The service schemas and their shared definitions live in [`lexicons`](lexicons).
+The Spaces service schemas live in [`lexicons`](lexicons).
+Non-Spaces schemas and shared Jetstream definitions stay in [`jetstream/lexicons`](jetstream/lexicons).
 Regenerate the status binding from the repository root with the pinned Indigo generator:
 
 ```sh

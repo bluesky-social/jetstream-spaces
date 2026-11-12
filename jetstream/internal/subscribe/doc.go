@@ -128,7 +128,7 @@
 // # The v2 endpoint (proposal 0015)
 //
 // /xrpc/network.bsky.jetstream.subscribeEvents serves the wire contract
-// declared in lexicons/network/bsky/jetstream/subscribeEvents.json:
+// declared in jetstream/lexicons/network/bsky/jetstream/subscribeEvents.json:
 //
 //   - xrpc.v1.json framing — one self-describing JSON object per text
 //     frame ({"$type":"message","payload":{...}} with the full
