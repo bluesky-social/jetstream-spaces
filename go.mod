@@ -3,7 +3,7 @@ module github.com/bluesky-social/space-sync
 go 1.27.3
 
 require (
-	github.com/bluesky-social/gttp v0.1.0
+	github.com/bluesky-social/gttp v0.1.2
 	// Pinned from Indigo's identity-cache-sizing branch.
 	github.com/bluesky-social/indigo v0.0.0-20261026183537-803adb37d550
 	github.com/cockroachdb/errors v1.14.0
