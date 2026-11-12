@@ -26,14 +26,12 @@ func TestProviderArtifactFailureIsNotTerminal(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case provider.prefix + "planSnapshot":
-					w.Header().Set(protocolVersionHeader, "2")
 					_, _ = fmt.Fprint(w, `{"plannedThroughSeq":2,"sealedTipSeq":2,"segments":[{"name":"missing.jss","index":0,"checksum":"aaaaaaaaaaaaaaaa","formatVersion":1,"minSeq":1,"maxSeq":1,"mode":"blocks","blocks":[{"first":0,"last":0}]},{"name":"good.jss","index":1,"checksum":"bbbbbbbbbbbbbbbb","formatVersion":1,"minSeq":2,"maxSeq":2,"mode":"blocks","blocks":[{"first":0,"last":0}]}],"stats":{"segmentsExamined":2,"segmentsMatched":2,"blocksMatched":2,"entries":2}}`)
 				case provider.prefix + "getBlock":
 					if r.URL.Query().Get("segment") == "missing.jss" {
 						writeXRPCError(w, http.StatusNotFound, "SegmentNotFound")
 						return
 					}
-					w.Header().Set(protocolVersionHeader, "2")
 					w.Header().Set(formatVersionHeader, "1")
 					_, _ = w.Write(frame)
 				default:

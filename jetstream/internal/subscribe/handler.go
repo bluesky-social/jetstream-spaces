@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bluesky-social/space-sync/jetstream/api/jetstream"
+	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
 	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
@@ -86,9 +87,9 @@ type Subscription struct {
 	// These are deliberately one flag: the policies describe one endpoint
 	// contract and must not be mixed and matched.
 	V2 bool
-	// RequiredProtocolVersion defaults to 1. Aggregate Spaces requires 2 and
-	// cannot serve the legacy /subscribe wire at all.
-	RequiredProtocolVersion int
+	// Endpoints selects the public or Spaces API. Spaces cannot serve the
+	// legacy /subscribe wire and requires same-origin browser connections.
+	Endpoints endpoint.Family
 }
 
 // eventFilter is the per-delivery predicate surface shared by the v1
@@ -106,12 +107,6 @@ func (d Subscription) writer() *ingest.Writer {
 }
 
 func NewHandler(deps Subscription) http.Handler {
-	if deps.RequiredProtocolVersion == 0 {
-		deps.RequiredProtocolVersion = 1
-	}
-	if deps.RequiredProtocolVersion < 1 || deps.RequiredProtocolVersion > 2 {
-		panic("subscribe: RequiredProtocolVersion must be 1 or 2")
-	}
 	if deps.Logger == nil {
 		panic("subscribe: HandlerDeps.Logger is required")
 	}
@@ -133,7 +128,7 @@ func NewHandler(deps Subscription) http.Handler {
 // clients match the structured error name instead of substring-scraping
 // the body.
 func httpError(w http.ResponseWriter, deps Subscription, status int, name, msg string) {
-	if !deps.V2 && deps.RequiredProtocolVersion <= 1 {
+	if !deps.V2 && deps.Endpoints == endpoint.Public {
 		http.Error(w, msg, status)
 		return
 	}
@@ -173,7 +168,7 @@ func negotiateSubprotocol(r *http.Request) []string {
 }
 
 func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *slog.Logger) {
-	if !deps.V2 && deps.RequiredProtocolVersion > 1 {
+	if !deps.V2 && deps.Endpoints == endpoint.Spaces {
 		httpError(w, deps, http.StatusBadRequest, "InvalidRequest", "legacy /subscribe is unsupported for an aggregate Spaces archive")
 		return
 	}
@@ -184,26 +179,6 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 		return
 	}
 
-	if deps.V2 {
-		version := 1
-		if raw, present := values["protocolVersion"]; present {
-			if len(raw) != 1 {
-				httpError(w, deps, http.StatusBadRequest, "InvalidRequest", "protocolVersion must be one integer")
-				return
-			}
-			var err error
-			version, err = strconv.Atoi(raw[0])
-			if err != nil || version < 1 || version > 2 {
-				httpError(w, deps, http.StatusBadRequest, "InvalidRequest", "protocolVersion must be 1 or 2")
-				return
-			}
-		}
-		if version < deps.RequiredProtocolVersion {
-			httpError(w, deps, http.StatusBadRequest, "InvalidRequest", fmt.Sprintf("this archive requires protocolVersion=%d", deps.RequiredProtocolVersion))
-			return
-		}
-		w.Header().Set("Jetstream-Protocol-Version", strconv.Itoa(version))
-	}
 	// Compression negotiation. The two endpoints have deliberately
 	// different contracts (#294):
 	//
@@ -263,7 +238,7 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 	var filterPtr atomic.Pointer[Filter] // v1 only; swapped by options_update
 	if deps.V2 {
 		parse := ParseQueryV2
-		if deps.RequiredProtocolVersion == 2 {
+		if deps.Endpoints == endpoint.Spaces {
 			parse = ParseSpacesQueryV2
 		}
 		f, perr := parse(values)
@@ -430,7 +405,7 @@ func serve(w http.ResponseWriter, r *http.Request, deps Subscription, logger *sl
 		CompressionMode: compressionMode,
 		Subprotocols:    acceptSubprotocols,
 	}
-	if deps.RequiredProtocolVersion < 2 {
+	if deps.Endpoints == endpoint.Public {
 		// Public streams allow cross-origin browsers; the credential-free
 		// private aggregate retains websocket's same-host Origin validation.
 		acceptOptions.OriginPatterns = []string{"*"}

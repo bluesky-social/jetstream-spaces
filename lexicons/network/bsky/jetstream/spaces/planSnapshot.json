@@ -10,12 +10,6 @@
         "schema": {
           "type": "object",
           "properties": {
-            "protocolVersion": {
-              "type": "integer",
-              "minimum": 2,
-              "maximum": 2,
-              "description": "Logical data contract. Spaces streams and archives require 2."
-            },
             "kinds": {
               "type": "array",
               "maxLength": 5,
@@ -58,10 +52,7 @@
               "minimum": 0,
               "description": "Stop at this sequence number. Events above it are not included."
             }
-          },
-          "required": [
-            "protocolVersion"
-          ]
+          }
         }
       },
       "output": {

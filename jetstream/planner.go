@@ -119,9 +119,6 @@ func (p *planner) archivePlan(ctx context.Context, req planRequest) (*archivePla
 		return nil, fmt.Errorf("jetstream: beforeSeq %d exceeds int64 max", req.BeforeSeq)
 	}
 	in := planInput(req)
-	if p.scoped {
-		in.ProtocolVersion = optInt64(2)
-	}
 	var out checkedPlanOutput
 	if err := p.xc.Procedure(ctx, p.nsid, in, &out); err != nil {
 		return nil, fmt.Errorf("jetstream: planSnapshot: %w", err)

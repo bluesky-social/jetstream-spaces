@@ -9,16 +9,9 @@
         "type": "params",
         "required": [
           "segment",
-          "blockIndex",
-          "protocolVersion"
+          "blockIndex"
         ],
         "properties": {
-          "protocolVersion": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 2,
-            "description": "Logical data contract. Spaces streams and archives require 2."
-          },
           "segment": {
             "type": "string",
             "description": "The sealed segment filename, e.g. seg_000000002a.jss."

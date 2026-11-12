@@ -9,24 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSpaceTypesEndpointValidation(t *testing.T) {
 	t.Parallel()
-	for _, required := range []int{1, 2} {
-		t.Run(map[int]string{1: "public", 2: "spaces"}[required], func(t *testing.T) {
+	for _, family := range []endpoint.Family{endpoint.Public, endpoint.Spaces} {
+		t.Run(map[endpoint.Family]string{endpoint.Public: "public", endpoint.Spaces: "spaces"}[family], func(t *testing.T) {
 			st := newSteadyStateStore(t)
 			tail, _ := newReadLogTail(t, 1<<20, noCold)
-			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: st, Logger: slog.Default(), V2: true, RequiredProtocolVersion: required}))
+			srv := httptest.NewServer(NewHandler(Subscription{Tail: tail, Store: st, Logger: slog.Default(), V2: true, Endpoints: family}))
 			defer srv.Close()
-			tooMany := url.Values{"protocolVersion": {"2"}}
+			tooMany := url.Values{}
 			for range 101 {
 				tooMany.Add("spaceTypes", "rehab.syndrome.trailfeed")
 			}
 			for _, query := range []string{
-				"?protocolVersion=2&spaceTypes=", "?protocolVersion=2&spaceTypes=rehab.syndrome.*",
-				"?protocolVersion=2&spaceTypes=invalid", "?" + tooMany.Encode(),
+				"?spaceTypes=", "?spaceTypes=rehab.syndrome.*",
+				"?spaceTypes=invalid", "?" + tooMany.Encode(),
 			} {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				_, resp, err := dialV2Opts(t, ctx, srv, query, nil)
@@ -37,8 +38,8 @@ func TestSpaceTypesEndpointValidation(t *testing.T) {
 				require.Equal(t, "InvalidRequest", name)
 				_ = resp.Body.Close()
 			}
-			conn, resp, err := dialV2Opts(t, t.Context(), srv, "?protocolVersion=2&spaceTypes=rehab.syndrome.trailfeed&spaceTypes=com.example.board", nil)
-			if required == 1 {
+			conn, resp, err := dialV2Opts(t, t.Context(), srv, "?spaceTypes=rehab.syndrome.trailfeed&spaceTypes=com.example.board", nil)
+			if family == endpoint.Public {
 				require.Error(t, err)
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 				_ = resp.Body.Close()

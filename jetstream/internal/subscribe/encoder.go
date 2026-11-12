@@ -23,7 +23,7 @@ import (
 // Pure: no I/O, no goroutines. Safe to fuzz against arbitrary input.
 func Encode(evt *segment.Event) ([]byte, error) {
 	if evt.Space != "" || evt.Kind == segment.KindScope {
-		return nil, fmt.Errorf("subscribe: scoped events require protocolVersion=2")
+		return nil, fmt.Errorf("subscribe: scoped events are unsupported on legacy /subscribe")
 	}
 	switch evt.Kind {
 	case segment.KindCreate, segment.KindUpdate, segment.KindDelete, segment.KindCreateResync:

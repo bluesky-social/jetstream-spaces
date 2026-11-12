@@ -9,12 +9,6 @@
       "parameters": {
         "type": "params",
         "properties": {
-          "protocolVersion": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 2,
-            "description": "Logical data contract. Spaces streams and archives require 2."
-          },
           "cursor": {
             "type": "integer",
             "description": "Resume position, inclusive: the server replays events with seq >= cursor and the client dedups the overlap. Values >= 1e15 are interpreted as a unix-microseconds timestamp instead of a seq and translated to the first seq witnessed at or after that instant; a timestamp below the retention floor clamps up to the floor and an #info OutdatedCursor frame is sent. Omitted: start at the live tip."
@@ -72,10 +66,7 @@
             "minimum": 1,
             "description": "Jetstream extension: opt into dict-zstd frame compression with the given zstd dictionary ID (obtained via network.bsky.jetstream.spaces.getZstdDictionary). Frames then arrive as binary websocket messages, each one zstd frame whose decompressed bytes are exactly the xrpc.v1.json text frame. An unknown or retired ID is rejected pre-upgrade with HTTP 400 carrying the current ID."
           }
-        },
-        "required": [
-          "protocolVersion"
-        ]
+        }
       },
       "message": {
         "schema": {

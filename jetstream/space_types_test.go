@@ -152,7 +152,7 @@ func TestSpaceTypesPreservedOnReconnect(t *testing.T) {
 	require.Len(t, queries, 2)
 	for _, q := range queries {
 		require.Equal(t, []string{trailType, boardType}, q["spaceTypes"])
-		require.Equal(t, "2", q.Get("protocolVersion"))
+		require.NotContains(t, q, "protocolVersion")
 	}
 	require.NotContains(t, queries[0], "cursor")
 	require.Equal(t, "1", queries[1].Get("cursor"))

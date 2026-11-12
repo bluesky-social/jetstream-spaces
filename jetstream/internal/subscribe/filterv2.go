@@ -183,18 +183,12 @@ func parseQueryV2(q url.Values, spaces bool) (*FilterV2, error) {
 			if !spaces || len(values) == 0 {
 				return nil, fmt.Errorf("%w: spaceTypes requires the Spaces endpoint and at least one value", ErrInvalidOptions)
 			}
-		case "cursor", "maxMessageSizeBytes", "zstdDictionary", "protocolVersion":
+		case "cursor", "maxMessageSizeBytes", "zstdDictionary":
 			if len(values) != 1 || values[0] == "" {
 				return nil, fmt.Errorf("%w: %s must be one nonempty value", ErrInvalidOptions, name)
 			}
 		default:
 			return nil, fmt.Errorf("%w: unsupported query parameter %q", ErrInvalidOptions, name)
-		}
-	}
-	if raw := q.Get("protocolVersion"); raw != "" {
-		version, err := strconv.Atoi(raw)
-		if err != nil || version < 1 || version > 2 {
-			return nil, fmt.Errorf("%w: protocolVersion must be 1 or 2", ErrInvalidOptions)
 		}
 	}
 	if raw := q.Get("cursor"); raw != "" {

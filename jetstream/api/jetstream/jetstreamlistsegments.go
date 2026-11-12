@@ -334,16 +334,13 @@ type JetstreamListSegments_Output struct {
 // JetstreamListSegments calls the XRPC query "network.bsky.jetstream.listSegments".
 //
 // Enumerate sealed segment files available for download, in ascending index order.
-func JetstreamListSegments(ctx context.Context, c *xrpc.Client, cursor string, limit int64, protocolVersion int64) (*JetstreamListSegments_Output, error) {
+func JetstreamListSegments(ctx context.Context, c *xrpc.Client, cursor string, limit int64) (*JetstreamListSegments_Output, error) {
 	params := map[string]any{}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}
 	if limit != 0 {
 		params["limit"] = limit
-	}
-	if protocolVersion != 0 {
-		params["protocolVersion"] = protocolVersion
 	}
 	var out JetstreamListSegments_Output
 	return &out, c.Query(ctx, "network.bsky.jetstream.listSegments", params, &out)
