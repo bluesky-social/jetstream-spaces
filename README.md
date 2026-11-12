@@ -65,13 +65,32 @@ The Grafana dashboard is in [`contrib/grafana/spacesync.json`](contrib/grafana/s
 
 ## Development
 
-The Nix shell includes the development tools. Run the tests from the repository root:
+The [justfile](justfile) defines the build, test, and lint commands used locally and in CI. Each recipe runs in the pinned Nix CI shell. To get `just` and the tools, enter that shell from the repository root:
 
 ```sh
-go test -race ./...
+nix develop --extra-experimental-features 'nix-command flakes' .#ci
+just --list
 ```
 
-The [workflow](.github/workflows/ci.yml) lists the full checks. In the Nix shell, also run `golangci-lint run --timeout 5m ./...` and `actionlint` before pushing.
+Compile the daemon, run the race tests, or run all standard CI checks:
+
+```sh
+just build  # writes bin/space-sync
+just test
+just check
+```
+
+Use `just fmt` to format Go files, `just lint` to lint Go code, and `just lint-workflows` to lint GitHub Actions workflows. Test recipes accept extra Go test flags, such as `just test -short`.
+
+Run the full storage integration stress tests with:
+
+```sh
+just test-integration
+```
+
+This command enables the `integration` build tag and runs all race tests with a 20-minute timeout per package. Use `just test-integration -short` for 30 writer stress cases instead of 1,000.
+
+The [integration workflow](.github/workflows/integration.yml) runs after pushes to `main` that change Go files, Go dependencies, test fixtures, or the Go test configuration. It skips pull request runs. The [CI workflow](.github/workflows/ci.yml) runs the standard recipes on pull requests and pushes to `main`.
 
 The Spaces service schemas live in [`lexicons`](lexicons).
 Non-Spaces schemas and shared Jetstream definitions stay in [`jetstream/lexicons`](jetstream/lexicons).

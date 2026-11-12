@@ -1,3 +1,5 @@
+//go:build integration
+
 package ingest
 
 import (
@@ -20,7 +22,15 @@ import (
 // short-circuit, and the active file re-Opens cleanly under random
 // rotation thresholds.
 //
-// Skipped under -short to keep `just test` under a second.
+// This storage integration stress test opens a real Pebble database per case
+// and repeatedly flushes, syncs, rotates, and reopens segment files. Keep it
+// opt-in so the normal suite does not depend on disk sync throughput.
+//
+// Run with:
+//
+//	go test -race -tags=integration ./jetstream/internal/ingest -run '^TestWriter_Swarm$' -count=1
+//
+// Use -short for 30 cases instead of the full 1,000.
 func TestWriter_Swarm(t *testing.T) {
 	t.Parallel()
 
