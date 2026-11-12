@@ -26,13 +26,15 @@ jobs:
         # Fail on a cache miss instead of compiling the toolchain from source.
         run: nix build .#go --no-link --max-jobs 0
       - name: Format
-        run: test -z "$(nix develop .#ci --command gofmt -l .)"
+        run: nix develop .#ci --command just fmt-check
+      - name: Build
+        run: nix develop .#ci --command just build
       - name: Lint
-        run: nix develop .#ci --command golangci-lint run --timeout 5m ./...
+        run: nix develop .#ci --command just lint
       - name: Lint workflows
-        run: nix develop .#ci --command actionlint
-      - name: Race tests
-        run: nix develop .#ci --command go test -race ./...
+        run: nix develop .#ci --command just lint-workflows
+      - name: Unit race tests
+        run: nix develop .#ci --command just test-unit
 
   docker-build:
     name: docker build
