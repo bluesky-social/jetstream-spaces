@@ -26,18 +26,33 @@ func appBrokerTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
-func appBrokerTestNew(t *testing.T, handler appwire.Handler) (*appBroker, *httptest.Server) {
+type appBrokerTestServer struct {
+	*httptest.Server
+	ready <-chan struct{}
+}
+
+func (s *appBrokerTestServer) waitReady(t *testing.T, ctx context.Context) {
 	t.Helper()
-	broker, err := newAppBroker(appBrokerTestSecret, handler, nil)
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		t.Fatalf("broker did not install the connected peer: %v", ctx.Err())
+	}
+}
+
+func appBrokerTestNew(t *testing.T, handler appwire.Handler) (*appBroker, *appBrokerTestServer) {
+	t.Helper()
+	ready := make(chan struct{}, 1)
+	broker, err := newAppBroker(appBrokerTestSecret, handler, func() { ready <- struct{}{} })
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(broker)
 	t.Cleanup(func() { _ = broker.Close(); server.Close() })
-	return broker, server
+	return broker, &appBrokerTestServer{Server: server, ready: ready}
 }
 
-func appBrokerTestDial(t *testing.T, ctx context.Context, server *httptest.Server) *websocket.Conn {
+func appBrokerTestDial(t *testing.T, ctx context.Context, server *appBrokerTestServer) *websocket.Conn {
 	t.Helper()
 	conn, _, err := websocket.Dial(ctx, server.URL+protocol.Path, &websocket.DialOptions{
 		HTTPClient:   server.Client(),
@@ -48,6 +63,8 @@ func appBrokerTestDial(t *testing.T, ctx context.Context, server *httptest.Serve
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.CloseNow() })
+	// The client can finish its upgrade before ServeHTTP installs b.active.
+	server.waitReady(t, ctx)
 	return conn
 }
 

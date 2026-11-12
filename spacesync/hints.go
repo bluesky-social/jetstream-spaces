@@ -13,8 +13,10 @@ import (
 func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
 	// Serialize the journal write and generation update with retirement.
 	// When both locks are needed, take hintMu before mu.
-	m.hintMu.Lock()
-	defer m.hintMu.Unlock()
+	if err := m.hintMu.Acquire(ctx, 1); err != nil {
+		return &protocol.Error{Code: protocol.CodeUnavailable}
+	}
+	defer m.hintMu.Release(1)
 	if ctx.Err() != nil {
 		return &protocol.Error{Code: protocol.CodeUnavailable}
 	}
@@ -44,10 +46,12 @@ func (m *Manager) acceptHint(ctx context.Context, ref syntax.SpaceRef) error {
 	return nil
 }
 
-func (m *Manager) restoreHints() error {
+func (m *Manager) restoreHints(ctx context.Context) error {
 	// Exclude admission while scanning and rebuilding the pending generations.
-	m.hintMu.Lock()
-	defer m.hintMu.Unlock()
+	if err := m.hintMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.hintMu.Release(1)
 	hints, err := m.state.Scan([]byte("source/hint/"))
 	if err != nil {
 		return err
@@ -72,8 +76,10 @@ func (m *Manager) restoreHints() error {
 func (m *Manager) retireHint(ctx context.Context, sink *archive.Sink, hint archive.Mutation, ref syntax.SpaceRef, cutoff uint64) (bool, error) {
 	// Keep the generation check and deletion atomic with respect to admission.
 	// mu protects the map, but only hintMu stays held across storage I/O.
-	m.hintMu.Lock()
-	defer m.hintMu.Unlock()
+	if err := m.hintMu.Acquire(ctx, 1); err != nil {
+		return false, err
+	}
+	defer m.hintMu.Release(1)
 	m.mu.Lock()
 	generation, pending := m.pendingHints[ref]
 	m.mu.Unlock()
@@ -131,11 +137,13 @@ func (m *Manager) startHints() {
 func (m *Manager) drainHints(ctx context.Context, sink *archive.Sink) error {
 	// Capture rows and cutoff together. Later admissions must get a generation
 	// above this cutoff so this drain cannot retire them.
-	m.hintMu.Lock()
+	if err := m.hintMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
 	hints, err := m.state.Scan([]byte("source/hint/"))
 	cutoff := m.nextHintGeneration
 	// Catalogue requests and enrollment must not block admission on hintMu.
-	m.hintMu.Unlock()
+	m.hintMu.Release(1)
 	if err != nil {
 		return err
 	}

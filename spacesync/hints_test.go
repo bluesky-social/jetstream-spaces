@@ -17,7 +17,68 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/semaphore"
 )
+
+func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
+			m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "waiting")
+			body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			if deadline {
+				cancel()
+				ctx, cancel = context.WithTimeout(t.Context(), 10*time.Millisecond)
+			}
+			defer cancel()
+			// Retirement holds this lock while waiting on an archive apply.
+			if err := m.hintMu.Acquire(t.Context(), 1); err != nil {
+				t.Fatal(err)
+			}
+			done, started := make(chan error, 1), make(chan struct{})
+			var responded atomic.Bool
+			go func() {
+				close(started)
+				done <- m.handleAppRequest(ctx, "notifySpaceAvailable", body, func(any) error {
+					responded.Store(true)
+					return nil
+				})
+			}()
+			<-started
+			if !deadline {
+				cancel()
+			}
+			<-ctx.Done()
+			select {
+			case err = <-done:
+				m.hintMu.Release(1)
+			case <-time.After(time.Second):
+				m.hintMu.Release(1)
+				<-done
+				t.Fatal("hint handler kept waiting for the retirement lock after its context ended")
+			}
+			var failure *protocol.Error
+			if !errors.As(err, &failure) || failure.Code != protocol.CodeUnavailable || responded.Load() {
+				t.Fatalf("expired hint did not return Unavailable without a success response: err=%v responded=%v", err, responded.Load())
+			}
+			key := []byte("source/hint/" + encoded(ref.String()))
+			_, exists, err := m.state.GetDurable(key)
+			if err != nil || exists || len(m.pendingHints) != 0 || m.nextHintGeneration != 0 {
+				t.Fatalf("expired hint changed durable or pending state: exists=%v pending=%v generation=%d err=%v", exists, m.pendingHints, m.nextHintGeneration, err)
+			}
+			// An expired waiter must not prevent a fresh submission after release.
+			sendTestAppHint(t, m, ref)
+			_, exists, err = m.state.GetDurable(key)
+			if err != nil || !exists || m.pendingHints[ref] == 0 {
+				t.Fatalf("fresh hint failed after the expired waiter: exists=%v pending=%v err=%v", exists, m.pendingHints, err)
+			}
+		})
+	}
+}
 
 func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
 	for _, relayOnly := range []bool{false, true} {
@@ -125,8 +186,8 @@ func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
 	sendTestAppHint(t, m, a)
 	sendTestAppHint(t, m, b)
 	// A new process reconstructs generations from the unchanged durable format.
-	restored := &Manager{state: m.state, pendingHints: make(map[syntax.SpaceRef]uint64)}
-	if err := restored.restoreHints(); err != nil {
+	restored := &Manager{state: m.state, pendingHints: make(map[syntax.SpaceRef]uint64), hintMu: semaphore.NewWeighted(1)}
+	if err := restored.restoreHints(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ga, gb := restored.pendingHints[a], restored.pendingHints[b]
@@ -134,7 +195,7 @@ func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
 		t.Fatalf("recovered hints lack distinct generations: a=%d b=%d", ga, gb)
 	}
 	// Loading during startup must not replace a generation assigned by admission.
-	if err := restored.restoreHints(); err != nil {
+	if err := restored.restoreHints(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if restored.pendingHints[a] != ga || restored.pendingHints[b] != gb {
