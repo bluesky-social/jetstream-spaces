@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/bluesky-social/gttp v0.1.0
 	// Pinned from Indigo's identity-cache-sizing branch.
-	github.com/bluesky-social/indigo v0.0.0-20261026183537-803adb37d550
+	github.com/bluesky-social/indigo v0.0.0-20261109211454-42946cbf2164
 	github.com/cockroachdb/errors v1.14.0
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/coder/websocket v1.8.15
