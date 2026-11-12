@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -84,7 +85,7 @@ func TestHandler_RejectsWhenNotSteadyState(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
@@ -591,7 +592,7 @@ func TestHandler_Filter_RejectsInvalidQuery(t *testing.T) {
 	// Illegal prefix (must be at NSID boundary).
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"?wantedCollections=app.bsky.fo*", nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -625,7 +626,7 @@ func TestHandler_Filter_RejectsTooManyQueryParams(t *testing.T) {
 	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"?"+sb.String(), nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -737,7 +738,7 @@ func TestHandler_RejectsZstdAndDeflateTogether(t *testing.T) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"?compress=true", nil)
 	require.NoError(t, err)
 	req.Header.Set("Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 
@@ -1322,20 +1323,31 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 
 	st := newSteadyStateStore(t)
 	b, _ := newReadLogTail(t, 1<<20, noCold)
+	metrics := NewMetrics(prometheus.NewRegistry())
 	h := NewHandler(Subscription{
-		Tail:   b,
-		Store:  st,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Tail:    b,
+		Store:   st,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Metrics: metrics,
 	})
-	srv := httptest.NewServer(h)
+	handlerDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		h.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
+	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 
-	conn, resp, err := websocket.Dial(ctx, wsURL, nil)
+	// The limit applies to decoded bytes. Compress the repeated spaces so
+	// parallel race tests need not transfer a 10 MB masked frame.
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	cancelDial()
 	require.NoError(t, err)
 	if resp != nil && resp.Body != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -1345,20 +1357,31 @@ func TestHandler_OptionsUpdate_OversizePayload(t *testing.T) {
 	// websocket layer's read-limit close (StatusMessageTooBig), which
 	// the application path observes as a Read error and counts via
 	// the optionsUpdateErrorReasonOversize metric label.
-	defer func() { _ = conn.Close(websocket.StatusInternalError, "test done") }()
+	defer func() { _ = conn.CloseNow() }()
 	waitForTailBlocked(t, b)
 
 	// Send a payload just over MaxSubscriberMessageBytes.
-	big := make([]byte, MaxSubscriberMessageBytes+1)
-	for i := range big {
-		big[i] = ' '
-	}
-	require.NoError(t, conn.Write(ctx, websocket.MessageText, big))
+	big := bytes.Repeat([]byte(" "), MaxSubscriberMessageBytes+1)
+	// Setup and payload preparation must not consume the upload or close
+	// observation windows when the other race tests compete for CPU.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, 10*time.Second)
+	err = conn.Write(writeCtx, websocket.MessageText, big)
+	cancelWrite()
+	require.NoError(t, err)
 
-	rctx, rcancel := context.WithTimeout(ctx, 2*time.Second)
+	rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
 	defer rcancel()
 	_, _, err = conn.Read(rctx)
-	require.Error(t, err, "expected close after oversize subscriber message")
+	require.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(err),
+		"expected read-limit close after oversize subscriber message: %v", err)
+	// The close frame can arrive before runReader records the error. Joining
+	// the handler orders the metric assertion after that update.
+	select {
+	case <-handlerDone:
+	case <-rctx.Done():
+		t.Fatal("subscriber handler did not finish after oversize rejection")
+	}
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.OptionsUpdateErrors.WithLabelValues(optionsUpdateErrorReasonOversize)))
 }
 
 func TestHandler_OptionsUpdate_UnknownTypeIgnored(t *testing.T) {

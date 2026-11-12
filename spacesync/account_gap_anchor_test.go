@@ -196,6 +196,8 @@ func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
 }
 
 func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	authors := []syntax.DID{"did:web:first.example", "did:web:second.example"}
@@ -244,12 +246,15 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 			if r.URL.Query().Has("cursor") {
 				t.Errorf("unanchored restart invented a replay coordinate: %s", r.URL)
 			}
+			// Model the live anchor before the upgrade: the client can start
+			// reconciliation as soon as it receives the 101 response, before
+			// websocket.Accept returns on this goroutine.
+			captured.Store(true)
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"xrpc.v1.json"}})
 			if err != nil {
 				return
 			}
 			defer func() { _ = conn.CloseNow() }()
-			captured.Store(true)
 			// Neither connection supplies a first account event. The second
 			// starts after the visited author's downtime deletion.
 			_, _, _ = conn.Read(ctx)

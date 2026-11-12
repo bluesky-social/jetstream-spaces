@@ -21,6 +21,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/internal/appwire"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
@@ -146,7 +147,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := http.DefaultClient.Do(request)
+		response, err := testhttp.Client(t).Do(request)
 		if err == nil {
 			var status spacesyncapi.JetstreamSpacesGetStatus_Output
 			decodeErr := json.NewDecoder(response.Body).Decode(&status)
@@ -206,6 +207,8 @@ func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 }
 
 func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
+	t.Parallel()
+
 	const did = "did:plc:abcdefghijklmnopqrstuvwx"
 	var plcHits, authorityHits, providerCalls atomic.Int32
 	reached := make(chan struct{}, 1)
@@ -249,7 +252,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		}()
 		for {
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
-			response, err := http.DefaultClient.Do(req)
+			response, err := testhttp.Client(t).Do(req)
 			known := false
 			if err == nil {
 				var status struct {
@@ -281,7 +284,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+notificationAddress+"/xrpc/"+method.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
-		response, err := http.DefaultClient.Do(req)
+		response, err := testhttp.Client(t).Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

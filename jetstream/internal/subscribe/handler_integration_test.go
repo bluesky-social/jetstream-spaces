@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
@@ -115,7 +116,7 @@ func TestHandler_CursorDuringWarmupReturns503(t *testing.T) {
 	// A cursor request must be refused with a retryable 503.
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/?cursor=5", nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode,
@@ -127,7 +128,7 @@ func TestHandler_CursorDuringWarmupReturns503(t *testing.T) {
 	// arrive at a high seq. Regression guard for that full-replay bug.
 	liveReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/", nil)
 	require.NoError(t, err)
-	liveResp, err := http.DefaultClient.Do(liveReq)
+	liveResp, err := testhttp.Client(t).Do(liveReq)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = liveResp.Body.Close() })
 	require.Equal(t, http.StatusServiceUnavailable, liveResp.StatusCode,
@@ -187,7 +188,7 @@ func TestHandler_V2TooOldCursorReturns400(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/?cursor=50", nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 
@@ -284,7 +285,7 @@ func TestHandler_RejectsInvalidCursor(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/?cursor=notanumber", nil)
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
