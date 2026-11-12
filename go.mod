@@ -17,7 +17,7 @@ require (
 	github.com/jcalabro/atmos v0.4.0
 	github.com/jcalabro/gloom v0.1.0
 	github.com/jcalabro/gt v0.0.14
-	github.com/klauspost/compress v1.19.2
+	github.com/klauspost/compress v1.20.4
 	github.com/multiformats/go-multihash v0.2.3
 	github.com/prometheus/client_golang v1.24.1
 	github.com/prometheus/client_model v0.6.3
