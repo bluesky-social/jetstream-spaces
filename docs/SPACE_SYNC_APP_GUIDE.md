@@ -328,8 +328,6 @@ The private listener serves these Spaces endpoints:
 
 These routes do not alias the public `network.bsky.jetstream.*` routes. Event payloads keep their `network.bsky.jetstream.subscribeEvents#...` `$type` identifiers. Request and event fields, `xrpc.v1.json` framing, dictionary compression, and archive cursors retain their existing contracts. The `/app` control connection and public authority callbacks do not change.
 
-The `jetstream-print` command reads the Spaces archive by default. Pass `-public` to select public Jetstream endpoints. Pass `-snapshot-only` to print the sealed archive and exit without live updates.
-
 The archive retains records from all managed spaces. To select event delivery by space type, add repeated `spaceTypes` parameters to the Spaces subscription:
 
 ```text
