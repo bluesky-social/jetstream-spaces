@@ -23,18 +23,12 @@ const (
 func webTestApp(t *testing.T) *App {
 	t.Helper()
 	store, err := openStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, store.Close())
 	})
-	if err := initWebStore(context.Background(), store); err != nil {
-		t.Fatal(err)
-	}
-	if err := initProjection(context.Background(), store, "http://127.0.0.1:3002"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, initWebStore(context.Background(), store))
+	require.NoError(t, initProjection(context.Background(), store, "http://127.0.0.1:3002"))
 	return &App{store: store, cfg: Config{SpaceType: "com.example.trailfeed", ActivityCollection: "com.example.trailactivity", CheerCollection: "com.example.trailcheer"}}
 }
 

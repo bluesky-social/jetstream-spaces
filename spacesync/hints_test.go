@@ -314,9 +314,7 @@ func newHintTestManager(t *testing.T, handler http.Handler, options ...func(*Opt
 		option(&opts)
 	}
 	m, err := New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, m.Close())
 	})
@@ -330,12 +328,8 @@ func newHintTestManager(t *testing.T, handler http.Handler, options ...func(*Opt
 func sendTestAppHint(t *testing.T, m *Manager, ref syntax.SpaceRef) {
 	t.Helper()
 	body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil }))
 }
 
 func assertHintsRetired(t *testing.T, m *Manager) {

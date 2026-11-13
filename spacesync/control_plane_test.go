@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,33 +21,27 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/require"
 )
 
 func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address string, ref syntax.SpaceRef, did syntax.DID, signer atcrypto.PrivateKey, rev string, record []byte) {
 	t.Helper()
 	method := syntax.NSID("com.atproto.space.notifyWrite")
 	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), m.notification.service, time.Minute, &method, signer)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, record, cid.DagCBOR).String()))
 	digest := hash.Sum256()
 	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev, Data: digest[:]})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/"+method.String(), bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	response, err := DefaultHTTPClient(true).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(response.Body)

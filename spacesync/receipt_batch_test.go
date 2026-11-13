@@ -74,5 +74,5 @@ func TestConcurrentReceiptsAreDurableBeforeAcknowledgementAndIsolated(t *testing
 	}
 	deletedRows, err := m.state.Scan([]byte("source/receipts/" + encoded(deleted.String()) + "/"))
 	require.NoError(t, err)
-	require.Len(t, deletedRows, 0, "deleted space admitted %d receipts", len(deletedRows))
+	require.Empty(t, deletedRows, "deleted space admitted %d receipts", len(deletedRows))
 }

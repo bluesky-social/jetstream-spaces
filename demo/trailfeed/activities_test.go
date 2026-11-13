@@ -21,9 +21,7 @@ func dagCBORCID(t *testing.T, data []byte) cid.Cid {
 	t.Helper()
 	prefix := cid.Prefix{Version: 1, Codec: cid.DagCBOR, MhType: multihash.SHA2_256, MhLength: 32}
 	value, err := prefix.Sum(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
@@ -41,7 +39,7 @@ func TestUploadRouteBlobVerifiesContent(t *testing.T) {
 		}
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
-		assert.False(t, string(body) != string(data), "uploaded bytes did not match")
+		assert.Equal(t, data, body, "uploaded bytes did not match")
 		_ = json.NewEncoder(w).Encode(map[string]any{"blob": map[string]any{
 			"$type": "blob", "ref": map[string]string{"$link": blobCID.String()},
 			"mimeType": gpxMIME, "size": len(data),

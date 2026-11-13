@@ -154,9 +154,7 @@ func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T)
 	publish := func(cursor uint64, account jetstream.Account) {
 		t.Helper()
 		frame, err := json.Marshal(map[string]any{"$type": "message", "payload": map[string]any{"$type": "network.bsky.jetstream.subscribeEvents#account", "seq": cursor, "did": account.DID, "time": "2026-10-08T00:00:00Z", "account": account}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		select {
 		case frames <- frame:
 		case <-ctx.Done():

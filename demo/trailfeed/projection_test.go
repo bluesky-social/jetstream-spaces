@@ -26,18 +26,12 @@ const (
 func projectionTestApp(t *testing.T) *App {
 	t.Helper()
 	store, err := openStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, store.Close())
 	})
-	if err := initWebStore(context.Background(), store); err != nil {
-		t.Fatal(err)
-	}
-	if err := initProjection(context.Background(), store, "http://127.0.0.1:3002"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, initWebStore(context.Background(), store))
+	require.NoError(t, initProjection(context.Background(), store, "http://127.0.0.1:3002"))
 	for _, entry := range []struct{ space, owner string }{{projSpace, projOwner}, {projOtherSpace, projOther}} {
 		if _, err := store.DB.Exec(`INSERT INTO spaces(space,owner,handle,created_at) VALUES(?,?,?,?)`,
 			entry.space, entry.owner, "", "2026-10-30T00:00:00Z"); err != nil {
@@ -51,9 +45,7 @@ func projectionRouteCID(t *testing.T, data []byte) cid.Cid {
 	t.Helper()
 	prefix := cid.Prefix{Version: 1, Codec: cid.Raw, MhType: multihash.SHA2_256, MhLength: 32}
 	value, err := prefix.Sum(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
@@ -77,14 +69,10 @@ func projectionRecord(t *testing.T, routeCID cid.Cid, routeSize int64, mutate fu
 		mutate(value)
 	}
 	raw, err := atdata.MarshalCBOR(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	prefix := cid.Prefix{Version: 1, Codec: cid.DagCBOR, MhType: multihash.SHA2_256, MhLength: 32}
 	recordCID, err := prefix.Sum(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return raw, recordCID.String()
 }
 
@@ -308,14 +296,10 @@ func projectionCheerRecord(t *testing.T, subject string, mutate func(map[string]
 		mutate(value)
 	}
 	raw, err := atdata.MarshalCBOR(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	prefix := cid.Prefix{Version: 1, Codec: cid.DagCBOR, MhType: multihash.SHA2_256, MhLength: 32}
 	recordCID, err := prefix.Sum(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return raw, recordCID.String()
 }
 

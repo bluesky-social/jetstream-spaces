@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net"
 	"net/http"
@@ -28,7 +25,10 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Source lifecycle and the explicit generation-lock pause are the only seams.
@@ -89,27 +89,19 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 				t.Helper()
 				method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
 				token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, authorityKey)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				body, err := json.Marshal(map[string]string{"space": ref.String()})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				// The callback must complete while withdrawal owns both work and the
 				// paused generation lock; it cannot wait for Sink.Apply to finish.
 				callbackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
 				req, err := http.NewRequestWithContext(callbackCtx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Authorization", "Bearer "+token)
 				response, err := DefaultHTTPClient(true).Do(req)
-				if err != nil {
-					t.Fatalf("authenticated deletion callback did not return before withdrawal release: %v", err)
-				}
+				require.NoError(t, err, "authenticated deletion callback did not return before withdrawal release: %v", err)
 				defer func() { _ = response.Body.Close() }()
 				if response.StatusCode != http.StatusNoContent {
 					body, _ := io.ReadAll(response.Body)
@@ -214,9 +206,7 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 	sinks := make(chan *archive.Sink, 1)
 	source.run = func(ctx context.Context, sink *archive.Sink) error { sinks <- sink; <-ctx.Done(); return ctx.Err() }
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cfg := archive.Config{DataDir: dir, Listener: listener, Upstream: source, Routes: routes, LogOutput: io.Discard, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second}
 	for _, option := range options {
 		option(&cfg)
@@ -253,13 +243,9 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 func assertWithdrawalServing(t *testing.T, ctx context.Context, runtime *archive.Runtime, want int) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := DefaultHTTPClient(true).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_ = response.Body.Close()
 	if response.StatusCode != want {
 		t.Fatalf("aggregate serving HTTP %d, want %d", response.StatusCode, want)
@@ -269,9 +255,7 @@ func assertWithdrawalServing(t *testing.T, ctx context.Context, runtime *archive
 func assertWithdrawalPhysicalPurge(t *testing.T, dir string, deleted, retained syntax.SpaceRef, data []byte) {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "segments", "seg_*.jss"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("physical archive files=%d err=%v", len(files), err)
-	}
+	require.False(t, err != nil || len(files) == 0, "physical archive files=%d err=%v", len(files), err)
 	markers, records := 0, 0
 	inspect := func(rows []segment.Event) error {
 		for _, row := range rows {
@@ -297,14 +281,10 @@ func assertWithdrawalPhysicalPurge(t *testing.T, dir string, deleted, retained s
 	for _, path := range files {
 		reader, err := segment.Open(segment.ReaderConfig{Path: path})
 		if errors.Is(err, segment.ErrActiveSegment) {
-			if err := segment.WalkActive(path, inspect); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, segment.WalkActive(path, inspect))
 			continue
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for i := range reader.Blocks() {
 			rows, err := reader.DecodeBlock(i)
 			if err != nil {
@@ -316,13 +296,9 @@ func assertWithdrawalPhysicalPurge(t *testing.T, dir string, deleted, retained s
 				t.Fatal(err)
 			}
 		}
-		if err := reader.Close(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reader.Close())
 	}
-	if markers != 1 || records != 1 {
-		t.Fatalf("physical archive: canonical deletions=%d unrelated records=%d", markers, records)
-	}
+	require.False(t, markers != 1 || records != 1, "physical archive: canonical deletions=%d unrelated records=%d", markers, records)
 }
 
 func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {

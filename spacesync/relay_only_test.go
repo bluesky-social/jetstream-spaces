@@ -83,7 +83,7 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 	})
 	require.Equal(t, int64(3), status.KnownSpaces, "catalogue spaces miscounted: %+v", status)
 	for _, source := range status.Sources {
-		require.False(t, source.Complete != (source.Space != stopped.String()), "relay-only completion does not mean registration: %+v", source)
+		require.Equal(t, source.Space != stopped.String(), source.Complete, "relay-only completion does not mean registration: %+v", source)
 	}
 	if repoCalls, listCalls, registrations := f.counts(); repoCalls != 0 || listCalls != 0 || registrations != 2 {
 		t.Fatalf("relay-only background work: repo=%d list=%d registrations=%d", repoCalls, listCalls, registrations)
@@ -107,15 +107,11 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, after uint64, done func([]jetstream.Event) bool) []jetstream.Event {
 	t.Helper()
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(after), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var seen []jetstream.Event
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		seen = append(seen, batch.Events()...)
 		if done(seen) {
 			return seen

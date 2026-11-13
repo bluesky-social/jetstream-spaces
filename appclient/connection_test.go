@@ -97,7 +97,7 @@ func TestWebSocketCatalogueAuthorizationAndDurableHint(t *testing.T) {
 	}
 	select {
 	case ref := <-accepted:
-		require.False(t, ref != refA.String(), "wrong hint")
+		require.Equal(t, refA.String(), ref, "wrong hint")
 	default:
 		t.Fatal("hint replied before acceptance")
 	}
@@ -151,7 +151,7 @@ func TestCatalogueSnapshotsDoNotSurviveReconnectOrShutdown(t *testing.T) {
 	firstPeer := nextPeer()
 	var first cataloguePage
 	require.NoError(t, firstPeer.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1}, &first))
-	require.NotEqual(t, "", first.Cursor, "first connection did not create a snapshot")
+	require.NotEmpty(t, first.Cursor, "first connection did not create a snapshot")
 	firstPeer.Close()
 	secondPeer := nextPeer()
 	defer secondPeer.Close()

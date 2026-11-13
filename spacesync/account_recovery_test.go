@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +21,9 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 // Admission fixtures supply genuine public receipts; confirmation, durable
@@ -33,13 +33,9 @@ func queueAccountReceipt(t *testing.T, m *Manager, receipt accountReceipt) []byt
 	m.admission.Lock()
 	defer m.admission.Unlock()
 	value, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	key := []byte(fmt.Sprintf("source/account/receipt/%020d/%s", receipt.Cursor, encoded(receipt.Account.DID)))
-	if err := m.state.Journal([]archive.Mutation{{Key: key, Value: value}, {Key: []byte(accountReceivedKey), Value: []byte(strconv.FormatUint(receipt.Cursor, 10))}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.state.Journal([]archive.Mutation{{Key: key, Value: value}, {Key: []byte(accountReceivedKey), Value: []byte(strconv.FormatUint(receipt.Cursor, 10))}}))
 	m.mu.Lock()
 	m.accountReceived = receipt.Cursor
 	m.mu.Unlock()
@@ -57,9 +53,7 @@ func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL
 		opts.Diagnostics = diagnostics[0]
 	}
 	m, err := New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
@@ -67,15 +61,11 @@ func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL
 func replayAccountFixture(t *testing.T, ctx context.Context, runtime *archive.Runtime) []jetstream.Event {
 	t.Helper()
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var rows []jetstream.Event
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		rows = append(rows, batch.Events()...)
 	}
 	return rows

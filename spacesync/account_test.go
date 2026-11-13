@@ -30,9 +30,7 @@ import (
 func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
 	t.Helper()
 	publicTarget, err := url.Parse("http://" + runtime.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	publicProxy := httputil.NewSingleHostReverseProxy(publicTarget)
 	publicFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -72,9 +70,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 			return ctx.Err()
 		}
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: source, LogOutput: io.Discard, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second})
 		if err != nil {
 			_ = listener.Close()
@@ -90,9 +86,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 		})
 		select {
 		case sink := <-sinks:
-			if err := runtime.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.WaitReady(ctx))
 			return runtime, sink
 		case err := <-done:
 			done <- err
@@ -221,9 +215,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	publish := func(account jetstream.Account) segment.Event {
 		t.Helper()
 		payload, err := accountPayload(account)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return segment.Event{Kind: segment.KindAccount, DID: did.String(), WitnessedAt: time.Now().UnixMicro(), UpstreamRelayCursor: account.Seq, Payload: payload}
 	}
 	if _, err := publicSink.Apply(ctx, events(publish(account)), nil); err != nil {
@@ -241,9 +233,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	assertClosed := func() {
 		t.Helper()
 		response, err := testhttp.Client(t).Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		_ = response.Body.Close()
 		if response.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("accepted/pending purge served payload: HTTP %d", response.StatusCode)

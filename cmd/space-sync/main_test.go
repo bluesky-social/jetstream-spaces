@@ -31,22 +31,16 @@ import (
 func brokerFile(t *testing.T, secret string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "broker-token")
-	if err := os.WriteFile(path, []byte(secret), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
 	return path
 }
 
 func localAddress(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, listener.Close())
 	return address
 }
 
@@ -124,9 +118,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 			address = args[i+1]
 		}
 	}
-	if address == "" {
-		t.Fatal("identity fixture has no private listener")
-	}
+	require.NotEmpty(t, address, "identity fixture has no private listener")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	done := make(chan struct{})
 	var runErr error
@@ -145,9 +137,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 	defer ticker.Stop()
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		response, err := testhttp.Client(t).Do(request)
 		if err == nil {
 			var status spacesyncapi.JetstreamSpacesGetStatus_Output

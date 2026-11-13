@@ -130,7 +130,7 @@ func TestAuthorizationCallbackLifetime(t *testing.T) {
 	}})
 	_, err := invoke(s, "getAuthorization", authorizationBody(nil))
 	assertCode(t, err, "InternalServerError")
-	require.False(t, retained(Authorization{DelegationToken: "token", GrantID: "grant"}) == nil, "retained callback accepted")
+	require.Error(t, retained(Authorization{DelegationToken: "token", GrantID: "grant"}), "retained callback accepted")
 	writes := 0
 	s.backend = &memoryBackend{authorize: func(_ context.Context, _ AuthorizationRequest, respond func(Authorization) error) error {
 		if err := respond(Authorization{DelegationToken: "token", GrantID: "grant"}); err != nil {

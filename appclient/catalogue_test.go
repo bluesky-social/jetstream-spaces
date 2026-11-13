@@ -22,22 +22,16 @@ type cataloguePage struct {
 func page(t *testing.T, s *Client, params string) cataloguePage {
 	t.Helper()
 	raw, err := invoke(s, "listManagedSpaces", params)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var out cataloguePage
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(raw, &out))
 	return out
 }
 
 func pageParams(t *testing.T, cursor string) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"limit": 1, "cursor": cursor})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return string(raw)
 }
 
@@ -55,7 +49,7 @@ func TestCatalogueSnapshotPagination(t *testing.T) {
 	defer s.catalogue.clear()
 	first := page(t, s, `{"limit":1}`)
 	require.False(t, len(first.Spaces) != 1 || first.Spaces[0] != refA.String() || first.Cursor == "" || first.Revision == "", "wrong first page")
-	require.False(t, backend.spaces[0] != refB, "backend snapshot mutated")
+	require.Equal(t, refB, backend.spaces[0], "backend snapshot mutated")
 	// A membership change affects the next traversal, not the current pages.
 	backend.spaces[0] = refA
 	backend.spaces = backend.spaces[:1]

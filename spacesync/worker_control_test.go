@@ -37,7 +37,7 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 	}
 	var requests atomic.Int32
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.False(t, r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String(), "inventory lost authority audience")
+		assert.Equal(t, ref.SpaceAuthority().String(), r.Header.Get("Atproto-Space-Audience"), "inventory lost authority audience")
 		switch requests.Add(1) {
 		case 1:
 			if _, present := r.URL.Query()["cursor"]; present {
@@ -387,7 +387,7 @@ func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *t
 			}
 			_ = json.NewEncoder(response).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{{Did: did.String(), RepoRev: head.Rev, SpaceRev: spaceRev, Data: head.Hash[:]}}})
 		case 2:
-			assert.False(t, request.URL.Query().Get("cursor") != spaceRev, "incremental inventory did not resume its processed spaceRev")
+			assert.Equal(t, spaceRev, request.URL.Query().Get("cursor"), "incremental inventory did not resume its processed spaceRev")
 			_, _ = response.Write([]byte(`{"repos":[]}`))
 		case 3:
 			if _, present := request.URL.Query()["cursor"]; present {

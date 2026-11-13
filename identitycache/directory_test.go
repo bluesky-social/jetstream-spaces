@@ -270,7 +270,7 @@ func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
 				},
 				handle: func(_ context.Context, h syntax.Handle) (*identity.Identity, error) {
 					handleCalls++
-					assert.False(t, h != a.Handle, "inner received unnormalized or unrelated handle %q", h)
+					assert.Equal(t, a.Handle, h, "inner received unnormalized or unrelated handle %q", h)
 					return a, nil
 				},
 			}
@@ -377,7 +377,7 @@ func TestLookupHandleRechecksCachedMapping(t *testing.T) {
 			current := original
 			inner := &directoryFuncs{
 				handle: func(_ context.Context, h syntax.Handle) (*identity.Identity, error) {
-					assert.False(t, h != original.Handle, "unnormalized lookup handle: %q", h)
+					assert.Equal(t, original.Handle, h, "unnormalized lookup handle: %q", h)
 					return original, nil
 				},
 				did: func(context.Context, syntax.DID) (*identity.Identity, error) {

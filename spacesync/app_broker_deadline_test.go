@@ -33,7 +33,7 @@ func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
 	}
 	go func() { finished <- broker.Call(ctx, "fresh", struct{}{}, &result) }()
 	next := appBrokerTestReadMessage(t, ctx, conn)
-	require.False(t, next.ID == request.ID, "request ID was reused")
+	require.NotEqual(t, request.ID, next.ID, "request ID was reused")
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": next.ID, "result": map[string]bool{"fresh": true}})
 	if err := <-finished; err != nil || !result.Fresh {
 		t.Fatalf("fresh call = %+v, %v", result, err)

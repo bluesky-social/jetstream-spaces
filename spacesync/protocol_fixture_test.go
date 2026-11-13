@@ -22,6 +22,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/dunglas/httpsfv"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Each upstream fixture owns its KEM key. Reused author DIDs in independent
@@ -34,22 +36,16 @@ type fixtureHost struct {
 func newFixtureHost(t *testing.T) *fixtureHost {
 	t.Helper()
 	key, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return &fixtureHost{t: t, kem: key}
 }
 
 func (h *fixtureHost) identity(did syntax.DID, host string, signer atcrypto.PrivateKey) identity.Identity {
 	h.t.Helper()
 	kem, err := atcrypto.ParsePublicUncompressedBytesP256(h.kem.PublicKey().Bytes())
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	require.NoError(h.t, err)
 	public, err := signer.PublicKey()
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	require.NoError(h.t, err)
 	return identity.ParseIdentity(&identity.DIDDocument{
 		DID: did,
 		VerificationMethod: []identity.DocVerificationMethod{
@@ -95,25 +91,24 @@ func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind stri
 		return
 	}
 	dictionary, err := httpsfv.UnmarshalDictionary(req.Header.Values("Atproto-Space-Want-Mac"))
-	if err != nil {
-		h.t.Errorf("parse MAC request: %v", err)
+	if !assert.NoError(h.t, err, "parse MAC request") {
 		return
 	}
 	item := func(name string) any {
 		member, ok := dictionary.Get(name)
-		if !ok {
-			h.t.Errorf("missing MAC request %s", name)
+		if !assert.True(h.t, ok, "missing MAC request %s", name) {
 			return nil
 		}
 		value, ok := member.(httpsfv.Item)
-		if !ok {
-			h.t.Errorf("invalid MAC request %s", name)
+		if !assert.True(h.t, ok, "invalid MAC request %s", name) {
 			return nil
 		}
 		return value.Value
 	}
-	if item("type") != kind || item("ver") != int64(1) {
-		h.t.Error("wrong MAC request type or version")
+	if !assert.Equal(h.t, kind, item("type"), "wrong MAC request type") {
+		return
+	}
+	if !assert.Equal(h.t, int64(1), item("ver"), "wrong MAC request version") {
 		return
 	}
 	share, ok := item("key_share").(string)
@@ -121,18 +116,15 @@ func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind stri
 		return
 	}
 	key, err := atcrypto.ParsePublicDIDKey(share)
-	if err != nil {
-		h.t.Errorf("parse MAC key share: %v", err)
+	if !assert.NoError(h.t, err, "parse MAC key share") {
 		return
 	}
 	public, err := ecdh.P256().NewPublicKey(key.UncompressedBytes())
-	if err != nil {
-		h.t.Errorf("parse P-256 MAC key share: %v", err)
+	if !assert.NoError(h.t, err, "parse P-256 MAC key share") {
 		return
 	}
 	dh, err := h.kem.ECDH(public)
-	if err != nil {
-		h.t.Errorf("fixture ECDH: %v", err)
+	if !assert.NoError(h.t, err, "fixture ECDH") {
 		return
 	}
 	extract := hmac.New(sha256.New, make([]byte, 32))

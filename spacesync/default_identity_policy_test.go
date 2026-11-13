@@ -27,9 +27,7 @@ func newDefaultPolicyManager(t *testing.T, allowLoopback bool) (*Manager, *ident
 		PublicJetstreamURL: "https://jetstream.example.com",
 		DataDir:            t.TempDir(),
 		AllowLoopback:      allowLoopback})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	base := manager.opts.Directory.(*identitycache.Directory).Inner.(*identity.BaseDirectory)
 	return manager, base
 }
@@ -45,9 +43,7 @@ func defaultPolicyRequest(t *testing.T, manager *Manager, base *identity.BaseDir
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, destination+"/.well-known/atproto-did", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := base.HTTPClient.Do(req)
 	if response != nil {
 		_ = response.Body.Close()

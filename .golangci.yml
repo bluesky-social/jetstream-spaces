@@ -4,14 +4,20 @@ linters:
   default: standard
   enable:
     - paralleltest
+    - testifylint
   settings:
     paralleltest:
       ignore-missing-subtests: true
+    testifylint:
+      # HTTP callbacks and cleanup must be able to report errors without Goexit.
+      disable:
+        - require-error
   exclusions:
     rules:
       - path: ^jetstream/
         linters:
           - paralleltest
+          - testifylint
 
 issues:
   max-issues-per-linter: 0

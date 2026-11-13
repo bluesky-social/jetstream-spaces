@@ -7,10 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bluesky-social/space-sync/internal/testhttp"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net"
 	"net/http"
@@ -31,9 +27,13 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type authorizationFixtureLog struct {
@@ -105,17 +105,11 @@ type authorizationFixture struct {
 func newAuthorizationFixture(t *testing.T, types ...string) *authorizationFixture {
 	t.Helper()
 	key, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	authorityKey, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	clientKey, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	f := &authorizationFixture{t: t, host: newFixtureHost(t), directory: identity.NewMockDirectory(), userKey: key, authorityKey: authorityKey,
 		config:       oauth.ClientConfig{ClientID: "https://host.example/client-metadata.json", PrivateKey: clientKey, KeyID: new("app-key")},
 		confidential: true, repos: make(map[syntax.SpaceRef]*authorizationFixtureRepo), grants: []string{"grant-one", "grant-two"},
@@ -129,15 +123,11 @@ func newAuthorizationFixture(t *testing.T, types ...string) *authorizationFixtur
 		ref := syntax.NewSpaceRef("did:web:authority.example", syntax.NSID(typ), syntax.RecordKey(fmt.Sprintf("board-%d", i)))
 		did := syntax.DID(fmt.Sprintf("did:web:writer-%d.example", i))
 		writerKey, err := atcrypto.GeneratePrivateKeyP256()
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		f.directory.Insert(f.host.identity(did, f.server.URL, writerKey))
 		collection := fmt.Sprintf("org.future.unknown%d", i)
 		record, err := atdata.MarshalCBOR(map[string]any{"$type": collection, "unknown": []any{true, "kept"}, "integer": int64(9007199254740993)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		car, rev := snapshotFixture(t, ref, did, writerKey, []fixtureRecord{{syntax.NSID(collection), "same", record}})
 		digest := lthash.New()
 		digest.Add(indexElement(collection+"/same", fixtureCID(t, record, 0x71)))
@@ -435,22 +425,14 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	f.secrets = append(f.secrets, broker)
 	f.mu.Unlock()
 	public, _, _ := launchWithdrawalRuntime(t, ctx, t.TempDir(), nil, testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
-	if err := public.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, public.WaitReady(ctx))
 	root, _ := url.Parse(f.server.URL)
 	authorization, err := testHTTPAuthorizationSource(root, broker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	manager, err := New(Options{PublicOrigin: "https://host.example", Authorization: authorization, Directory: f.directory, Client: spaces.NewClient(spaces.ClientOptions{Directory: f.directory, HTTPClient: DefaultHTTPClient(true)}), App: testAppCaller{root: f.server.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: dir, AllowLoopback: true, Diagnostics: &f.logs, ReconcileInterval: time.Hour, MaxConcurrentSpaces: 4, MaxAcquisitionsPerSecond: f.maxAcquisitionsPerSecond, RelayOnly: f.relayOnly})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, err := archive.New(archive.Config{DataDir: dir, Listener: listener, Upstream: manager, Routes: append(manager.Routes(), manager.PublicRoutes()...), LogOutput: &f.logs, MaxEventsPerBlock: 1})
 	if err != nil {
 		_ = listener.Close()
@@ -480,21 +462,15 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime) spacesyncapi.JetstreamSpacesGetStatus_Output {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.getStatus?limit=1000", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := testhttp.Client(t).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	var status spacesyncapi.JetstreamSpacesGetStatus_Output
 	if response.StatusCode != 200 {
 		t.Fatalf("status HTTP %d", response.StatusCode)
 	}
-	if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&status))
 	return status
 }
 
@@ -532,7 +508,7 @@ func TestAuthorizationAcceptanceBackfillAndRestart(t *testing.T) {
 	status := waitAuthorizationState(t, ctx, runtime, "authorized")
 	require.False(t, status.KnownSpaces != 2 || status.CompletedSpaces != 2, "unrelated space types not covered: %+v", status)
 	for _, source := range status.Sources {
-		require.False(t, source.CredentialExpiresAt == nil, "valid credential expiry not reported")
+		require.NotNil(t, source.CredentialExpiresAt, "valid credential expiry not reported")
 	}
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
 	require.NoError(t, err)
@@ -643,7 +619,7 @@ func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
 			if attempts != tc.attempts {
 				t.Fatalf("exchange attempts=%d want=%d", attempts, tc.attempts)
 			}
-			require.False(t, len(exclusions) != tc.attempts, "provider attempts did not match exchanges: %v", exclusions)
+			require.Len(t, exclusions, tc.attempts, "provider attempts did not match exchanges: %v", exclusions)
 			for i, excluded := range exclusions {
 				expected := []string(nil)
 				if tc.excluded {
@@ -811,7 +787,7 @@ func TestAuthorizationAcceptanceRevokedGrantExpiresWithoutPurging(t *testing.T) 
 	}
 	require.NoError(t, manager.receipt(sourceReceipt{Space: f.refs[0], Repo: repo.did}))
 	status = waitAuthorizationState(t, ctx, runtime, "noEligibleGrant")
-	require.False(t, status.Sources[0].CredentialExpiresAt != nil, "expired credential remains advertised")
+	require.Nil(t, status.Sources[0].CredentialExpiresAt, "expired credential remains advertised")
 	if head, err := manager.loadHead(f.refs[0], repo.did); err != nil || head == nil {
 		t.Fatalf("revoked grant purged data: head=%v err=%v", head, err)
 	}
@@ -875,9 +851,7 @@ func (f *authorizationFixture) assertRedacted(t *testing.T, status string) {
 	f.mu.Unlock()
 	logs := f.logs.String()
 	for _, secret := range secrets {
-		if secret != "" && (strings.Contains(status, secret) || strings.Contains(logs, secret)) {
-			t.Fatal("authorization material leaked into status or diagnostics")
-		}
+		require.False(t, secret != "" && (strings.Contains(status, secret) || strings.Contains(logs, secret)), "authorization material leaked into status or diagnostics")
 	}
 }
 

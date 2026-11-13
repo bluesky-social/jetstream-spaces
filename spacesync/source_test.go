@@ -5,10 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/bluesky-social/space-sync/internal/testhttp"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net"
 	"net/http"
@@ -26,12 +22,16 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/localnet"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func fixtureAuthorization() AuthorizationSource {
@@ -43,9 +43,7 @@ func fixtureAuthorization() AuthorizationSource {
 func fixtureCID(t *testing.T, data []byte, codec uint64) cid.Cid {
 	t.Helper()
 	c, err := (cid.Prefix{Version: 1, Codec: codec, MhType: multihash.SHA2_256, MhLength: 32}).Sum(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return c
 }
 
@@ -68,9 +66,7 @@ func snapshotFixtureAt(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer
 		hash.Add([]byte(record.collection.String() + "/" + record.rkey.String() + "/" + c.String()))
 	}
 	output, err := fixtureSTARSnapshot(ref, did, rev, hash.Sum256(), records)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return output, rev.String()
 }
 
@@ -82,21 +78,15 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	dir := identity.NewMockDirectory()
 	dir.Insert(host.identity(did, server.URL, signer))
 	credentialKey, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	credential, err := spaces.NewCredential("fixture-credential", credentialKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	client := spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: DefaultHTTPClient(true)})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
 	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin, manager.opts.AllowLoopback)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	w := &worker{manager: manager, ref: ref, ctx: ctx, cancel: cancel, registered: registeredCredential{client.Space(ref, credential), time.Now().Add(time.Hour), time.Now().Add(time.Hour / 2), time.Now().Add(time.Hour)}}
 	manager.workers[ref] = w
 	return w
@@ -145,7 +135,7 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 					if request.URL.Path != "/xrpc/com.atproto.space.getRepo" {
 						t.Errorf("unexpected source method: %s", request.URL.Path)
 					}
-					assert.False(t, request.Header.Get("Atproto-Space-Audience") != did.String(), "repo read did not use author audience")
+					assert.Equal(t, did.String(), request.Header.Get("Atproto-Space-Audience"), "repo read did not use author audience")
 					switch failure {
 					case "missing-mac":
 						fixtureMACFault(response, "missing")
@@ -162,9 +152,7 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 					require.False(t, err == nil || stage != nil, "untrusted snapshot escaped staging")
 					require.True(t, retryableSourceFailure(err), "untrusted STAR error would terminate the app-wide source instead of retrying")
 					require.NoError(t, filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
-						if err == nil && entry != nil && !entry.IsDir() {
-							t.Errorf("failed stage retained payload: %s", path)
-						}
+						assert.False(t, err == nil && entry != nil && !entry.IsDir(), "failed stage retained payload: %s", path)
 						return err
 					}))
 					return
@@ -210,7 +198,7 @@ func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T)
 			assert.Equal(t, "opaque-not-a-revision", r.URL.Query().Get("cursor"), "cursor was reinterpreted")
 			w.WriteHeader(400)
 		case 3:
-			assert.Equal(t, "", r.URL.Query().Get("cursor"), "stale inventory was not discarded")
+			assert.Empty(t, r.URL.Query().Get("cursor"), "stale inventory was not discarded")
 			assert.NoError(t, json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refB}, Revision: "2"}))
 		default:
 			t.Error("unexpected catalogue retry")

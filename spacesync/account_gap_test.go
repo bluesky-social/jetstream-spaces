@@ -43,9 +43,7 @@ func awaitAccountCondition(t *testing.T, ctx context.Context, condition func() b
 func accountFixtureRecord(t *testing.T, did string) segment.Event {
 	t.Helper()
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": did})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return segment.Event{Kind: segment.KindCreate, Space: syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "accounts").String(), DID: did, Collection: "com.example.record", Rkey: "same", Rev: "3l54abcde2222", WitnessedAt: time.Now().UnixMicro(), Payload: payload}
 }
 
@@ -71,7 +69,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 			return
 		}
 		did := r.URL.Query().Get("did")
-		assert.False(t, did == unrelated.String(), "unrelated author reached account status reconciliation")
+		assert.NotEqual(t, unrelated.String(), did, "unrelated author reached account status reconciliation")
 		if did == deleted.String() && failStatus.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return

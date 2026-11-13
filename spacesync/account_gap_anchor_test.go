@@ -101,7 +101,7 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 	assertAccountCursor(t, m, accountLiveKey, 0)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	require.NotEqual(t, "", m.replayGapAt, "quiet unanchored recovery claimed complete public coverage")
+	require.NotEmpty(t, m.replayGapAt, "quiet unanchored recovery claimed complete public coverage")
 }
 
 func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
@@ -201,7 +201,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 			t.Errorf("recovery checked status without fresh tip capture: %s", r.URL)
 		}
 		did := r.URL.Query().Get("did")
-		assert.False(t, did == acceptedDeleted.String(), "restart re-confirmed an already accepted deletion intent")
+		assert.NotEqual(t, acceptedDeleted.String(), did, "restart re-confirmed an already accepted deletion intent")
 		if did == remaining.String() && !restarted.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -316,7 +316,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 	var accounts []jetstream.Account
 	for _, row := range rows {
 		if row.Commit != nil {
-			require.False(t, row.DID == visited.String(), "unanchored partial sweep served author deleted during downtime: %+v", row)
+			require.NotEqual(t, visited.String(), row.DID, "unanchored partial sweep served author deleted during downtime: %+v", row)
 			require.False(t, row.DID != remaining.String() || !bytes.Equal(row.Commit.RecordCBOR, retained.Payload), "recovery changed unrelated private records: %+v", row)
 			retainedRecords++
 		}

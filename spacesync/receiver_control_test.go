@@ -71,9 +71,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	sign := func(issuer syntax.DID, audience string, endpoint syntax.NSID, ttl time.Duration) string {
 		t.Helper()
 		token, err := auth.SignServiceAuth(issuer, audience, ttl, &endpoint, key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return "Bearer " + token
 	}
 	validAuth := sign(ref.SpaceAuthority(), service, method, time.Minute)
@@ -81,9 +79,7 @@ func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	encode := func(input atproto.SpaceNotifyWrite_Input) string {
 		t.Helper()
 		body, err := json.Marshal(input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return string(body)
 	}
 	invalidSpace, invalidRepo, invalidRev, invalidHash, invalidSpaceRev := valid, valid, valid, valid, valid

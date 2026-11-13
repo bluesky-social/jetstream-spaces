@@ -3,9 +3,6 @@ package spacesync
 import (
 	"context"
 	"encoding/json"
-	"github.com/bluesky-social/space-sync/protocol"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +11,9 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCatalogueRejectsInvalidPaginationWithoutPartialResult(t *testing.T) {

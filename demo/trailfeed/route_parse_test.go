@@ -15,9 +15,7 @@ const testNow = "2026-10-30T12:00:00Z"
 func testNowTime(t *testing.T) time.Time {
 	t.Helper()
 	value, err := time.Parse(time.RFC3339, testNow)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
@@ -172,7 +170,7 @@ func TestSimplifyPositionsKeepsEndpoints(t *testing.T) {
 		points[i] = latLng{Lat: float64(i) / 1000, Lng: -122 + float64(i)/10000}
 	}
 	out := simplifyPositions(points, maxMapPoints)
-	require.False(t, len(out) > maxMapPoints+1, "simplified to %d points", len(out))
+	require.LessOrEqual(t, len(out), maxMapPoints+1, "simplified to %d points", len(out))
 	require.False(t, out[0] != points[0] || out[len(out)-1] != points[len(points)-1], "endpoints were not preserved")
 }
 
@@ -186,7 +184,7 @@ func TestSimplifySegmentsPreservesBreaks(t *testing.T) {
 		}
 	}
 	out := simplifySegments(points, maxMapPoints)
-	require.False(t, len(out) > maxMapPoints, "simplified to %d points", len(out))
+	require.LessOrEqual(t, len(out), maxMapPoints, "simplified to %d points", len(out))
 	breaks := 0
 	for _, point := range out {
 		if point.Break {

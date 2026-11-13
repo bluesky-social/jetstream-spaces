@@ -45,9 +45,7 @@ func appBrokerTestNew(t *testing.T, handler appwire.Handler) (*appBroker, *appBr
 	t.Helper()
 	ready := make(chan struct{}, 1)
 	broker, err := newAppBroker(appBrokerTestSecret, handler, func() { ready <- struct{}{} })
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	server := httptest.NewServer(broker)
 	t.Cleanup(func() { _ = broker.Close(); server.Close() })
 	return broker, &appBrokerTestServer{Server: server, ready: ready}
@@ -60,9 +58,7 @@ func appBrokerTestDial(t *testing.T, ctx context.Context, server *appBrokerTestS
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + appBrokerTestSecret}},
 		Subprotocols: []string{protocol.Subprotocol},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	// The client can finish its upgrade before ServeHTTP installs b.active.
 	server.waitReady(t, ctx)
@@ -80,28 +76,18 @@ type appBrokerTestWireMessage struct {
 func appBrokerTestReadMessage(t *testing.T, ctx context.Context, conn *websocket.Conn) appBrokerTestWireMessage {
 	t.Helper()
 	typ, data, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if typ != websocket.MessageText {
-		t.Fatalf("message type = %v", typ)
-	}
+	require.NoError(t, err)
+	require.Equal(t, websocket.MessageText, typ, "message type = %v", typ)
 	var message appBrokerTestWireMessage
-	if err := json.Unmarshal(data, &message); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(data, &message))
 	return message
 }
 
 func appBrokerTestWriteMessage(t *testing.T, ctx context.Context, conn *websocket.Conn, value any) {
 	t.Helper()
 	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, data))
 }
 
 func appBrokerTestAssertCode(t *testing.T, err error, want string) {
@@ -300,7 +286,7 @@ func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
 		id := fmt.Sprint(i + 1)
 		appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": id, "method": method, "params": struct{}{}})
 		message := appBrokerTestReadMessage(t, ctx, conn)
-		require.False(t, message.ID != id, "extra response = %+v", message)
+		require.Equal(t, id, message.ID, "extra response = %+v", message)
 		want := "InternalServerError"
 		if method == "wrapped" {
 			want = "NoEligibleGrant"

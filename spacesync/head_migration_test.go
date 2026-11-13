@@ -23,18 +23,14 @@ func legacyHeadJSON(t *testing.T, head repoHead) []byte {
 	t.Helper()
 	// These are the exact pre-cutover JSON field names and array encodings.
 	value, err := json.Marshal(map[string]any{"author": head.Author, "rev": head.Rev, "hash": head.Hash, "lanes": head.Lanes, "epoch": head.Epoch})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
 func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef) ([]repoHead, [][]byte) {
 	t.Helper()
 	record, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": "preserved"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	recordCID := fixtureCID(t, record, cid.DagCBOR)
 	hash := lthash.New()
 	hash.Add(indexElement("com.example.record/same", recordCID))
@@ -64,25 +60,17 @@ func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.S
 func assertMigrationReplay(t *testing.T, ctx context.Context, host string, want int) {
 	t.Helper()
 	client, err := jetstream.Subscribe(host, jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	count := 0
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
-			if event.Commit == nil || event.Commit.Collection != "com.example.record" || event.Commit.Rkey != "same" {
-				t.Fatalf("migration invented or changed an event: %+v", event)
-			}
+			require.False(t, event.Commit == nil || event.Commit.Collection != "com.example.record" || event.Commit.Rkey != "same", "migration invented or changed an event: %+v", event)
 			count++
 		}
 	}
-	if count != want {
-		t.Fatalf("migration changed retained archive records: got=%d want=%d", count, want)
-	}
+	require.Equal(t, want, count, "migration changed retained archive records: got=%d want=%d", count, want)
 }
 
 func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {

@@ -225,7 +225,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 					records++
 				}
 				if row.Account != nil {
-					require.False(t, *row.Account != publicDeletion, "consumer received invented or no-interest account lifecycle: %+v", row)
+					require.Equal(t, publicDeletion, *row.Account, "consumer received invented or no-interest account lifecycle: %+v", row)
 					deletions++
 				}
 			}

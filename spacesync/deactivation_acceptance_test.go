@@ -108,18 +108,12 @@ func TestAccountDeactivationHidesConsumerBytesReversiblyAcrossRestart(t *testing
 func deactivationDownload(t *testing.T, ctx context.Context, runtime *archive.Runtime, method string, query url.Values) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces."+method+"?"+query.Encode(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := DefaultHTTPClient(true).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("%s returned HTTP %d, hiding one author must not deny the unaffected author: %s", method, response.StatusCode, body)
 	}
@@ -130,20 +124,14 @@ func deactivationDownloadSegment(t *testing.T, ctx context.Context, runtime *arc
 	t.Helper()
 	body := deactivationDownload(t, ctx, runtime, "getSegment", url.Values{"name": {name}})
 	path := filepath.Join(t.TempDir(), "download.jss")
-	if err := os.WriteFile(path, body, 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, body, 0600))
 	reader, err := segment.Open(segment.ReaderConfig{Path: path})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = reader.Close() }()
 	var blocks [][]segment.Event
 	for i := range reader.Blocks() {
 		rows, err := reader.DecodeBlock(i)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		blocks = append(blocks, rows)
 	}
 	return blocks
@@ -156,9 +144,7 @@ func deactivationSharedArtifact(t *testing.T, ctx context.Context, runtime *arch
 			Name string `json:"name"`
 		} `json:"segments"`
 	}
-	if err := json.Unmarshal(deactivationDownload(t, ctx, runtime, "listSegments", url.Values{}), &inventory); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(deactivationDownload(t, ctx, runtime, "listSegments", url.Values{}), &inventory))
 	for _, file := range inventory.Segments {
 		for i, rows := range deactivationDownloadSegment(t, ctx, runtime, file.Name) {
 			var aSeq, bSeq uint64
@@ -202,7 +188,7 @@ func assertDeactivationArtifactRows(t *testing.T, rows []segment.Event, a, b seg
 			t.Errorf("download changed original identity or CBOR for %s", row.DID)
 		}
 	}
-	assert.False(t, (seenA > 0) != visible, "downloadable private A records=%d, visible=%t", seenA, visible)
+	assert.Equal(t, visible, seenA > 0, "downloadable private A records=%d, visible=%t", seenA, visible)
 	assert.Equal(t, 1, seenB, "unaffected author's original private record count=%d, want 1", seenB)
 }
 
@@ -233,22 +219,18 @@ func assertDeactivationClientRows(t *testing.T, rows []jetstream.Event, a, b seg
 			t.Errorf("standard client changed original sequence for %s: got %d, want %d", row.DID, row.Seq, want.Seq)
 		}
 	}
-	assert.False(t, (seenA > 0) != visible, "standard client received private A records=%d, visible=%t", seenA, visible)
+	assert.Equal(t, visible, seenA > 0, "standard client received private A records=%d, visible=%t", seenA, visible)
 	assert.NotEqual(t, 0, seenB, "standard client lost the unaffected author's private CBOR")
 }
 
 func deactivationLiveThrough(t *testing.T, ctx context.Context, runtime *archive.Runtime, after, through uint64) []jetstream.Event {
 	t.Helper()
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithLiveCursor(after), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var rows []jetstream.Event
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		rows = append(rows, batch.Events()...)
 		if batch.LastCursor() == through {
 			return rows
