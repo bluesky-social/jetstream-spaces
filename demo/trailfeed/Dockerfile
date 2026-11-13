@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.29
 
-FROM --platform=$BUILDPLATFORM node:24-bookworm AS web
+FROM --platform=$BUILDPLATFORM node:26-bookworm AS web
 
 WORKDIR /src
 
