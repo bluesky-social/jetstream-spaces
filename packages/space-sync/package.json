@@ -1,0 +1,69 @@
+{
+  "name": "@bsky/space-sync",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "description": "Clients for a space-sync daemon: the app control connection (catalogue and OAuth-backed authorizations) and the private event stream and archive",
+  "keywords": [
+    "atproto",
+    "bluesky",
+    "space",
+    "space-sync"
+  ],
+  "homepage": "https://bsky.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bluesky-social/space-sync",
+    "directory": "packages/space-sync"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/*.tsbuildinfo",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "build": "tsc6 --build tsconfig.build.json",
+    "typecheck": "tsc6 --build tsconfig.json",
+    "test": "vitest --run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@atproto/lex-cbor": "link:../../../atproto/packages/lex/lex-cbor",
+    "@atproto/lex-client": "link:../../../atproto/packages/lex/lex-client",
+    "@atproto/lex-data": "link:../../../atproto/packages/lex/lex-data",
+    "@atproto/lex-json": "link:../../../atproto/packages/lex/lex-json",
+    "@atproto/lex-schema": "link:../../../atproto/packages/lex/lex-schema",
+    "@atproto/lex-space": "link:../../../atproto/packages/lex/lex-space",
+    "@atproto/space": "link:../../../atproto/packages/space",
+    "@atproto/syntax": "link:../../../atproto/packages/syntax",
+    "@atproto/ws-client": "link:../../../atproto/packages/ws-client",
+    "ipaddr.js": "^2.5.0"
+  },
+  "peerDependencies": {
+    "@atproto/oauth-client": ">=0.8.5"
+  },
+  "devDependencies": {
+    "@atproto/jwk": "link:../../../atproto/packages/oauth/jwk",
+    "@atproto/jwk-jose": "link:../../../atproto/packages/oauth/jwk-jose",
+    "@atproto/oauth-client": "link:../../../atproto/packages/oauth/oauth-client",
+    "@types/node": "^22.19.0",
+    "@types/ws": "^8.18.1",
+    "prettier": "^3.9.10",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^4.1.10",
+    "ws": "^8.21.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "ESNext.Disposable"],
+    "types": ["node"],
+    "composite": false,
+    "noEmit": true,
+  },
+  "include": ["./src", "./tests", "./vitest.config.ts"],
+}
