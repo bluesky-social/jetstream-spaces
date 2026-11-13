@@ -1,3 +1,5 @@
 self-hosted-runner:
   labels:
     - arc
+    # GitHub-hosted image not yet recognized by the pinned actionlint version.
+    - ubuntu-26.04
