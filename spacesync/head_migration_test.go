@@ -16,24 +16,21 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/require"
 )
 
 func legacyHeadJSON(t *testing.T, head repoHead) []byte {
 	t.Helper()
 	// These are the exact pre-cutover JSON field names and array encodings.
 	value, err := json.Marshal(map[string]any{"author": head.Author, "rev": head.Rev, "hash": head.Hash, "lanes": head.Lanes, "epoch": head.Epoch})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
 func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef) ([]repoHead, [][]byte) {
 	t.Helper()
 	record, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": "preserved"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	recordCID := fixtureCID(t, record, cid.DagCBOR)
 	hash := lthash.New()
 	hash.Add(indexElement("com.example.record/same", recordCID))
@@ -63,28 +60,22 @@ func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.S
 func assertMigrationReplay(t *testing.T, ctx context.Context, host string, want int) {
 	t.Helper()
 	client, err := jetstream.Subscribe(host, jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	count := 0
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
-			if event.Commit == nil || event.Commit.Collection != "com.example.record" || event.Commit.Rkey != "same" {
-				t.Fatalf("migration invented or changed an event: %+v", event)
-			}
+			require.False(t, event.Commit == nil || event.Commit.Collection != "com.example.record" || event.Commit.Rkey != "same", "migration invented or changed an event: %+v", event)
 			count++
 		}
 	}
-	if count != want {
-		t.Fatalf("migration changed retained archive records: got=%d want=%d", count, want)
-	}
+	require.Equal(t, want, count, "migration changed retained archive records: got=%d want=%d", count, want)
 }
 
 func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "migration")
@@ -94,12 +85,10 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 	heads, _ := seedLegacyMigrationHeads(t, ctx, sink, ref)
 	first := marshalRepoHead(heads[0])
 	// This is the durable state at the exact crash boundary between batches.
-	if err := m.state.MigrateRepoHeads([]archive.Mutation{
+	require.NoError(t, m.state.MigrateRepoHeads([]archive.Mutation{
 		{Key: []byte(repoPrefix(ref, heads[0].Author) + "head"), Value: first},
 		{Key: []byte(headMigrationProgressKey), Value: []byte(headIndexKey(ref, heads[0].Author))},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	stop()
 	restarted := &Manager{}
 	runtime, _, _ := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
@@ -108,16 +97,10 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 	})
 	for _, head := range heads {
 		raw, exists, err := restarted.state.Get([]byte(repoPrefix(ref, head.Author) + "head"))
-		if err != nil || !exists {
-			t.Fatalf("migration lost a head: %v", err)
-		}
+		require.False(t, err != nil || !exists, "migration lost a head: %v", err)
 		decoded, err := unmarshalRepoHead(raw)
-		if err != nil || decoded != head {
-			t.Fatalf("migration changed a verified head: %+v %v", decoded, err)
-		}
-		if head.Author == heads[0].Author && !bytes.Equal(raw, first) {
-			t.Fatal("resume rewrote the committed binary prefix")
-		}
+		require.False(t, err != nil || decoded != head, "migration changed a verified head: %+v %v", decoded, err)
+		require.False(t, head.Author == heads[0].Author && !bytes.Equal(raw, first), "resume rewrote the committed binary prefix")
 	}
 	if version, exists, err := restarted.state.Get([]byte(headMigrationVersionKey)); err != nil || !exists || string(version) != "1" {
 		t.Fatalf("migration did not commit final version: %q %v", version, err)
@@ -132,6 +115,8 @@ func TestRepoHeadMigrationResumesAnInterruptedDurableBatch(t *testing.T) {
 }
 
 func TestRepoHeadMigrationRejectsMalformedJSONWithoutPurgingOrAdvancing(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "invalid-migration")
@@ -155,9 +140,7 @@ func TestRepoHeadMigrationRejectsMalformedJSONWithoutPurgingOrAdvancing(t *testi
 		if i == 1 {
 			want = malformed
 		}
-		if err != nil || !exists || !bytes.Equal(raw, want) {
-			t.Fatalf("failed batch modified an existing head: %v", err)
-		}
+		require.False(t, err != nil || !exists || !bytes.Equal(raw, want), "failed batch modified an existing head: %v", err)
 		if retained, err := m.state.HasAuthor(head.Author.String()); err != nil || !retained {
 			t.Fatalf("migration purged retained author %s: %v", head.Author, err)
 		}

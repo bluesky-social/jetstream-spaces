@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,10 +35,13 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -71,10 +73,10 @@ const (
 //
 // The full durable backfill can exceed the ordinary go test deadline. The
 // timeout override above is recommended, never used to reduce the population.
+//
+//nolint:paralleltest // Each million-space stress test needs exclusive CPU, memory and disk capacity.
 func TestLoad(t *testing.T) {
-	if testing.Short() {
-		t.Fatal("unexercised prerequisite: TestLoad requires the full 1M-space/3M-repo run; remove -short")
-	}
+	require.False(t, testing.Short(), "unexercised prerequisite: TestLoad requires the full 1M-space/3M-repo run; remove -short")
 	if _, err := loadResidentBytes(); err != nil {
 		t.Fatalf("unexercised prerequisite: Linux resident-memory accounting through /proc/self/statm: %v", err)
 	}
@@ -84,13 +86,9 @@ func TestLoad(t *testing.T) {
 	f := newLoadFixture(t, ctx)
 	defer f.close()
 	root, err := url.Parse(f.app.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	audit := &loadAcquisitionAudit{failed: make(chan error, 1)}
 	// Audit the actual AuthorizationSource invocation, not HTTP arrival times:
 	// independent network scheduling must not create a false apparent burst.
@@ -104,9 +102,7 @@ func TestLoad(t *testing.T) {
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
 		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	upstream := &loadUpstream{Manager: m}
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: upstream,
@@ -115,9 +111,7 @@ func TestLoad(t *testing.T) {
 		// 4096-event policy, so the block-count limit is checked, not forced.
 		CompactionInterval: 365 * 24 * time.Hour,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	var stopOnce sync.Once
@@ -127,9 +121,7 @@ func TestLoad(t *testing.T) {
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
 			}
-			if err := r.Close(); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, r.Close())
 		})
 	}
 	defer stop()
@@ -141,9 +133,7 @@ func TestLoad(t *testing.T) {
 	for !backfilled {
 		select {
 		case err := <-ready:
-			if err != nil {
-				t.Fatalf("real manager backfill: %v", err)
-			}
+			require.NoError(t, err, "real manager backfill: %v", err)
 			backfilled = true
 		case err := <-audit.failed:
 			t.Fatalf("credential acquisition rate, including boot: %v", err)
@@ -165,9 +155,7 @@ func TestLoad(t *testing.T) {
 				}
 			}
 			m.mu.Unlock()
-			if failure != "" {
-				t.Fatalf("unexpected %s failure in healthy full-scale fixture: %s", phase, failure)
-			}
+			require.Empty(t, failure, "unexpected %s failure in healthy full-scale fixture: %s", phase, failure)
 		}
 	}
 	if got := f.snapshots.Load(); got != loadRepos {
@@ -225,10 +213,10 @@ func TestLoad(t *testing.T) {
 // takes one verified snapshot. RSS monitoring covers the whole run.
 //
 // go test -tags loadtest -run '^TestLoadRelayOnly$' -timeout=0 -v ./spacesync
+//
+//nolint:paralleltest // Each million-space stress test needs exclusive CPU, memory and disk capacity.
 func TestLoadRelayOnly(t *testing.T) {
-	if testing.Short() {
-		t.Fatal("unexercised prerequisite: TestLoadRelayOnly requires the full 1M-space/3M-writer population; remove -short")
-	}
+	require.False(t, testing.Short(), "unexercised prerequisite: TestLoadRelayOnly requires the full 1M-space/3M-writer population; remove -short")
 	if _, err := loadResidentBytes(); err != nil {
 		t.Fatalf("unexercised prerequisite: Linux resident-memory accounting through /proc/self/statm: %v", err)
 	}
@@ -239,13 +227,9 @@ func TestLoadRelayOnly(t *testing.T) {
 	f := newLoadFixture(t, ctx)
 	defer f.close()
 	root, err := url.Parse(f.app.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	provider, err := testHTTPAuthorizationSource(root, loadBrokerSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	audit := &loadAcquisitionAudit{failed: make(chan error, 1)}
 	source := func(ctx context.Context, req AuthorizationRequest) (*Authorization, error) {
 		audit.start()
@@ -257,17 +241,13 @@ func TestLoadRelayOnly(t *testing.T) {
 		MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16,
 		MaxAcquisitionsPerSecond: loadAcquisitionsPerSecond,
 		ReconcileInterval:        365 * 24 * time.Hour, FullInventoryInterval: 365 * 24 * time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	r, err := archive.New(archive.Config{
 		DataDir: m.opts.DataDir, Addr: "127.0.0.1:0", Upstream: m,
 		Routes: append(m.Routes(), m.PublicRoutes()...), LogOutput: io.Discard, ShutdownTimeout: time.Minute,
 		CompactionInterval: 365 * 24 * time.Hour,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	started := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
@@ -278,9 +258,7 @@ func TestLoadRelayOnly(t *testing.T) {
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Error(err)
 			}
-			if err := r.Close(); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, r.Close())
 		})
 	}
 	defer stop()
@@ -316,9 +294,7 @@ func TestLoadRelayOnly(t *testing.T) {
 				}
 			}
 			m.mu.Unlock()
-			if failure != "" {
-				t.Fatalf("unexpected relay-only failure in healthy full-scale fixture: %s", failure)
-			}
+			require.Empty(t, failure, "unexpected relay-only failure in healthy full-scale fixture: %s", failure)
 		}
 	}
 	registered := time.Since(started)
@@ -385,9 +361,7 @@ func loadVerifyRelayArchive(t *testing.T, dir string, f *loadFixture) {
 		seenWrites[update.number] = true
 	})
 	for number, seen := range seenWrites {
-		if !seen {
-			t.Fatalf("relay-only archive lost write %d", number)
-		}
+		require.True(t, seen, "relay-only archive lost write %d", number)
 	}
 	if len(synced) != loadHotSpaces*loadWriters {
 		t.Fatalf("relay-only first-write snapshots in archive=%d, want %d", len(synced), loadHotSpaces*loadWriters)
@@ -643,21 +617,15 @@ type loadFixture struct {
 func newLoadFixture(t *testing.T, ctx context.Context) *loadFixture {
 	t.Helper()
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	records := make([]fixtureRecord, loadRecords)
 	for i := range records {
 		data, err := atdata.MarshalCBOR(map[string]any{"$type": loadCollection, "initial": int64(i)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		records[i] = fixtureRecord{syntax.NSID(loadCollection), syntax.RecordKey(fmt.Sprintf("r%03d", i)), data}
 	}
 	initial, err := newLoadSnapshot(records)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	host := newFixtureHost(t)
 	f := &loadFixture{host: host, ctx: ctx, signer: signer, initial: initial, initialRev: syntax.NewTIDFromInteger(1000), directory: &loadDirectory{host: host, signer: signer}, accounts: make(chan []byte, 1), updates: make(map[int][]*loadUpdate)}
 	for i := range loadHosts {
@@ -998,7 +966,7 @@ func (f *loadFixture) publicAccounts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		for {
 			select {
 			case frame := <-f.accounts:
@@ -1026,16 +994,10 @@ func loadHeadDigest(t *testing.T, m *Manager, initial *loadSnapshot) [32]byte {
 			did := loadDID(space*loadWriters + writer)
 			key := []byte(repoPrefix(ref, did) + "head")
 			data, found, err := m.state.Get(key)
-			if err != nil || !found {
-				t.Fatalf("full-population head %s/%s: found=%t err=%v", ref, did, found, err)
-			}
+			require.False(t, err != nil || !found, "full-population head %s/%s: found=%t err=%v", ref, did, found, err)
 			head, err := unmarshalRepoHead(data)
-			if err != nil || head.Author != did || head.Rev != initialRev || head.Hash != initial.hash || head.Lanes != initial.lanes {
-				t.Fatalf("verified binary head %s/%s does not match signed snapshot: err=%v", ref, did, err)
-			}
-			if !bytes.Equal(data, marshalRepoHead(head)) {
-				t.Fatalf("head %s/%s is not canonical binary", ref, did)
-			}
+			require.False(t, err != nil || head.Author != did || head.Rev != initialRev || head.Hash != initial.hash || head.Lanes != initial.lanes, "verified binary head %s/%s does not match signed snapshot: err=%v", ref, did, err)
+			require.True(t, bytes.Equal(data, marshalRepoHead(head)), "head %s/%s is not canonical binary", ref, did)
 			_, _ = hash.Write(key)
 			_, _ = hash.Write(data)
 		}
@@ -1052,9 +1014,7 @@ func loadUntrackedDeletion(t *testing.T, ctx context.Context, m *Manager, r *arc
 	beforeHostCalls, beforeWrites := f.statusCalls.Load(), m.headWrites.Load()
 	timestamp := time.Now().UTC().Format(time.RFC3339Nano)
 	frame, err := json.Marshal(map[string]any{"$type": "message", "payload": map[string]any{"$type": "network.bsky.jetstream.subscribeEvents#account", "seq": 1, "did": absent, "time": timestamp, "account": map[string]any{"did": absent, "seq": 1, "time": timestamp, "active": false, "status": "deleted"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	select {
 	case f.accounts <- frame:
 	case <-ctx.Done():
@@ -1065,17 +1025,11 @@ func loadUntrackedDeletion(t *testing.T, ctx context.Context, m *Manager, r *arc
 		defer m.mu.Unlock()
 		return m.accountReceived == 1 && m.accountApplied == 1
 	})
-	if f.statusCalls.Load() != beforeHostCalls {
-		t.Error("untracked account deletion contacted a PDS")
-	}
-	if m.headWrites.Load() != beforeWrites {
-		t.Error("untracked account deletion rewrote a repo head")
-	}
+	assert.Equal(t, beforeHostCalls, f.statusCalls.Load(), "untracked account deletion contacted a PDS")
+	assert.Equal(t, beforeWrites, m.headWrites.Load(), "untracked account deletion rewrote a repo head")
 	for _, prefix := range []string{"source/account/receipt/", "source/account/status/", "source/deletedAccount/"} {
 		rows, err := m.state.Scan([]byte(prefix))
-		if err != nil || len(rows) != 0 {
-			t.Fatalf("untracked account was journaled or retained: prefix=%s rows=%d err=%v", prefix, len(rows), err)
-		}
+		require.False(t, err != nil || len(rows) != 0, "untracked account was journaled or retained: prefix=%s rows=%d err=%v", prefix, len(rows), err)
 	}
 	if after := loadSegmentStats(t, m.opts.DataDir); !equalLoadSegmentStats(before, after) {
 		t.Error("untracked deletion changed archive files (purge/marker must not run)")
@@ -1095,18 +1049,12 @@ type loadFileStat struct {
 func loadSegmentStats(t *testing.T, dir string) []loadFileStat {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "segments", "*.jss"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatal("real archive has no segment files")
-	}
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "real archive has no segment files")
 	stats := make([]loadFileStat, 0, len(files))
 	for _, path := range files {
 		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		stats = append(stats, loadFileStat{path, info.Size(), info.ModTime(), info})
 	}
 	return stats
@@ -1152,7 +1100,7 @@ func loadPostNotification(ctx context.Context, client *http.Client, address stri
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, err = io.Copy(io.Discard, resp.Body)
 	if err != nil {
 		return err
@@ -1169,9 +1117,7 @@ func loadNotifyTokens(t *testing.T, f *loadFixture, lifetime time.Duration) [loa
 	for i := range tokens {
 		var err error
 		tokens[i], err = auth.SignServiceAuth(loadRef(i).SpaceAuthority(), loadService, lifetime, &method, f.signer)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 	return tokens
 }
@@ -1182,9 +1128,7 @@ func loadWarmReaders(t *testing.T, ctx context.Context, m *Manager, r *archive.R
 	tokens := loadNotifyTokens(t, f, 10*time.Minute)
 	client := DefaultHTTPClient(true)
 	for i := range loadHotSpaces {
-		if err := loadPostNotification(ctx, client, r.Addr(), loadRef(i), loadDID(i*loadWriters), f.initialRev, f.initial.hash, tokens[i%loadHosts]); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, loadPostNotification(ctx, client, r.Addr(), loadRef(i), loadDID(i*loadWriters), f.initialRev, f.initial.hash, tokens[i%loadHosts]))
 	}
 	loadEventually(t, ctx, 15*time.Minute, "10k-space active working set receipts", func() bool {
 		rows, err := m.state.Scan([]byte("source/receipts/"))
@@ -1229,10 +1173,8 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := jetstream.Subscribe("http://"+r.Addr(), jetstream.WithSpaces(), jetstream.WithBatchSize(1), jetstream.WithCollection(loadCollection), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
 	latencies := make([]time.Duration, 0, loadWrites)
 	observed := make([]bool, loadWrites)
 	observations := make(chan time.Duration, loadWrites)
@@ -1394,9 +1336,7 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 	p99 := latencies[(99*len(latencies)+99)/100-1]
 	t.Logf("real notifyWrite -> readable and durable archive: writes=%d offered=200/s duration=%s p99=%s max=%s", len(latencies), loadWriteDuration, p99, latencies[len(latencies)-1])
-	if p99 >= 5*time.Second {
-		t.Fatalf("notifyWrite -> durable archive p99=%s, must be <5s at 200 writes/s", p99)
-	}
+	require.Less(t, p99, 5*time.Second, "notifyWrite -> durable archive p99=%s, must be <5s at 200 writes/s", p99)
 }
 
 // loadVisitArchive decodes every block of every segment in sequence order and
@@ -1443,9 +1383,7 @@ func loadVisitArchive(t *testing.T, stats []loadFileStat, visit func(segment.Eve
 				visit(row)
 			}
 		}
-		if err := reader.Close(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reader.Close())
 	}
 	return maximumBlocks
 }

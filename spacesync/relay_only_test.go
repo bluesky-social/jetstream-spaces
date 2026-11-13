@@ -17,6 +17,7 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/require"
 )
 
 func relayStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime, done func(spacesyncapi.JetstreamSpacesGetStatus_Output) bool) spacesyncapi.JetstreamSpacesGetStatus_Output {
@@ -53,6 +54,8 @@ func (f *authorizationFixture) counts() (repoCalls, listCalls, registrations int
 // existing writers are never downloaded, every space still registers, and
 // completion reports registration rather than historical coverage.
 func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board", "org.unrelated.community", "com.example.stopped")
@@ -78,22 +81,16 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 		}
 		return status.CompletedSpaces == 2
 	})
-	if status.KnownSpaces != 3 {
-		t.Fatalf("catalogue spaces miscounted: %+v", status)
-	}
+	require.Equal(t, int64(3), status.KnownSpaces, "catalogue spaces miscounted: %+v", status)
 	for _, source := range status.Sources {
-		if source.Complete != (source.Space != stopped.String()) {
-			t.Fatalf("relay-only completion does not mean registration: %+v", source)
-		}
+		require.Equal(t, source.Space != stopped.String(), source.Complete, "relay-only completion does not mean registration: %+v", source)
 	}
 	if repoCalls, listCalls, registrations := f.counts(); repoCalls != 0 || listCalls != 0 || registrations != 2 {
 		t.Fatalf("relay-only background work: repo=%d list=%d registrations=%d", repoCalls, listCalls, registrations)
 	}
 	// A real reconcile keeps registrations current but neither inventories nor
 	// snapshots spaces without heads.
-	if err := manager.reconcile(ctx, relaySink(manager)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
 	if repoCalls, listCalls, registrations := f.counts(); repoCalls != 0 || listCalls != 0 || registrations != 2 {
 		t.Fatalf("relay-only reconcile crawled head-less spaces: repo=%d list=%d registrations=%d", repoCalls, listCalls, registrations)
 	}
@@ -110,15 +107,11 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, after uint64, done func([]jetstream.Event) bool) []jetstream.Event {
 	t.Helper()
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(after), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var seen []jetstream.Event
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		seen = append(seen, batch.Events()...)
 		if done(seen) {
 			return seen
@@ -133,14 +126,14 @@ func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, af
 // Reconcile then inventories only the headed space and still never snapshots
 // a head-less writer.
 func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
 	f.relayOnly = true
 	authorityPublic, err := f.authorityKey.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: authorityPublic.Multibase()}}})
 	ref := f.refs[0]
 	repo := f.repos[ref]
@@ -176,22 +169,16 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 
 	value := map[string]any{"$type": repo.collection, "value": int64(2)}
 	second, err := atdata.MarshalCBOR(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	secondCID := fixtureCID(t, second, cid.DagCBOR)
 	rev2 := syntax.NewTIDFromInteger(2345)
 	digest := lthash.New()
 	digest.Add(indexElement(repo.collection+"/same", fixtureCID(t, repo.record, cid.DagCBOR)))
 	digest.Add(indexElement(repo.collection+"/second", secondCID))
 	commit, err := spaces.NewCommit(digest.Sum256(), rev2, ref, repo.did)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// getRepo must stay consistent with listRepos after the fixture advances:
 	// a retried refresh may legitimately fall back from the oplog to a snapshot.
 	car, _ := snapshotFixtureAt(t, ref, repo.did, repo.key, []fixtureRecord{
@@ -216,9 +203,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	})
 	// Stream rows can arrive before Apply publishes the source head. Finish the
 	// notification before testing reconciliation of an unchanged writer.
-	if err := manager.drainReceipts(ctx, relaySink(manager)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.drainReceipts(ctx, relaySink(manager)))
 	if repoCalls, _, _ := f.counts(); repoCalls != 2 {
 		t.Fatalf("later notified write was not one oplog read: repo calls=%d", repoCalls)
 	}
@@ -227,13 +212,9 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	f.mu.Lock()
 	f.extraRepos[ref] = []atproto.SpaceListRepos_Repo{{Did: stranger.String(), RepoRev: rev2.String(), SpaceRev: rev2.String(), Data: repo.hash[:]}}
 	f.mu.Unlock()
-	if err := manager.reconcile(ctx, relaySink(manager)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
 	repoCalls, listCalls, _ := f.counts()
-	if listCalls == 0 || repoCalls != 2 {
-		t.Fatalf("relay-only reconcile of a headed space: list=%d repo=%d", listCalls, repoCalls)
-	}
+	require.False(t, listCalls == 0 || repoCalls != 2, "relay-only reconcile of a headed space: list=%d repo=%d", listCalls, repoCalls)
 	if head, err := manager.loadHead(ref, stranger); err != nil || head != nil {
 		t.Fatalf("relay-only reconcile snapshotted a head-less writer: head=%+v err=%v", head, err)
 	}

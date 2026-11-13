@@ -23,6 +23,8 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func awaitAccountCondition(t *testing.T, ctx context.Context, condition func() bool) {
@@ -41,13 +43,13 @@ func awaitAccountCondition(t *testing.T, ctx context.Context, condition func() b
 func accountFixtureRecord(t *testing.T, did string) segment.Event {
 	t.Helper()
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": did})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return segment.Event{Kind: segment.KindCreate, Space: syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "accounts").String(), DID: did, Collection: "com.example.record", Rkey: "same", Rev: "3l54abcde2222", WitnessedAt: time.Now().UnixMicro(), Payload: payload}
 }
 
 func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	deleted := syntax.DID("did:web:deleted.example")
@@ -60,18 +62,14 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	failStatus.Store(true)
 	pds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		statusRequests.Add(1)
-		if !liveCaptured.Load() {
-			t.Error("account status sweep started before fresh live capture")
-		}
+		assert.True(t, liveCaptured.Load(), "account status sweep started before fresh live capture")
 		if r.URL.Path != "/xrpc/com.atproto.sync.getRepoStatus" {
 			t.Errorf("recovery restarted removed-writer synchronization: %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		did := r.URL.Query().Get("did")
-		if did == unrelated.String() {
-			t.Error("unrelated author reached account status reconciliation")
-		}
+		assert.NotEqual(t, unrelated.String(), did, "unrelated author reached account status reconciliation")
 		if did == deleted.String() && failStatus.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -164,30 +162,18 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	})
 	accepted := jetstream.Account{DID: migrated.String(), Active: false, Status: "deactivated", Seq: 501, Time: "2026-10-07T00:00:00Z"}
 	queueAccountReceipt(t, m, accountReceipt{Cursor: 4, TimeUS: time.Now().UnixMicro(), Account: accepted})
-	if err := m.state.Journal([]archive.Mutation{{Key: []byte(accountReceivedKey), Value: []byte("5")}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.loadAccountCursors(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.state.Journal([]archive.Mutation{{Key: []byte(accountReceivedKey), Value: []byte("5")}}))
+	require.NoError(t, m.loadAccountCursors())
 	stage, err := archive.StagingAuthorDirectory(m.opts.DataDir, ref.String(), deleted.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(stage, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stage, "private.car"), []byte("private staging"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stage, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(stage, "private.car"), []byte("private staging"), 0600))
 	accountsDone := make(chan struct{})
 	go func() { defer close(accountsDone); m.consumeAccounts(ctx) }()
 	defer func() { cancel(); <-accountsDone }()
 	awaitAccountCondition(t, ctx, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.accountReceived == 21 })
 	pending, err := m.state.Scan([]byte("source/account/receipt/"))
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("gap lost accepted receipt or journaled unrelated deletion: receipts=%d err=%v", len(pending), err)
-	}
+	require.False(t, err != nil || len(pending) != 2, "gap lost accepted receipt or journaled unrelated deletion: receipts=%d err=%v", len(pending), err)
 	if err := m.drainAccounts(ctx, sink); err == nil || !retryableSourceFailure(err) {
 		t.Fatalf("unavailable current PDS did not retain pending sweep: %v", err)
 	}
@@ -199,9 +185,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	}
 	assertAccountCursor(t, m, accountLiveKey, 21)
 	failStatus.Store(false)
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	if _, found, err := m.state.Get([]byte(accountRecoveryKey)); err != nil || found {
 		t.Fatalf("successful sweep left recovery pending: found=%t err=%v", found, err)
 	}
@@ -240,9 +224,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 	retainedRecords, acceptedReceipts, observedDeletion := 0, 0, 0
 	for _, row := range rows {
 		if row.Kind == jetstream.KindCommit {
-			if row.DID == deleted.String() || row.DID == unrelated.String() {
-				t.Fatalf("recovery served deleted or unrelated records: %+v", row)
-			}
+			require.False(t, row.DID == deleted.String() || row.DID == unrelated.String(), "recovery served deleted or unrelated records: %+v", row)
 			retainedRecords++
 		}
 		if row.Account != nil {
@@ -250,9 +232,7 @@ func TestExpiredAccountCursorCapturesLiveThenRecoversRetainedAuthors(t *testing.
 				acceptedReceipts++
 			}
 			if row.DID == deleted.String() {
-				if row.Account.Status != "deleted" || row.Account.Seq != 0 || row.Account.Time != "" {
-					t.Fatalf("gap recovery invented lost upstream history: %+v", row)
-				}
+				require.False(t, row.Account.Status != "deleted" || row.Account.Seq != 0 || row.Account.Time != "", "gap recovery invented lost upstream history: %+v", row)
 				observedDeletion++
 			}
 		}

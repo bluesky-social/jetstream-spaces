@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 const testNow = "2026-10-30T12:00:00Z"
@@ -13,13 +15,13 @@ const testNow = "2026-10-30T12:00:00Z"
 func testNowTime(t *testing.T) time.Time {
 	t.Helper()
 	value, err := time.Parse(time.RFC3339, testNow)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return value
 }
 
 func TestParseGPXTrack(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
   <trk><name>Ridge</name><trkseg>
@@ -29,12 +31,8 @@ func TestParseGPXTrack(t *testing.T) {
   </trkseg></trk>
 </gpx>`
 	summary, err := parseRouteFile([]byte(gpx), testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.Format != "gpx" || len(summary.Points) != 3 {
-		t.Fatalf("unexpected summary: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, summary.Format != "gpx" || len(summary.Points) != 3, "unexpected summary: %+v", summary)
 	if summary.DurationSeconds != 120 {
 		t.Fatalf("duration = %d, want 120", summary.DurationSeconds)
 	}
@@ -50,14 +48,14 @@ func TestParseGPXTrack(t *testing.T) {
 }
 
 func TestParseGPXSegmentsDoNotAddGapDistance(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<gpx><trk>
     <trkseg><trkpt lat="0" lon="0"/><trkpt lat="0.001" lon="0"/></trkseg>
     <trkseg><trkpt lat="40" lon="40"/><trkpt lat="40.001" lon="40"/></trkseg>
   </trk></gpx>`
 	summary, err := parseRouteFile([]byte(gpx), testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if summary.DistanceMeters > 250 {
 		t.Fatalf("segment gap added distance: %.1f", summary.DistanceMeters)
 	}
@@ -67,23 +65,23 @@ func TestParseGPXSegmentsDoNotAddGapDistance(t *testing.T) {
 }
 
 func TestParseGPXWithoutTimesUsesUploadTime(t *testing.T) {
+	t.Parallel()
+
 	gpx := `<gpx><trk><trkseg>
     <trkpt lat="10" lon="20"></trkpt>
     <trkpt lat="10.001" lon="20"></trkpt>
   </trkseg></trk></gpx>`
 	summary, err := parseRouteFile([]byte(gpx), testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.DurationSeconds != 0 || summary.StartedAt.Format(time.RFC3339) != testNow {
-		t.Fatalf("unexpected fallback: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, summary.DurationSeconds != 0 || summary.StartedAt.Format(time.RFC3339) != testNow, "unexpected fallback: %+v", summary)
 	if len(summary.Points) != 2 {
 		t.Fatalf("points = %d", len(summary.Points))
 	}
 }
 
 func TestParseTCXWithLapTotals(t *testing.T) {
+	t.Parallel()
+
 	tcx := `<?xml version="1.0"?>
 <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
   <Activities><Activity Sport="Running">
@@ -97,12 +95,8 @@ func TestParseTCXWithLapTotals(t *testing.T) {
   </Activity></Activities>
 </TrainingCenterDatabase>`
 	summary, err := parseRouteFile([]byte(tcx), testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.Format != "tcx" || len(summary.Points) != 2 {
-		t.Fatalf("unexpected summary: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, summary.Format != "tcx" || len(summary.Points) != 2, "unexpected summary: %+v", summary)
 	if summary.DistanceMeters != 5000 {
 		t.Fatalf("distance = %.1f, want 5000", summary.DistanceMeters)
 	}
@@ -112,27 +106,23 @@ func TestParseTCXWithLapTotals(t *testing.T) {
 }
 
 func TestParseTCXIndoorActivityHasNoMap(t *testing.T) {
+	t.Parallel()
+
 	tcx := `<TrainingCenterDatabase><Activities><Activity><Id>2026-10-30T07:30:00Z</Id>
     <Lap><TotalTimeSeconds>600</TotalTimeSeconds><DistanceMeters>2000</DistanceMeters><Track></Track></Lap>
   </Activity></Activities></TrainingCenterDatabase>`
 	summary, err := parseRouteFile([]byte(tcx), testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(summary.Points) != 0 || summary.DistanceMeters != 2000 || summary.DurationSeconds != 600 {
-		t.Fatalf("unexpected indoor summary: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, len(summary.Points) != 0 || summary.DistanceMeters != 2000 || summary.DurationSeconds != 600, "unexpected indoor summary: %+v", summary)
 }
 
 func TestParseFITRecordsAndCompressedTimestamp(t *testing.T) {
+	t.Parallel()
+
 	data := fitTestFile(t)
 	summary, err := parseRouteFile(data, testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.Format != "fit" || len(summary.Points) != 2 {
-		t.Fatalf("unexpected FIT summary: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, summary.Format != "fit" || len(summary.Points) != 2, "unexpected FIT summary: %+v", summary)
 	if summary.DistanceMeters != 123.5 {
 		t.Fatalf("distance = %.2f, want 123.5", summary.DistanceMeters)
 	}
@@ -142,20 +132,20 @@ func TestParseFITRecordsAndCompressedTimestamp(t *testing.T) {
 }
 
 func TestParseFITIndoorSessionTotals(t *testing.T) {
+	t.Parallel()
+
 	data := fitTestIndoorFile(t)
 	summary, err := parseRouteFile(data, testNowTime(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(summary.Points) != 0 || summary.DistanceMeters != 2000 || summary.DurationSeconds != 600 {
-		t.Fatalf("unexpected indoor FIT summary: %+v", summary)
-	}
+	require.NoError(t, err)
+	require.False(t, len(summary.Points) != 0 || summary.DistanceMeters != 2000 || summary.DurationSeconds != 600, "unexpected indoor FIT summary: %+v", summary)
 	if summary.StartedAt.Format(time.RFC3339) != "2026-10-30T07:30:00Z" {
 		t.Fatalf("start = %s", summary.StartedAt)
 	}
 }
 
 func TestParseRouteRejectsMalformedFiles(t *testing.T) {
+	t.Parallel()
+
 	now := testNowTime(t)
 	for name, data := range map[string][]byte{
 		"empty":         {},
@@ -173,20 +163,20 @@ func TestParseRouteRejectsMalformedFiles(t *testing.T) {
 }
 
 func TestSimplifyPositionsKeepsEndpoints(t *testing.T) {
+	t.Parallel()
+
 	points := make([]latLng, 5000)
 	for i := range points {
 		points[i] = latLng{Lat: float64(i) / 1000, Lng: -122 + float64(i)/10000}
 	}
 	out := simplifyPositions(points, maxMapPoints)
-	if len(out) > maxMapPoints+1 {
-		t.Fatalf("simplified to %d points", len(out))
-	}
-	if out[0] != points[0] || out[len(out)-1] != points[len(points)-1] {
-		t.Fatal("endpoints were not preserved")
-	}
+	require.LessOrEqual(t, len(out), maxMapPoints+1, "simplified to %d points", len(out))
+	require.False(t, out[0] != points[0] || out[len(out)-1] != points[len(points)-1], "endpoints were not preserved")
 }
 
 func TestSimplifySegmentsPreservesBreaks(t *testing.T) {
+	t.Parallel()
+
 	points := make([]latLng, 0, 3000)
 	for segment := 0; segment < 3; segment++ {
 		for i := 0; i < 1000; i++ {
@@ -194,28 +184,22 @@ func TestSimplifySegmentsPreservesBreaks(t *testing.T) {
 		}
 	}
 	out := simplifySegments(points, maxMapPoints)
-	if len(out) > maxMapPoints {
-		t.Fatalf("simplified to %d points", len(out))
-	}
+	require.LessOrEqual(t, len(out), maxMapPoints, "simplified to %d points", len(out))
 	breaks := 0
 	for _, point := range out {
 		if point.Break {
 			breaks++
 		}
 	}
-	if breaks != 2 {
-		t.Fatalf("breaks = %d, want 2", breaks)
-	}
-	if out[0] != points[0] || out[len(out)-1].Lat != points[len(points)-1].Lat {
-		t.Fatal("segment endpoints were not preserved")
-	}
+	require.Equal(t, 2, breaks, "breaks = %d, want 2", breaks)
+	require.False(t, out[0] != points[0] || out[len(out)-1].Lat != points[len(points)-1].Lat, "segment endpoints were not preserved")
 }
 
 func TestLatin1Reader(t *testing.T) {
+	t.Parallel()
+
 	reader, err := xmlCharsetReader("ISO-8859-1", strings.NewReader("caf\xe9"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var b strings.Builder
 	buf := make([]byte, 1)
 	for {

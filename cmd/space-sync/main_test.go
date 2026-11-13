@@ -25,27 +25,22 @@ import (
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/require"
 )
 
 func brokerFile(t *testing.T, secret string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "broker-token")
-	if err := os.WriteFile(path, []byte(secret), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
 	return path
 }
 
 func localAddress(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, listener.Close())
 	return address
 }
 
@@ -123,9 +118,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 			address = args[i+1]
 		}
 	}
-	if address == "" {
-		t.Fatal("identity fixture has no private listener")
-	}
+	require.NotEmpty(t, address, "identity fixture has no private listener")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	done := make(chan struct{})
 	var runErr error
@@ -144,9 +137,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 	defer ticker.Stop()
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/xrpc/network.bsky.jetstream.spaces.getStatus", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		response, err := testhttp.Client(t).Do(request)
 		if err == nil {
 			var status spacesyncapi.JetstreamSpacesGetStatus_Output
@@ -172,8 +163,11 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestCLIIdentityRejectsEnvironmentProxyRedirect(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_IDENTITY_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityRejectsEnvironmentProxyRedirect$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -294,11 +288,10 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		}
 	}()
 	runUntil(t, identityCLIArgs(t, plc.URL, true, &providerCalls), reached)
-	if plcHits.Load() == 0 || authorityHits.Load() == 0 {
-		t.Fatal("explicit opt-in did not resolve authority")
-	}
+	require.False(t, plcHits.Load() == 0 || authorityHits.Load() == 0, "explicit opt-in did not resolve authority")
 }
 
+//nolint:paralleltest // Clears a process-wide environment variable.
 func TestCLIBrokerSecretRequired(t *testing.T) {
 	const message = "--broker-token-file (SPACE_SYNC_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
 	t.Setenv("SPACE_SYNC_BROKER_TOKEN_FILE", "")
@@ -308,23 +301,24 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 			args = append(args, "--broker-token-file", path)
 		}
 		err := newApp().Run(context.Background(), args)
-		if err == nil || err.Error() != message {
-			t.Fatalf("invalid broker file error=%v", err)
-		}
+		require.False(t, err == nil || err.Error() != message, "invalid broker file error=%v", err)
 	}
 }
 
 func TestCLIRejectsPublicPrivateListener(t *testing.T) {
+	t.Parallel()
+
 	for _, address := range []string{"0.0.0.0:3002", ":3002", "8.8.8.8:3002"} {
 		err := newApp().Run(context.Background(), []string{"space-sync", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		if err == nil || !strings.Contains(err.Error(), "invalid --listen") {
-			t.Fatalf("public private listener accepted: %s: %v", address, err)
-		}
+		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --listen"), "public private listener accepted: %s: %v", address, err)
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	if os.Getenv("SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_IDENTITY_PRIVATE_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -350,6 +344,7 @@ func TestCLIIdentityIgnoresEnvironmentProxyForPrivateDestination(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Clears a process-wide environment variable.
 func TestCLIRequiresValidPublicOrigin(t *testing.T) {
 	t.Setenv("SPACE_SYNC_PUBLIC_ORIGIN", "")
 	for _, origin := range []string{"", "http://sync.example.com", "https://sync.example.com:8443", "https://sync.example.com/path"} {
@@ -358,9 +353,7 @@ func TestCLIRequiresValidPublicOrigin(t *testing.T) {
 			if origin != "" {
 				args = append(args, "--public-origin", origin)
 			}
-			if err := newApp().Run(context.Background(), args); err == nil {
-				t.Fatal("missing or invalid public origin accepted")
-			}
+			require.Error(t, newApp().Run(context.Background(), args), "missing or invalid public origin accepted")
 		})
 	}
 }

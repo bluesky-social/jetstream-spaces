@@ -16,9 +16,12 @@ import (
 	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAppBrokerOutgoingCallsAreBounded(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -35,21 +38,19 @@ func TestAppBrokerOutgoingCallsAreBounded(t *testing.T) {
 		appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": request.ID, "result": struct{}{}})
 	}
 	for range requests {
-		if err := <-finished; err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, <-finished)
 	}
 	// Releasing calls also releases their admission slots.
 	done := make(chan error, 1)
 	go func() { done <- broker.Call(ctx, "next", struct{}{}, new(struct{})) }()
 	request := appBrokerTestReadMessage(t, ctx, conn)
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": request.ID, "result": struct{}{}})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, <-done)
 }
 
 func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{}, 257)
 	release := make(chan struct{})
 	defer close(release)
@@ -76,9 +77,7 @@ func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
 	}
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": "257", "method": "overflow", "params": struct{}{}})
 	message := appBrokerTestReadMessage(t, ctx, conn)
-	if message.ID != "257" || message.Error != "Unavailable" {
-		t.Fatalf("overflow response = %+v", message)
-	}
+	require.False(t, message.ID != "257" || message.Error != "Unavailable", "overflow response = %+v", message)
 	select {
 	case <-started:
 		t.Fatal("more than 256 handlers started")
@@ -87,6 +86,8 @@ func TestAppBrokerInboundHandlersAreBounded(t *testing.T) {
 }
 
 func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.T) {
+	t.Parallel()
+
 	ready := make(chan struct{}, 1)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -103,9 +104,7 @@ func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.
 		close(finished)
 		return ctx.Err()
 	}, func() { ready <- struct{}{} })
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	oldSessionDone := make(chan struct{})
 	var sessions atomic.Int32
 	server := &appBrokerTestServer{ready: ready}
@@ -158,16 +157,14 @@ func TestAppBrokerDisconnectCancelsHandlersAndDoesNotLoseReplacement(t *testing.
 	done := make(chan error, 1)
 	go func() { done <- broker.Call(ctx, "new request", struct{}{}, new(struct{})) }()
 	message := appBrokerTestReadMessage(t, ctx, second)
-	if message.ID != "1" || message.Method != "new request" {
-		t.Fatalf("new connection request = %+v", message)
-	}
+	require.False(t, message.ID != "1" || message.Method != "new request", "new connection request = %+v", message)
 	appBrokerTestWriteMessage(t, ctx, second, map[string]any{"id": message.ID, "result": struct{}{}})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, <-done)
 }
 
 func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
+	t.Parallel()
+
 	handler := func(_ context.Context, _ string, raw json.RawMessage, respond func(any) error) error {
 		return respond(raw)
 	}
@@ -204,9 +201,7 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 	}
 	calls.Wait()
 	for range 128 {
-		if err := <-failures; err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, <-failures)
 	}
 	cancel()
 	select {
@@ -221,6 +216,8 @@ func TestAppBrokerRunSupportsConcurrentCallsInBothDirections(t *testing.T) {
 }
 
 func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(appBrokerTestContext(t))
 	defer cancel()
 	var connections atomic.Int32
@@ -275,15 +272,11 @@ func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	appBrokerTestAssertCode(t, first.Call(ctx, "stale caller", struct{}{}, new(struct{})), "Unavailable")
-	if err := second.Call(ctx, "fresh", struct{}{}, new(struct{})); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, second.Call(ctx, "fresh", struct{}{}, new(struct{})))
 	for _, method := range []string{"must not replay", "fresh"} {
 		select {
 		case message := <-observed:
-			if message.Method != method || message.ID != "1" {
-				t.Fatalf("request = %+v", message)
-			}
+			require.False(t, message.Method != method || message.ID != "1", "request = %+v", message)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
@@ -305,6 +298,8 @@ func TestAppBrokerRunReconnectsWithoutReplayingRequests(t *testing.T) {
 }
 
 func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	stopped := make(chan struct{})
 	broker, server := appBrokerTestNew(t, func(ctx context.Context, _ string, _ json.RawMessage, _ func(any) error) error {
@@ -328,9 +323,7 @@ func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
 	go func() { closed <- broker.Close() }()
 	select {
 	case err := <-closed:
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	case <-ctx.Done():
 		t.Fatal("Close did not stop")
 	}
@@ -341,16 +334,14 @@ func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
 	}
 	appBrokerTestAssertCode(t, <-pending, "Unavailable")
 	appBrokerTestAssertCode(t, broker.Call(ctx, "after shutdown", struct{}{}, new(struct{})), "Unavailable")
-	if err := broker.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, broker.Close())
 }
 
 func TestAppBrokerRunRejectsUnsafeURLsAndDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+
 	for _, root := range []string{"http://example.com", "http://8.8.8.8", "ws://127.0.0.1:3003", "http://127.0.0.1/path", "http://user:password@127.0.0.1", "http://127.0.0.1?", "http://127.0.0.1#fragment"} {
-		if err := appwire.Run(t.Context(), root, appBrokerTestSecret, nil, nil); err == nil {
-			t.Fatalf("unsafe URL accepted: %s", root)
-		}
+		require.Error(t, appwire.Run(t.Context(), root, appBrokerTestSecret, nil, nil), "unsafe URL accepted: %s", root)
 	}
 	for _, root := range []string{"http://127.0.0.1", "http://localhost", "http://10.1.2.3", "http://172.20.0.5", "http://192.168.1.2", "http://[::1]", "http://[fd00::1]"} {
 		if _, err := localnet.LocalRootURL(root); err != nil {
@@ -369,12 +360,12 @@ func TestAppBrokerRunRejectsUnsafeURLsAndDoesNotFollowRedirects(t *testing.T) {
 	if err := appwire.Run(ctx, server.URL, appBrokerTestSecret, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Run = %v", err)
 	}
-	if redirected.Load() != 0 {
-		t.Fatal("client followed a redirect")
-	}
+	require.Equal(t, int32(0), redirected.Load(), "client followed a redirect")
 }
 
 func TestAppBrokerDecodeRejectsAmbiguousPayloads(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{`null`, `[]`, `{"space":"a","unknown":true}`, `{"space":"a","space":"b"}`, `{"space":"a"} {}`, `{"space":"a","nested":{"x":1,"x":2}}`} {
 		var result struct {
 			Space  string         `json:"space"`

@@ -17,9 +17,13 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:fresh-disconnect.example")
@@ -75,27 +79,17 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 		defer m.mu.Unlock()
 		return m.accountRecovery.GapAt != "" && m.accountClient != nil && m.accountClient.Stats().LiveConnected
 	})
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	seenInactive := false
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
-			if event.Kind == jetstream.KindCommit {
-				t.Fatal("fresh disconnect exposed retained private records after status reconciliation")
-			}
+			require.NotEqual(t, jetstream.KindCommit, event.Kind, "fresh disconnect exposed retained private records after status reconciliation")
 			if event.Account != nil {
-				if event.DID != did.String() || event.Account.Active || event.Account.Status != "deactivated" {
-					t.Fatalf("unexpected reconciled account: %+v", event)
-				}
+				require.False(t, event.DID != did.String() || event.Account.Active || event.Account.Status != "deactivated", "unexpected reconciled account: %+v", event)
 				seenInactive = true
 			}
 		}
@@ -103,18 +97,16 @@ func TestFreshAccountDisconnectReconcilesRetainedAuthorBeforeFirstLiveEvent(t *t
 			break
 		}
 	}
-	if !seenInactive {
-		t.Fatal("fresh disconnect did not publish reconciled inactivity")
-	}
+	require.True(t, seenInactive, "fresh disconnect did not publish reconciled inactivity")
 	assertAccountCursor(t, m, accountLiveKey, 0)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.replayGapAt == "" {
-		t.Fatal("quiet unanchored recovery claimed complete public coverage")
-	}
+	require.NotEmpty(t, m.replayGapAt, "quiet unanchored recovery claimed complete public coverage")
 }
 
 func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:quiet.example")
@@ -173,9 +165,7 @@ func TestAccountRecoveryWithoutLiveEventCannotReuseExpiredCursor(t *testing.T) {
 		defer m.mu.Unlock()
 		return m.accountRecovery.GapAt != "" && m.accountClient != nil && m.accountClient.Stats().LiveConnected
 	})
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	if statusCalls.Load() != 1 {
 		t.Fatalf("quiet capture did not reconcile retained data: requests=%d", statusCalls.Load())
 	}
@@ -211,9 +201,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 			t.Errorf("recovery checked status without fresh tip capture: %s", r.URL)
 		}
 		did := r.URL.Query().Get("did")
-		if did == acceptedDeleted.String() {
-			t.Error("restart re-confirmed an already accepted deletion intent")
-		}
+		assert.NotEqual(t, acceptedDeleted.String(), did, "restart re-confirmed an already accepted deletion intent")
 		if did == remaining.String() && !restarted.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -295,9 +283,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 	}
 	value, found, err := m.state.Get([]byte(accountRecoveryKey))
 	var partial accountRecoveryState
-	if err != nil || !found || json.Unmarshal(value, &partial) != nil || partial.After != encoded(visited.String()) {
-		t.Fatalf("fixture did not save visited author progress: recovery=%s found=%t err=%v", value, found, err)
-	}
+	require.False(t, err != nil || !found || json.Unmarshal(value, &partial) != nil || partial.After != encoded(visited.String()), "fixture did not save visited author progress: recovery=%s found=%t err=%v", value, found, err)
 	assertAccountCursor(t, m, accountLiveKey, 0)
 	stopCapture()
 	<-captureDone
@@ -308,9 +294,7 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 	deletionReceipt := queueAccountReceipt(t, m, accountReceipt{Cursor: 6, TimeUS: time.Now().UnixMicro(), Account: deletion})
 	acceptedReceipt := queueAccountReceipt(t, m, accountReceipt{Cursor: 7, TimeUS: time.Now().UnixMicro(), Account: accepted})
 	intent := []byte("source/deletedAccount/" + encoded(acceptedDeleted.String()))
-	if err := m.state.Journal([]archive.Mutation{{Key: intent, Value: []byte("1")}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.state.Journal([]archive.Mutation{{Key: intent, Value: []byte("1")}}))
 	stop()
 	captured.Store(false)
 	restarted.Store(true)
@@ -320,28 +304,20 @@ func TestAccountRecoveryUnanchoredPartialSweepRestartsAfterDowntimeDeletion(t *t
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 		close:     next.Close,
 	})
-	if err := next.waitAccountReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, next.waitAccountReady(ctx))
 	for _, key := range [][]byte{deletionReceipt, acceptedReceipt, intent} {
 		if _, found, err := next.state.Get(key); err != nil || !found {
 			t.Fatalf("unanchored restart discarded accepted work %s: found=%t err=%v", key, found, err)
 		}
 	}
-	if err := next.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, next.drainAccounts(ctx, sink))
 	rows := replayAccountFixture(t, ctx, runtime)
 	retainedRecords, preservedReceipt, preservedDeletion := 0, 0, 0
 	var accounts []jetstream.Account
 	for _, row := range rows {
 		if row.Commit != nil {
-			if row.DID == visited.String() {
-				t.Fatalf("unanchored partial sweep served author deleted during downtime: %+v", row)
-			}
-			if row.DID != remaining.String() || !bytes.Equal(row.Commit.RecordCBOR, retained.Payload) {
-				t.Fatalf("recovery changed unrelated private records: %+v", row)
-			}
+			require.NotEqual(t, visited.String(), row.DID, "unanchored partial sweep served author deleted during downtime: %+v", row)
+			require.False(t, row.DID != remaining.String() || !bytes.Equal(row.Commit.RecordCBOR, retained.Payload), "recovery changed unrelated private records: %+v", row)
 			retainedRecords++
 		}
 		if row.Account != nil {

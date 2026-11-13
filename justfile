@@ -29,9 +29,9 @@ fmt:
 fmt-check:
     gofmt -l . | diff -u /dev/null -
 
-# Lint Go code, including tests behind the integration build tag.
+# Lint Go code, including integration and load tests without running them.
 lint:
-    golangci-lint run --build-tags=integration --timeout=5m ./...
+    golangci-lint run --build-tags=integration,loadtest --timeout=5m ./...
 
 # Lint GitHub Actions workflows.
 lint-workflows:

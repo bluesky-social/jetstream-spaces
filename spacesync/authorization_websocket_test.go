@@ -11,9 +11,12 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAuthorizationSourceOverAppWebSocket(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ready := make(chan struct{}, 1)
@@ -25,9 +28,7 @@ func TestAuthorizationSourceOverAppWebSocket(t *testing.T) {
 		default:
 		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = broker.Close() }()
 	server := httptest.NewServer(broker)
 	defer server.Close()
@@ -48,12 +49,8 @@ func TestAuthorizationSourceOverAppWebSocket(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	authorization, err := NewAuthorizationSource(broker)(ctx, AuthorizationRequest{Space: ref, ExcludeGrantIDs: []string{"old-grant"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if authorization.Space != ref || authorization.GrantID != "fresh-grant" || authorization.DelegationToken != "single-use-proof" {
-		t.Fatalf("authorization response: %+v", authorization)
-	}
+	require.NoError(t, err)
+	require.False(t, authorization.Space != ref || authorization.GrantID != "fresh-grant" || authorization.DelegationToken != "single-use-proof", "authorization response: %+v", authorization)
 	cancel()
 	select {
 	case <-completed:
@@ -69,6 +66,8 @@ func (f testAppCallFunc) Call(ctx context.Context, method string, params, result
 }
 
 func TestAuthorizationSourceRejectsInvalidExclusionsBeforeCallingApp(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "exclusions")
 	for _, ids := range [][]string{make([]string, 9), {string(make([]byte, 257))}, {string([]byte{0xff})}} {
 		source := NewAuthorizationSource(testAppCallFunc(func(context.Context, string, any, any) error {

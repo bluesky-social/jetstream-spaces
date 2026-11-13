@@ -3,12 +3,12 @@ package appclient
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync/atomic"
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/require"
 )
 
 var refA = mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/a")
@@ -46,9 +46,7 @@ func (b *memoryBackend) Authorize(ctx context.Context, request AuthorizationRequ
 func server(t *testing.T, backend *memoryBackend) *Client {
 	t.Helper()
 	s, err := New(Config{SyncURL: "http://127.0.0.1:3003", BrokerSecret: "test-secret", Backend: backend})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return s
 }
 func invoke(s *Client, method, params string) ([]byte, error) {
@@ -59,33 +57,32 @@ func invoke(s *Client, method, params string) ([]byte, error) {
 func assertCode(t *testing.T, err error, code string) {
 	t.Helper()
 	var failure *protocol.Error
-	if !errors.As(err, &failure) || failure.Code != code {
-		t.Fatalf("got %v, want %s", err, code)
-	}
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, code, failure.Code)
 }
 func TestConfig(t *testing.T) {
+	t.Parallel()
+
 	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1"} {
-		if _, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}}); err != nil {
-			t.Fatal(err)
-		}
+		_, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}})
+		require.NoError(t, err, "config root %q", root)
 	}
 	for _, root := range []string{"https://public.example", "http://127.0.0.1:0", "http://user:secret@localhost", "http://localhost/path", "http://localhost?", "http://localhost#"} {
-		if _, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}}); err == nil {
-			t.Fatalf("accepted %s", root)
-		}
+		_, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}})
+		require.Error(t, err, "accepted %s", root)
 	}
 	for _, cfg := range []Config{{}, {SyncURL: "http://localhost", Backend: &memoryBackend{}}, {SyncURL: "http://localhost", BrokerSecret: "bad secret", Backend: &memoryBackend{}}} {
-		if _, err := New(cfg); err == nil {
-			t.Fatal("accepted invalid config")
-		}
+		_, err := New(cfg)
+		require.Error(t, err, "accepted invalid config")
 	}
 	for _, secret := range []string{"", "bad secret", "bad\tsecret", "bad\nsecret", "bad\rsecret", "bad\x00secret", "bad\x7fsecret", "界"} {
-		if _, err := New(Config{SyncURL: "http://localhost", BrokerSecret: secret, Backend: &memoryBackend{}}); err == nil {
-			t.Fatalf("accepted invalid secret %q", secret)
-		}
+		_, err := New(Config{SyncURL: "http://localhost", BrokerSecret: secret, Backend: &memoryBackend{}})
+		require.Error(t, err, "accepted invalid secret %q", secret)
 	}
 }
 func TestDisconnectedHintAndUnknownMethod(t *testing.T) {
+	t.Parallel()
+
 	s := server(t, &memoryBackend{})
 	assertCode(t, s.NotifySpaceAvailable(context.Background(), refA), "Unavailable")
 	_, err := invoke(s, "unknown", `{}`)

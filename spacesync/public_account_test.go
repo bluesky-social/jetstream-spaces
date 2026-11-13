@@ -16,9 +16,13 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const did = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
@@ -60,23 +64,15 @@ func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
 			return err
 		},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- runtime.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-		if err := runtime.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, <-done)
+		assert.NoError(t, runtime.Close())
 	}()
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	accountsDone := make(chan struct{})
 	go func() { defer close(accountsDone); m.consumeAccounts(ctx) }()
 	defer func() { cancel(); <-accountsDone }()
@@ -99,25 +95,19 @@ func TestPublicAccountsUseUnauthenticatedLiveResume(t *testing.T) {
 		}
 	}
 	rows, err := m.state.Scan([]byte("source/account/receipt/"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("durable account receipts=%d, want 1", len(rows))
-	}
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "durable account receipts=%d, want 1", len(rows))
 	var receipt accountReceipt
-	if err := json.Unmarshal(rows[0].Value, &receipt); err != nil {
-		t.Fatal(err)
-	}
-	if receipt.Cursor != 7 || receipt.Account.DID != did || receipt.Account.Seq != 701 || !receipt.Account.Active || receipt.Account.Time != "2026-10-08T11:59:59Z" {
-		t.Fatalf("public account payload changed: %+v", receipt)
-	}
+	require.NoError(t, json.Unmarshal(rows[0].Value, &receipt))
+	require.False(t, receipt.Cursor != 7 || receipt.Account.DID != did || receipt.Account.Seq != 701 || !receipt.Account.Active || receipt.Account.Time != "2026-10-08T11:59:59Z", "public account payload changed: %+v", receipt)
 	if archiveRequests.Load() != 0 {
 		t.Fatalf("public live feed attempted %d protected archive requests", archiveRequests.Load())
 	}
 }
 
 func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:deleted.example")
@@ -156,21 +146,15 @@ func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T)
 			return err
 		},
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	done := make(chan struct{})
 	go func() { defer close(done); m.consumeAccounts(ctx) }()
 	defer func() { cancel(); <-done }()
-	if err := m.waitAccountReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.waitAccountReady(ctx))
 	publish := func(cursor uint64, account jetstream.Account) {
 		t.Helper()
 		frame, err := json.Marshal(map[string]any{"$type": "message", "payload": map[string]any{"$type": "network.bsky.jetstream.subscribeEvents#account", "seq": cursor, "did": account.DID, "time": "2026-10-08T00:00:00Z", "account": account}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		select {
 		case frames <- frame:
 		case <-ctx.Done():
@@ -194,9 +178,7 @@ func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T)
 	}
 	account := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:00Z"}
 	publish(7, account)
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	assertAccountCursor(t, m, accountAppliedKey, 7)
 	ignored := jetstream.Account{DID: did.String(), Active: true, Seq: 702, Time: "2026-10-08T00:00:01Z"}
 	publish(8, ignored)
@@ -206,16 +188,12 @@ func TestPublicAccountAppliedCursorIncludesDiscardedDeletedUpdates(t *testing.T)
 		t.Fatalf("canceled coverage promotion returned %v", err)
 	}
 	assertAccountCursor(t, m, accountAppliedKey, 7)
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	assertAccountCursor(t, m, accountReceivedKey, 8)
 	assertAccountCursor(t, m, accountAppliedKey, 8)
 	if _, found, err := m.state.Get([]byte("source/account/status/" + encoded(did.String()))); err != nil || found {
 		t.Fatalf("ignored update resurrected account status: found=%t err=%v", found, err)
 	}
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 1 || rows[0].Account == nil || *rows[0].Account != account {
-		t.Fatalf("ignored update changed consumer lifecycle history: %+v", rows)
-	}
+	require.False(t, len(rows) != 1 || rows[0].Account == nil || *rows[0].Account != account, "ignored update changed consumer lifecycle history: %+v", rows)
 }

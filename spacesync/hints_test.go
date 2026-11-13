@@ -17,18 +17,20 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/semaphore"
 )
 
 func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
+
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
 			m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "waiting")
 			body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			if deadline {
 				cancel()
@@ -36,9 +38,7 @@ func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
 			}
 			defer cancel()
 			// Retirement holds this lock while waiting on an archive apply.
-			if err := m.hintMu.Acquire(t.Context(), 1); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, m.hintMu.Acquire(t.Context(), 1))
 			done, started := make(chan error, 1), make(chan struct{})
 			var responded atomic.Bool
 			go func() {
@@ -81,6 +81,8 @@ func TestHintAdmissionStopsWaitingWhenContextEnds(t *testing.T) {
 }
 
 func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
+	t.Parallel()
+
 	for _, relayOnly := range []bool{false, true} {
 		for _, initiallyListed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("relay=%v/listed=%v", relayOnly, initiallyListed), func(t *testing.T) {
@@ -119,35 +121,27 @@ func TestHintsKeepAdmissionsDuringCatalogueFetch(t *testing.T) {
 				listed.Store(true)
 				sendTestAppHint(t, m, ref)
 				once.Do(func() { close(release) })
-				if err := <-done; err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, <-done)
 				hints, err := m.state.Scan([]byte("source/hint/"))
-				if err != nil || len(hints) != 1 {
-					t.Fatalf("newly acknowledged hint was lost: durable=%d err=%v", len(hints), err)
-				}
-				if err := m.drainHints(t.Context(), sink); err != nil {
-					t.Fatal(err)
-				}
+				require.False(t, err != nil || len(hints) != 1, "newly acknowledged hint was lost: durable=%d err=%v", len(hints), err)
+				require.NoError(t, m.drainHints(t.Context(), sink))
 				assertHintsRetired(t, m)
-				if m.workers[ref] == nil || requests.Load() != 2 {
-					t.Fatal("new hint did not trigger a fresh catalogue fetch and enrollment")
-				}
+				require.False(t, m.workers[ref] == nil || requests.Load() != 2, "new hint did not trigger a fresh catalogue fetch and enrollment")
 			})
 		}
 	}
 }
 
 func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
+	t.Parallel()
+
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
 	}))
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "racing")
 	hint := archive.Mutation{Key: []byte("source/hint/" + encoded(ref.String()))}
 	body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for range 50 {
 		sendTestAppHint(t, m, ref)
 		cutoff := m.nextHintGeneration
@@ -163,15 +157,11 @@ func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
 		}()
 		close(start)
 		for range 2 {
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, <-done)
 		}
 		for _, read := range []func([]byte) ([]byte, bool, error){m.state.Get, m.state.GetDurable} {
 			value, exists, err := read(hint.Key)
-			if err != nil || !exists || string(value) != ref.String() {
-				t.Fatalf("acknowledged hint did not survive retirement: exists=%v err=%v", exists, err)
-			}
+			require.False(t, err != nil || !exists || string(value) != ref.String(), "acknowledged hint did not survive retirement: exists=%v err=%v", exists, err)
 		}
 		if generation := m.pendingHints[ref]; generation <= cutoff {
 			t.Fatalf("new hint generation was lost: generation=%d cutoff=%d", generation, cutoff)
@@ -180,6 +170,8 @@ func TestHintAdmissionRacingRetirementRemainsDurable(t *testing.T) {
 }
 
 func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
+	t.Parallel()
+
 	m, _ := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	a := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a")
 	b := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b")
@@ -187,23 +179,17 @@ func TestRestoreHintsRebuildsLocalGenerations(t *testing.T) {
 	sendTestAppHint(t, m, b)
 	// A new process reconstructs generations from the unchanged durable format.
 	restored := &Manager{state: m.state, pendingHints: make(map[syntax.SpaceRef]uint64), hintMu: semaphore.NewWeighted(1)}
-	if err := restored.restoreHints(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restored.restoreHints(t.Context()))
 	ga, gb := restored.pendingHints[a], restored.pendingHints[b]
-	if ga == 0 || gb == 0 || ga == gb {
-		t.Fatalf("recovered hints lack distinct generations: a=%d b=%d", ga, gb)
-	}
+	require.False(t, ga == 0 || gb == 0 || ga == gb, "recovered hints lack distinct generations: a=%d b=%d", ga, gb)
 	// Loading during startup must not replace a generation assigned by admission.
-	if err := restored.restoreHints(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if restored.pendingHints[a] != ga || restored.pendingHints[b] != gb {
-		t.Fatal("restoration replaced existing hint generations")
-	}
+	require.NoError(t, restored.restoreHints(t.Context()))
+	require.False(t, restored.pendingHints[a] != ga || restored.pendingHints[b] != gb, "restoration replaced existing hint generations")
 }
 
 func TestHintsRetireUncataloguedSpacesWithoutRepeatedFetches(t *testing.T) {
+	t.Parallel()
+
 	listed := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "listed")
 	absent := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "absent")
 	var requests atomic.Int32
@@ -217,28 +203,24 @@ func TestHintsRetireUncataloguedSpacesWithoutRepeatedFetches(t *testing.T) {
 		t.Fatalf("draining hints failed: %.200s", err)
 	}
 	assertHintsRetired(t, m)
-	if m.workers[absent] != nil || m.workers[listed] == nil {
-		t.Fatal("hint retirement changed catalogue enrollment")
-	}
+	require.False(t, m.workers[absent] != nil || m.workers[listed] == nil, "hint retirement changed catalogue enrollment")
 	if got := m.workers[listed].hintGeneration; got != 1 {
 		t.Fatalf("catalogued hint was not scheduled: generation=%d", got)
 	}
-	if err := m.drainHints(t.Context(), sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainHints(t.Context(), sink))
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("retired hints caused another catalogue fetch: requests=%d", got)
 	}
 	families, err := m.opts.MetricsRegisterer.(*prometheus.Registry).Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if got := metricValue(t, families, "space_sync_hints_drained_total", nil); got != 2 {
 		t.Fatalf("retired hints were not counted: drained=%v", got)
 	}
 }
 
 func TestHintsRetireUncataloguedSpacesToFreeCapacity(t *testing.T) {
+	t.Parallel()
+
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "1"})
 	}))
@@ -248,22 +230,18 @@ func TestHintsRetireUncataloguedSpacesToFreeCapacity(t *testing.T) {
 	}
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "next")
 	body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	err = m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil })
 	var failure *protocol.Error
-	if !errors.As(err, &failure) || failure.Code != "Unavailable" {
-		t.Fatalf("full hint queue did not reject a new hint: %v", err)
-	}
-	if err := m.drainHints(t.Context(), sink); err != nil {
-		t.Fatal(err)
-	}
+	require.False(t, !errors.As(err, &failure) || failure.Code != "Unavailable", "full hint queue did not reject a new hint: %v", err)
+	require.NoError(t, m.drainHints(t.Context(), sink))
 	assertHintsRetired(t, m)
 	sendTestAppHint(t, m, ref)
 }
 
 func TestHintsSurviveIncompleteCatalogueFetch(t *testing.T) {
+	t.Parallel()
+
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%v", partial), func(t *testing.T) {
 			var recovered atomic.Bool
@@ -288,15 +266,15 @@ func TestHintsSurviveIncompleteCatalogueFetch(t *testing.T) {
 				t.Fatalf("failed catalogue fetch lost the hint: hints=%d pending=%v err=%v", len(hints), m.pendingHints[ref], err)
 			}
 			recovered.Store(true)
-			if err := m.drainHints(t.Context(), sink); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, m.drainHints(t.Context(), sink))
 			assertHintsRetired(t, m)
 		})
 	}
 }
 
 func TestReconcileEnrollsSpaceAfterItsHintWasRetired(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "later")
 	var added atomic.Bool
 	m, sink := newHintTestManager(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -307,18 +285,12 @@ func TestReconcileEnrollsSpaceAfterItsHintWasRetired(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: spaces, Revision: fmt.Sprint(added.Load())})
 	}))
 	sendTestAppHint(t, m, ref)
-	if err := m.drainHints(t.Context(), sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainHints(t.Context(), sink))
 	assertHintsRetired(t, m)
 	added.Store(true)
-	if err := m.reconcile(t.Context(), sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.reconcile(t.Context(), sink))
 	value, exists, err := m.state.Get([]byte("source/catalogue/" + encoded(ref.String())))
-	if err != nil || !exists || string(value) != ref.String() || m.workers[ref] == nil {
-		t.Fatalf("regular reconcile did not enroll the space: exists=%v err=%v", exists, err)
-	}
+	require.False(t, err != nil || !exists || string(value) != ref.String() || m.workers[ref] == nil, "regular reconcile did not enroll the space: exists=%v err=%v", exists, err)
 	assertHintsRetired(t, m)
 }
 
@@ -342,13 +314,9 @@ func newHintTestManager(t *testing.T, handler http.Handler, options ...func(*Opt
 		option(&opts)
 	}
 	m, err := New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := m.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, m.Close())
 	})
 	_, sink, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
 		start:     func(state *archive.State) error { m.state = state; return nil },
@@ -360,12 +328,8 @@ func newHintTestManager(t *testing.T, handler http.Handler, options ...func(*Opt
 func sendTestAppHint(t *testing.T, m *Manager, ref syntax.SpaceRef) {
 	t.Helper()
 	body, err := json.Marshal(protocol.NotifySpaceAvailableParams{Space: ref.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, m.handleAppRequest(t.Context(), "notifySpaceAvailable", body, func(any) error { return nil }))
 }
 
 func assertHintsRetired(t *testing.T, m *Manager) {

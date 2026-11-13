@@ -3,12 +3,15 @@ package spacesync
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -19,9 +22,7 @@ func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
 	request := appBrokerTestReadMessage(t, ctx, conn)
 	select {
 	case err := <-finished:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("Call = %v", err)
-		}
+		require.ErrorIs(t, err, context.DeadlineExceeded, "Call = %v", err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -32,9 +33,7 @@ func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
 	}
 	go func() { finished <- broker.Call(ctx, "fresh", struct{}{}, &result) }()
 	next := appBrokerTestReadMessage(t, ctx, conn)
-	if next.ID == request.ID {
-		t.Fatal("request ID was reused")
-	}
+	require.NotEqual(t, request.ID, next.ID, "request ID was reused")
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": next.ID, "result": map[string]bool{"fresh": true}})
 	if err := <-finished; err != nil || !result.Fresh {
 		t.Fatalf("fresh call = %+v, %v", result, err)
@@ -42,6 +41,8 @@ func TestAppBrokerCallerDeadlineDoesNotCloseSharedConnection(t *testing.T) {
 }
 
 func TestAppBrokerReceiverCancelsHandlerAtRequestDeadline(t *testing.T) {
+	t.Parallel()
+
 	canceled := make(chan error, 1)
 	_, server := appBrokerTestNew(t, func(ctx context.Context, _ string, _ json.RawMessage, _ func(any) error) error {
 		<-ctx.Done()
@@ -54,15 +55,15 @@ func TestAppBrokerReceiverCancelsHandlerAtRequestDeadline(t *testing.T) {
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": "1", "method": "wait", "params": struct{}{}})
 	select {
 	case err := <-canceled:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("handler context = %v", err)
-		}
+		require.ErrorIs(t, err, context.DeadlineExceeded, "handler context = %v", err)
 	case <-ctx.Done():
 		t.Fatal("handler did not receive its deadline")
 	}
 }
 
 func TestAppBrokerResponseCallbackCannotOutliveHandler(t *testing.T) {
+	t.Parallel()
+
 	callbacks := make(chan func(any) error, 1)
 	_, server := appBrokerTestNew(t, func(_ context.Context, _ string, _ json.RawMessage, respond func(any) error) error {
 		callbacks <- respond
@@ -75,9 +76,7 @@ func TestAppBrokerResponseCallbackCannotOutliveHandler(t *testing.T) {
 		t.Fatalf("response = %+v", message)
 	}
 	callback := <-callbacks
-	if err := callback(struct{}{}); err == nil {
-		t.Fatal("callback remained active after handler returned")
-	}
+	require.Error(t, callback(struct{}{}), "callback remained active after handler returned")
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": "2", "method": "next", "params": struct{}{}})
 	if message := appBrokerTestReadMessage(t, ctx, conn); message.ID != "2" {
 		t.Fatalf("late callback wrote a response: %+v", message)

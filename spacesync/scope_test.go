@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/bluesky-social/space-sync/protocol"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,19 +15,20 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "withdrawn")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	data, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "generic": true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// A valid record key named "head" must never be mistaken for source metadata.
 	carData, rev := snapshotFixture(t, ref, did, signer, []fixtureRecord{{"com.example.record", "head", data}})
 	writer := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,19 +37,13 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 		}
 	}))
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "2"}); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{}, Revision: "2"}))
 	}))
 	defer app.Close()
 	restarted, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() {
-		if err := restarted.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, restarted.Close())
 	}()
 	source := testSource{start: func(state *archive.State) error { writer.manager.state = state; restarted.state = state; return nil }, bootstrap: func(ctx context.Context, sink *archive.Sink) error {
 		if err := writer.refresh(ctx, sink, did, nil); err != nil {
@@ -79,9 +73,7 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 		return nil
 	}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, err := archive.New(archive.Config{DataDir: writer.manager.opts.DataDir, Listener: listener, Upstream: source, ShutdownTimeout: 5 * time.Second})
 	if err != nil {
 		_ = listener.Close()
@@ -93,35 +85,23 @@ func TestRestartWithdrawsPersistedScopeWithoutFictionalAuthorRevision(t *testing
 	go func() { done <- runtime.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := runtime.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, runtime.Close())
 		<-done
 	}()
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithDID(did.String()), jetstream.WithCollection("com.example.record"), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	found := false
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
 			if event.Scope == nil {
 				continue
 			}
-			if event.Scope.Operation != "repoRemoved" || event.Scope.Cause != "catalogueWithdrawn" || event.Scope.LastKnownRev != rev || event.Space != ref.String() || event.DID != did.String() {
-				t.Fatal("scope withdrawal lost original identity or invented author history")
-			}
+			require.False(t, event.Scope.Operation != "repoRemoved" || event.Scope.Cause != "catalogueWithdrawn" || event.Scope.LastKnownRev != rev || event.Space != ref.String() || event.DID != did.String(), "scope withdrawal lost original identity or invented author history")
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("standard filtered replay lost the sequenced scope withdrawal")
-	}
+	require.True(t, found, "standard filtered replay lost the sequenced scope withdrawal")
 }

@@ -4,10 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/bluesky-social/space-sync/internal/testhttp"
-	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -25,12 +22,16 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/testhttp"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/bluesky-social/space-sync/localnet"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func fixtureAuthorization() AuthorizationSource {
@@ -42,9 +43,7 @@ func fixtureAuthorization() AuthorizationSource {
 func fixtureCID(t *testing.T, data []byte, codec uint64) cid.Cid {
 	t.Helper()
 	c, err := (cid.Prefix{Version: 1, Codec: codec, MhType: multihash.SHA2_256, MhLength: 32}).Sum(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return c
 }
 
@@ -67,9 +66,7 @@ func snapshotFixtureAt(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer
 		hash.Add([]byte(record.collection.String() + "/" + record.rkey.String() + "/" + c.String()))
 	}
 	output, err := fixtureSTARSnapshot(ref, did, rev, hash.Sum256(), records)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return output, rev.String()
 }
 
@@ -81,43 +78,33 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	dir := identity.NewMockDirectory()
 	dir.Insert(host.identity(did, server.URL, signer))
 	credentialKey, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	credential, err := spaces.NewCredential("fixture-credential", credentialKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	client := spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: DefaultHTTPClient(true)})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
 	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin, manager.opts.AllowLoopback)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	w := &worker{manager: manager, ref: ref, ctx: ctx, cancel: cancel, registered: registeredCredential{client.Space(ref, credential), time.Now().Add(time.Hour), time.Now().Add(time.Hour / 2), time.Now().Add(time.Hour)}}
 	manager.workers[ref] = w
 	return w
 }
 
 func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", syntax.RecordKey(strings.Repeat("s", 512)))
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	blobCID := fixtureCID(t, []byte("blob contents are not downloaded"), cid.Raw)
 	raw := []byte(`{"$type":"org.example.future","number":9007199254740993,"blob":{"$type":"blob","ref":{"$link":"` + blobCID.String() + `"},"mimeType":"image/png","size":32},"unknown":[true,{"arbitrary":"value"}]}`)
 	object, err := atdata.UnmarshalJSON(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	data, err := atdata.MarshalCBOR(object)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	collection := syntax.NSID("com.example." + strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 63))
 	record := fixtureRecord{collection, syntax.RecordKey(strings.Repeat("r", 512)), data}
 	for _, empty := range []bool{false, true} {
@@ -142,17 +129,13 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 				case "wrong-digest":
 					var err error
 					payload, err = fixtureSTARSnapshot(ref, did, syntax.TID(rev), [32]byte{}, records)
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 				}
 				w := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 					if request.URL.Path != "/xrpc/com.atproto.space.getRepo" {
 						t.Errorf("unexpected source method: %s", request.URL.Path)
 					}
-					if request.Header.Get("Atproto-Space-Audience") != did.String() {
-						t.Error("repo read did not use author audience")
-					}
+					assert.Equal(t, did.String(), request.Header.Get("Atproto-Space-Audience"), "repo read did not use author audience")
 					switch failure {
 					case "missing-mac":
 						fixtureMACFault(response, "missing")
@@ -166,51 +149,33 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 				}))
 				stage, err := w.stageSnapshot(context.Background(), did, nil)
 				if failure != "" {
-					if err == nil || stage != nil {
-						t.Fatal("untrusted snapshot escaped staging")
-					}
-					if !retryableSourceFailure(err) {
-						t.Fatal("untrusted STAR error would terminate the app-wide source instead of retrying")
-					}
-					if err := filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
-						if err == nil && entry != nil && !entry.IsDir() {
-							t.Errorf("failed stage retained payload: %s", path)
-						}
+					require.False(t, err == nil || stage != nil, "untrusted snapshot escaped staging")
+					require.True(t, retryableSourceFailure(err), "untrusted STAR error would terminate the app-wide source instead of retrying")
+					require.NoError(t, filepath.WalkDir(filepath.Join(w.manager.opts.DataDir, "staging"), func(path string, entry os.DirEntry, err error) error {
+						assert.False(t, err == nil && entry != nil && !entry.IsDir(), "failed stage retained payload: %s", path)
 						return err
-					}); err != nil {
-						t.Fatal(err)
-					}
+					}))
 					return
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				defer stage.close()
 				if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
 					t.Fatal(err)
 				}
 				var rows []segment.Event
 				for row, err := range stage.rows(ref, did) {
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					rows = append(rows, row)
 				}
 				expected := 2
 				if empty {
 					expected = 1
 				}
-				if len(rows) != expected {
-					t.Fatalf("got %d rows, want %d", len(rows), expected)
-				}
-				if rows[0].Kind != segment.KindSync || rows[0].Space != ref.String() || rows[0].DID != did.String() || rows[0].Rev != rev {
-					t.Fatal("snapshot boundary lost authenticated identity/revision")
-				}
+				require.Len(t, rows, expected, "got %d rows, want %d", len(rows), expected)
+				require.False(t, rows[0].Kind != segment.KindSync || rows[0].Space != ref.String() || rows[0].DID != did.String() || rows[0].Rev != rev, "snapshot boundary lost authenticated identity/revision")
 				if !empty {
 					row := rows[1]
-					if row.Collection != record.collection.String() || row.Rkey != record.rkey.String() || row.Rev != rev || !bytes.Equal(row.Payload, data) {
-						t.Fatal("snapshot changed address, original contents or revision")
-					}
+					require.False(t, row.Collection != record.collection.String() || row.Rkey != record.rkey.String() || row.Rev != rev || !bytes.Equal(row.Payload, data), "snapshot changed address, original contents or revision")
 				}
 			})
 		}
@@ -218,78 +183,58 @@ func TestSnapshotStagesOnlyAfterCleanEOFAndPreservesAddresses(t *testing.T) {
 }
 
 func TestCatalogueRestartsOpaqueStalePaginationWithoutPartialScope(t *testing.T) {
+	t.Parallel()
+
 	refA := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "a").String()
 	refB := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "b").String()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := requests.Add(1)
-		if r.URL.Path != "/xrpc/network.bsky.spacesync.listManagedSpaces" {
-			t.Error("obsolete catalogue route")
-		}
+		assert.Equal(t, "/xrpc/network.bsky.spacesync.listManagedSpaces", r.URL.Path, "obsolete catalogue route")
 		switch n {
 		case 1:
-			if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"}); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refA}, Cursor: new("opaque-not-a-revision"), Revision: "1"}))
 		case 2:
-			if r.URL.Query().Get("cursor") != "opaque-not-a-revision" {
-				t.Error("cursor was reinterpreted")
-			}
+			assert.Equal(t, "opaque-not-a-revision", r.URL.Query().Get("cursor"), "cursor was reinterpreted")
 			w.WriteHeader(400)
 		case 3:
-			if r.URL.Query().Get("cursor") != "" {
-				t.Error("stale inventory was not discarded")
-			}
-			if err := json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refB}, Revision: "2"}); err != nil {
-				t.Error(err)
-			}
+			assert.Empty(t, r.URL.Query().Get("cursor"), "stale inventory was not discarded")
+			assert.NoError(t, json.NewEncoder(w).Encode(protocol.ListManagedSpacesResult{Spaces: []string{refB}, Revision: "2"}))
 		default:
 			t.Error("unexpected catalogue retry")
 		}
 	}))
 	defer server.Close()
 	cat, err := fetchCatalogue(context.Background(), testAppCaller{root: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cat.revision != "2" || len(cat.spaces) != 1 {
-		t.Fatal("provisional catalogue escaped pagination")
-	}
+	require.NoError(t, err)
+	require.False(t, cat.revision != "2" || len(cat.spaces) != 1, "provisional catalogue escaped pagination")
 	if _, present := cat.spaces[syntax.SpaceRef(refA)]; present {
 		t.Fatal("stale partial catalogue source retained")
 	}
 }
 
 func TestAccountPayloadKeepsInactiveReasonAndUpstreamEnvelope(t *testing.T) {
+	t.Parallel()
+
 	account := jetstream.Account{DID: "did:web:writer.example", Active: false, Status: "deactivated", Seq: 901, Time: "2026-10-08T00:00:00Z"}
 	payload, err := accountPayload(account)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	object, err := atdata.UnmarshalCBOR(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if object["status"] != "deactivated" || object["active"] != false || object["seq"] != int64(901) || object["time"] != account.Time {
-		t.Fatal("account payload was coerced or lost genuine upstream fields")
-	}
+	require.NoError(t, err)
+	require.False(t, object["status"] != "deactivated" || object["active"] != false || object["seq"] != int64(901) || object["time"] != account.Time, "account payload was coerced or lost genuine upstream fields")
 }
 
 func TestAccountDeletionRequiresFreshCurrentPDSEvidence(t *testing.T) {
+	t.Parallel()
+
 	did := syntax.DID("did:web:writer.example")
 	var status atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/xrpc/com.atproto.sync.getRepoStatus" || r.URL.Query().Get("did") != did.String() {
-			t.Error("incorrect current-host status confirmation")
-		}
+		assert.False(t, r.URL.Path != "/xrpc/com.atproto.sync.getRepoStatus" || r.URL.Query().Get("did") != did.String(), "incorrect current-host status confirmation")
 		if status.Load() == 1 {
-			if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"}); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deleted"}))
 		} else {
-			if err := json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deactivated"}); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"did": did.String(), "active": false, "status": "deactivated"}))
 		}
 	}))
 	defer server.Close()
@@ -297,17 +242,11 @@ func TestAccountDeletionRequiresFreshCurrentPDSEvidence(t *testing.T) {
 	dir.Insert(identity.Identity{DID: did, Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: server.URL}}})
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, AllowLoopback: true}}
 	confirmed, err := manager.confirmAccountDeletion(context.Background(), did)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if confirmed {
-		t.Fatal("inactive PDS status was coerced into deletion")
-	}
+	require.NoError(t, err)
+	require.False(t, confirmed, "inactive PDS status was coerced into deletion")
 	status.Store(1)
 	confirmed, err = manager.confirmAccountDeletion(context.Background(), did)
-	if err != nil || !confirmed {
-		t.Fatalf("did not accept actual current-host deletion: %v", err)
-	}
+	require.False(t, err != nil || !confirmed, "did not accept actual current-host deletion: %v", err)
 }
 
 type failedDIDDirectory struct{ identity.Directory }
@@ -317,36 +256,30 @@ func (d failedDIDDirectory) LookupDID(context.Context, syntax.DID) (*identity.Id
 }
 
 func TestDeletedSignalDistinguishesAbsentDIDFromResolutionFailure(t *testing.T) {
+	t.Parallel()
+
 	did := syntax.DID("did:web:deleted.example")
 	directory := identity.NewMockDirectory()
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: directory}}
 	confirmed, err := manager.confirmAccountDeletion(context.Background(), did)
-	if err != nil || !confirmed {
-		t.Fatal("authoritatively absent current DID did not confirm genuine deleted signal")
-	}
+	require.False(t, err != nil || !confirmed, "authoritatively absent current DID did not confirm genuine deleted signal")
 	manager.opts.Directory = failedDIDDirectory{directory}
 	confirmed, err = manager.confirmAccountDeletion(context.Background(), did)
-	if confirmed || err == nil || !retryableSourceFailure(err) {
-		t.Fatal("a resolution failure was coerced into account deletion or hidden as local corruption")
-	}
+	require.False(t, confirmed || err == nil || !retryableSourceFailure(err), "a resolution failure was coerced into account deletion or hidden as local corruption")
 }
 
 func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
+	t.Parallel()
+
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(500) }))
 	defer server.Close()
 	manager, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(), App: testAppCaller{root: server.URL}, PublicJetstreamURL: server.URL, DataDir: t.TempDir(), AllowLoopback: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() {
-		if err := manager.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, manager.Close())
 	}()
-	if requests.Load() != 0 {
-		t.Fatal("constructor performed network work")
-	}
+	require.Equal(t, int32(0), requests.Load(), "constructor performed network work")
 	for _, scenario := range []struct {
 		root    string
 		allowed bool
@@ -361,9 +294,7 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 			t.Errorf("app transport policy for %s: %v", scenario.root, err)
 		}
 	}
-	if err := localnet.ValidateLocalListen("0.0.0.0:3002"); err == nil {
-		t.Fatal("public listener accepted")
-	}
+	require.Error(t, localnet.ValidateLocalListen("0.0.0.0:3002"), "public listener accepted")
 	if _, err := DefaultHTTPClient(false).Get(server.URL); err == nil {
 		t.Fatal("loopback upstream accepted without development opt-in")
 	}
@@ -375,26 +306,20 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 	if _, err := DefaultHTTPClient(true).Get(redirect.URL); err == nil {
 		t.Fatal("signed source redirect accepted")
 	}
-	if targetHits.Load() != 0 {
-		t.Fatal("redirect sent traffic to unapproved target")
-	}
+	require.Equal(t, int32(0), targetHits.Load(), "redirect sent traffic to unapproved target")
 }
 
 func TestLocalStagingFailureIsNotAnUpstreamRetry(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	worker := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("local staging failure reached upstream network") }))
-	if err := os.WriteFile(filepath.Join(worker.manager.opts.DataDir, "staging"), []byte("not a directory"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(worker.manager.opts.DataDir, "staging"), []byte("not a directory"), 0600))
 	stage, err := worker.stageSnapshot(context.Background(), did, nil)
-	if err == nil || stage != nil || retryableSourceFailure(err) {
-		t.Fatal("local staging failure was hidden as untrusted upstream coverage")
-	}
+	require.False(t, err == nil || stage != nil || retryableSourceFailure(err), "local staging failure was hidden as untrusted upstream coverage")
 }
 
 func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
@@ -403,15 +328,11 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	did := syntax.DID("did:web:writer.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	records := make([]fixtureRecord, 4097)
 	for i := range records {
 		data, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": int64(i)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		records[i] = fixtureRecord{"com.example.record", syntax.RecordKey(fmt.Sprintf("r%04d", i)), data}
 	}
 	carData, _ := snapshotFixture(t, ref, did, signer, records)
@@ -425,13 +346,9 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	m.completed = make(map[syntax.SpaceRef]bool)
 	m.errors = make(map[string]string)
 	stage, err := w.stageSnapshot(context.Background(), did, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer stage.close()
-	if err := stage.file.Sync(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, stage.file.Sync())
 	if _, err := stage.file.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
@@ -446,9 +363,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 		},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, err := archive.New(archive.Config{DataDir: m.opts.DataDir, Listener: listener, Upstream: source, MaxEventsPerBlock: 32, ShutdownTimeout: 5 * time.Second})
 	if err != nil {
 		_ = listener.Close()
@@ -459,9 +374,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	go func() { done <- runtime.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := runtime.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, runtime.Close())
 		<-done
 	}()
 	var sink *archive.Sink
@@ -470,16 +383,10 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.receipt(sourceReceipt{Space: ref, Repo: did}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
+	require.NoError(t, m.receipt(sourceReceipt{Space: ref, Repo: did}))
 	receipts, err := m.state.Scan([]byte("source/receipts/"))
-	if err != nil || len(receipts) != 1 {
-		t.Fatalf("ordinary receipt was not journaled: %v rows=%d", err, len(receipts))
-	}
+	require.False(t, err != nil || len(receipts) != 1, "ordinary receipt was not journaled: %v rows=%d", err, len(receipts))
 	mutations := append(stage.mutations, archive.Mutation{Key: receipts[0].Key, Delete: true}, archive.Mutation{Key: receipts[0].Value, Delete: true})
 	paused := make(chan struct{})
 	release := make(chan struct{})
@@ -515,31 +422,21 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 		go func() { accepted <- m.receipt(receipt) }()
 		select {
 		case err := <-accepted:
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 		case <-ctx.Done():
 			t.Fatal("source admission waited for the verified Apply iterator")
 		}
 	}
 	_, deleted, err := m.state.Get([]byte("source/deletedSpace/" + encoded(ref.String())))
-	if err != nil || !deleted {
-		t.Fatalf("accepted deletion flag was not durable before producer release: %v", err)
-	}
+	require.False(t, err != nil || !deleted, "accepted deletion flag was not durable before producer release: %v", err)
 	response, err := testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusServiceUnavailable {
-		t.Fatal("accepted deletion did not close serving before producer release")
-	}
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, "accepted deletion did not close serving before producer release")
 	release <- struct{}{}
 	select {
 	case err := <-applied:
-		if !errors.Is(err, archive.ErrDeletedScope) {
-			t.Fatalf("expected runtime deletion suppression, got %v", err)
-		}
+		require.ErrorIs(t, err, archive.ErrDeletedScope, "expected runtime deletion suppression, got %v", err)
 	case <-ctx.Done():
 		t.Fatal("suppressed producer did not finish")
 	}
@@ -547,9 +444,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 		t.Fatalf("suppressed source generation promoted its head: %v", err)
 	}
 	_, pending, err := m.state.Get(receipts[0].Key)
-	if err != nil || !pending {
-		t.Fatalf("suppressed source generation consumed its receipt: %v", err)
-	}
+	require.False(t, err != nil || !pending, "suppressed source generation consumed its receipt: %v", err)
 	// A producer whose source-generation maps lag durable runtime admission
 	// must also suppress ErrDeletedScope, rather than report a local failure.
 	stale := fixtureWorker(t, ref, did, signer, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -562,27 +457,15 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	if err := stale.refresh(ctx, sink, did, nil); err != nil {
 		t.Fatalf("runtime rejection of a deleted source generation became fatal: %v", err)
 	}
-	if err := m.drainReceipts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainReceipts(ctx, sink))
 	remaining, err := m.state.Scan([]byte(spacePrefix(ref)))
-	if err != nil || len(remaining) != 0 {
-		t.Fatalf("canonical deletion retained private source state: %v rows=%d", err, len(remaining))
-	}
+	require.False(t, err != nil || len(remaining) != 0, "canonical deletion retained private source state: %v rows=%d", err, len(remaining))
 	// Deleted generations and duplicate callbacks are successful suppression,
 	// not fatal internal persistence errors or attempts to resurrect a worker.
-	if err := w.refresh(ctx, sink, did, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.receipt(sourceReceipt{Space: ref, Repo: did}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, w.refresh(ctx, sink, did, nil))
+	require.NoError(t, m.receipt(sourceReceipt{Space: ref, Repo: did}))
 	response, err = testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatal("canonical marker/purge did not restore serving after expected suppression")
-	}
+	require.Equal(t, http.StatusOK, response.StatusCode, "canonical marker/purge did not restore serving after expected suppression")
 }

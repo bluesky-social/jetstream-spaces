@@ -23,6 +23,8 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // testSource supplies only the archive lifecycle seam; the exercised network,
@@ -55,14 +57,14 @@ func (s testSource) Close() error {
 }
 
 func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"incremental", "newer-final-value-repairs", "truncated-repair-keeps-head-and-receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 			did := syntax.DID("did:web:writer.example")
 			signer, err := atcrypto.GeneratePrivateKeyP256()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			collection := syntax.NSID("com.example.record")
 			path := collection.String() + "/same"
 			value := func(n int64) ([]byte, json.RawMessage, cid.Cid) {
@@ -88,9 +90,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			hash := lthash.New()
 			hash.Add([]byte(path + "/" + c3.String()))
 			terminal, err := spaces.NewCommit(hash.Sum256(), rev3, ref, did)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			// Repair STAR has a newer genuine head, not record content attached to c3.
 			repairCAR, _ := snapshotFixtureAt(t, ref, did, signer, []fixtureRecord{{collection, "same", repaired}}, rev4)
 			var phase atomic.Int32
@@ -113,13 +113,9 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 					page := pages.Add(1)
 					query := request.URL.Query()
 					if page == 1 {
-						if query.Get("since") != initialRev || query.Has("cursor") {
-							t.Error("first oplog request lost verified since")
-						}
+						assert.False(t, query.Get("since") != initialRev || query.Has("cursor"), "first oplog request lost verified since")
 					} else {
-						if query.Has("since") || query.Get("cursor") != fmt.Sprintf("opaque:batch/%d", page) {
-							t.Error("opaque transport cursor was not preserved or won over since")
-						}
+						assert.False(t, query.Has("since") || query.Get("cursor") != fmt.Sprintf("opaque:batch/%d", page), "opaque transport cursor was not preserved or won over since")
 					}
 					op := func(rev syntax.TID, rkey string, current, prev *cid.Cid, raw json.RawMessage) map[string]any {
 						var cidValue, prevValue any
@@ -154,18 +150,14 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 						response.WriteHeader(500)
 						return
 					}
-					if err := json.NewEncoder(response).Encode(payload); err != nil {
-						t.Error(err)
-					}
+					assert.NoError(t, json.NewEncoder(response).Encode(payload))
 				case "/xrpc/com.atproto.space.getRecord":
 					fetchedFinal.Add(1)
 					returnedCID, raw := c3, raw3
 					if mode != "incremental" {
 						returnedCID, raw = c4, raw4
 					}
-					if err := json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw}); err != nil {
-						t.Error(err)
-					}
+					assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw}))
 				default:
 					t.Errorf("unexpected source request: %s", request.URL.Path)
 					response.WriteHeader(404)
@@ -221,9 +213,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 				return nil
 			}}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, ShutdownTimeout: 5 * time.Second})
 			if err != nil {
 				_ = listener.Close()
@@ -235,36 +225,26 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 			go func() { done <- runtime.Run(ctx) }()
 			defer func() {
 				cancel()
-				if err := runtime.Close(); err != nil {
-					t.Error(err)
-				}
+				assert.NoError(t, runtime.Close())
 				<-done
 			}()
-			if err := runtime.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.WaitReady(ctx))
 			if pages.Load() != 4 || fetchedFinal.Load() != 1 {
 				t.Fatalf("split/sparse operation path not exercised: pages=%d finalFetches=%d", pages.Load(), fetchedFinal.Load())
 			}
 			// Consume the actual engine with the standard client. Superseded c1/c2
 			// must never be manufactured as ledger values; failed repair retains c0.
 			client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer func() { _ = client.Close() }()
 			found := false
 			for batch, err := range client.Events(ctx) {
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				for _, event := range batch.Events() {
 					if event.Commit == nil || event.Commit.Operation == jetstream.OpDelete {
 						continue
 					}
-					if event.Space != ref.String() || event.DID != did.String() {
-						t.Fatal("space/author lost by standard replay")
-					}
+					require.False(t, event.Space != ref.String() || event.DID != did.String(), "space/author lost by standard replay")
 					if bytes.Equal(event.Commit.RecordCBOR, final) && mode == "incremental" {
 						found = true
 					}
@@ -274,28 +254,24 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 					if bytes.Equal(event.Commit.RecordCBOR, initial) && mode == "truncated-repair-keeps-head-and-receipt" {
 						found = true
 					}
-					if event.Commit.CID == c1.String() || event.Commit.CID == c2.String() {
-						t.Fatal("fabricated superseded history escaped staging")
-					}
+					require.False(t, event.Commit.CID == c1.String() || event.Commit.CID == c2.String(), "fabricated superseded history escaped staging")
 				}
 			}
-			if !found {
-				t.Fatal("standard client did not receive verified final materialization")
-			}
+			require.True(t, found, "standard client did not receive verified final materialization")
 		})
 	}
 }
 
 func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
+	t.Parallel()
+
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "recreated")
 	otherRef := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "untouched")
 	did := syntax.DID("did:web:writer.example")
 	collection := syntax.NSID("com.example.record")
 	path := collection.String() + "/same"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	value := func(n int64) ([]byte, json.RawMessage, cid.Cid) {
 		data, err := atdata.MarshalCBOR(map[string]any{"$type": collection.String(), "value": n})
 		if err != nil {
@@ -319,9 +295,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	hash := lthash.New()
 	hash.Add([]byte(path + "/" + newCID.String()))
 	terminal, err := spaces.NewCommit(hash.Sum256(), headRev, ref, did)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var pages, snapshots, fetchedFinal atomic.Int32
 	op := func(rev syntax.TID, rkey string, current, previous *cid.Cid) map[string]any {
 		var currentValue, previousValue any
@@ -344,11 +318,9 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 			page := pages.Add(1)
 			query := request.URL.Query()
 			if page == 1 {
-				if query.Get("since") != initialRev || query.Has("cursor") {
-					t.Error("delete/recreate request lost verified since")
-				}
-			} else if query.Has("since") || query.Get("cursor") != fmt.Sprintf("opaque:delete/recreate/%d", page) {
-				t.Error("delete/recreate request lost opaque transport cursor")
+				assert.False(t, query.Get("since") != initialRev || query.Has("cursor"), "delete/recreate request lost verified since")
+			} else {
+				assert.False(t, query.Has("since") || query.Get("cursor") != fmt.Sprintf("opaque:delete/recreate/%d", page), "delete/recreate request lost opaque transport cursor")
 			}
 			payload := map[string]any{}
 			switch page {
@@ -371,17 +343,11 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 				response.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			if err := json.NewEncoder(response).Encode(payload); err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, json.NewEncoder(response).Encode(payload))
 		case "/xrpc/com.atproto.space.getRecord":
 			fetchedFinal.Add(1)
-			if request.URL.Query().Get("rkey") != "same" {
-				t.Error("superseded sparse value was fetched")
-			}
-			if err := json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew}); err != nil {
-				t.Error(err)
-			}
+			assert.Equal(t, "same", request.URL.Query().Get("rkey"), "superseded sparse value was fetched")
+			assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew}))
 		default:
 			t.Errorf("unexpected delete/recreate source request: %s", request.URL.Path)
 			response.WriteHeader(http.StatusNotFound)
@@ -444,9 +410,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 		return nil
 	}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, MaxEventsPerBlock: 2, ShutdownTimeout: 5 * time.Second, LogOutput: io.Discard})
 	if err != nil {
 		_ = listener.Close()
@@ -458,23 +422,17 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	go func() { done <- runtime.Run(ctx) }()
 	defer func() {
 		cancel()
-		if err := runtime.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, runtime.Close())
 		<-done
 	}()
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	if snapshots.Load() != 1 || pages.Load() != 4 || fetchedFinal.Load() != 1 {
 		t.Fatalf("signed split/sparse incremental path not exercised: snapshots=%d pages=%d fetches=%d", snapshots.Load(), pages.Load(), fetchedFinal.Load())
 	}
 	// Read the actual post-startup-compaction segment artifacts, not just
 	// the serving filter: the original CBOR/CID must be physically absent.
 	files, err := filepath.Glob(filepath.Join(w.manager.opts.DataDir, "segments", "*.jss"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var materializedNew, materializedOther int
 	inspect := func(rows []segment.Event) error {
 		for _, row := range rows {
@@ -482,12 +440,8 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 				continue
 			}
 			actualCID := fixtureCID(t, row.Payload, cid.DagCBOR)
-			if bytes.Equal(row.Payload, original) || actualCID.Equals(oldCID) {
-				t.Error("physical compaction retained original deleted CBOR/CID")
-			}
-			if row.DID != did.String() || row.Collection != collection.String() || row.Rkey != "same" {
-				t.Error("compaction retained fabricated history or lost original record identity")
-			}
+			assert.False(t, bytes.Equal(row.Payload, original) || actualCID.Equals(oldCID), "physical compaction retained original deleted CBOR/CID")
+			assert.False(t, row.DID != did.String() || row.Collection != collection.String() || row.Rkey != "same", "compaction retained fabricated history or lost original record identity")
 			if row.Space == ref.String() && bytes.Equal(row.Payload, recreated) && actualCID.Equals(newCID) {
 				materializedNew++
 			}
@@ -500,14 +454,10 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 	for _, file := range files {
 		reader, err := segment.Open(segment.ReaderConfig{Path: file})
 		if errors.Is(err, segment.ErrActiveSegment) {
-			if err := segment.WalkActive(file, inspect); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, segment.WalkActive(file, inspect))
 			continue
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for block := range reader.Blocks() {
 			rows, err := reader.DecodeBlock(block)
 			if err != nil {
@@ -519,60 +469,40 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := reader.Close(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reader.Close())
 	}
-	if materializedNew != 1 || materializedOther != 1 {
-		t.Errorf("namespace-qualified compaction lost materializations: recreated=%d untouched=%d", materializedNew, materializedOther)
-	}
+	assert.False(t, materializedNew != 1 || materializedOther != 1, "namespace-qualified compaction lost materializations: recreated=%d untouched=%d", materializedNew, materializedOther)
 	client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var deleted, created, otherSeen bool
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, event := range batch.Events() {
 			if event.Commit == nil {
 				continue
 			}
 			commit := event.Commit
-			if event.DID != did.String() || commit.Collection != collection.String() {
-				t.Fatal("standard replay lost original author/collection")
-			}
-			if commit.CID == oldCID.String() || commit.CID == temporaryCID.String() {
-				t.Error("standard replay served deleted or fabricated sparse history")
-			}
+			require.False(t, event.DID != did.String() || commit.Collection != collection.String(), "standard replay lost original author/collection")
+			assert.False(t, commit.CID == oldCID.String() || commit.CID == temporaryCID.String(), "standard replay served deleted or fabricated sparse history")
 			if event.Space == ref.String() && commit.Rkey == "same" {
 				switch commit.Operation {
 				case jetstream.OpDelete:
-					if deleted || created || commit.Rev != deleteRev.String() || commit.CID != "" || len(commit.RecordCBOR) != 0 {
-						t.Error("genuine deletion lost revision, order, or payload-free identity")
-					}
+					assert.False(t, deleted || created || commit.Rev != deleteRev.String() || commit.CID != "" || len(commit.RecordCBOR) != 0, "genuine deletion lost revision, order, or payload-free identity")
 					deleted = true
 				case jetstream.OpCreate:
-					if created || !deleted || commit.Rev != createRev.String() || commit.CID != newCID.String() || !bytes.Equal(commit.RecordCBOR, recreated) {
-						t.Error("recreation fabricated operation/revision or lost original CBOR/CID")
-					}
+					assert.False(t, created || !deleted || commit.Rev != createRev.String() || commit.CID != newCID.String() || !bytes.Equal(commit.RecordCBOR, recreated), "recreation fabricated operation/revision or lost original CBOR/CID")
 					created = true
 				default:
 					t.Error("genuine recreation was rewritten into an authored update")
 				}
 			} else if event.Space == otherRef.String() && commit.Rkey == "same" {
-				if otherSeen || commit.CID != otherCID.String() || !bytes.Equal(commit.RecordCBOR, untouched) {
-					t.Error("identical path in untouched namespace was superseded")
-				}
+				assert.False(t, otherSeen || commit.CID != otherCID.String() || !bytes.Equal(commit.RecordCBOR, untouched), "identical path in untouched namespace was superseded")
 				otherSeen = true
-			} else if event.Space != ref.String() || commit.Rkey != "temporary" || commit.Operation != jetstream.OpDelete || commit.Rev != createRev.String() {
-				t.Error("standard replay manufactured unrelated operation history")
+			} else {
+				assert.False(t, event.Space != ref.String() || commit.Rkey != "temporary" || commit.Operation != jetstream.OpDelete || commit.Rev != createRev.String(), "standard replay manufactured unrelated operation history")
 			}
 		}
 	}
-	if !deleted || !created || !otherSeen {
-		t.Errorf("standard replay omitted genuine scoped operations: deleted=%t recreated=%t untouched=%t", deleted, created, otherSeen)
-	}
+	assert.False(t, !deleted || !created || !otherSeen, "standard replay omitted genuine scoped operations: deleted=%t recreated=%t untouched=%t", deleted, created, otherSeen)
 }

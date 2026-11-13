@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/bluesky-social/space-sync/protocol"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +21,9 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 // Admission fixtures supply genuine public receipts; confirmation, durable
@@ -32,13 +33,9 @@ func queueAccountReceipt(t *testing.T, m *Manager, receipt accountReceipt) []byt
 	m.admission.Lock()
 	defer m.admission.Unlock()
 	value, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	key := []byte(fmt.Sprintf("source/account/receipt/%020d/%s", receipt.Cursor, encoded(receipt.Account.DID)))
-	if err := m.state.Journal([]archive.Mutation{{Key: key, Value: value}, {Key: []byte(accountReceivedKey), Value: []byte(strconv.FormatUint(receipt.Cursor, 10))}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.state.Journal([]archive.Mutation{{Key: key, Value: value}, {Key: []byte(accountReceivedKey), Value: []byte(strconv.FormatUint(receipt.Cursor, 10))}}))
 	m.mu.Lock()
 	m.accountReceived = receipt.Cursor
 	m.mu.Unlock()
@@ -56,9 +53,7 @@ func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL
 		opts.Diagnostics = diagnostics[0]
 	}
 	m, err := New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
@@ -66,15 +61,11 @@ func accountFixtureManager(t *testing.T, directory identity.Directory, publicURL
 func replayAccountFixture(t *testing.T, ctx context.Context, runtime *archive.Runtime) []jetstream.Event {
 	t.Helper()
 	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithBatchSize(1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	var rows []jetstream.Event
 	for batch, err := range client.Events(ctx) {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		rows = append(rows, batch.Events()...)
 	}
 	return rows
@@ -83,12 +74,14 @@ func replayAccountFixture(t *testing.T, ctx context.Context, runtime *archive.Ru
 func assertAccountCursor(t *testing.T, m *Manager, key string, want uint64) {
 	t.Helper()
 	value, found, err := m.state.Get([]byte(key))
-	if err != nil || !found || string(value) != strconv.FormatUint(want, 10) {
-		t.Fatalf("durable %s=%q found=%t err=%v, want %d", key, value, found, err, want)
-	}
+	require.NoError(t, err, "load durable cursor %s", key)
+	require.True(t, found, "durable cursor %s is missing", key)
+	require.Equal(t, strconv.FormatUint(want, 10), string(value), "durable cursor %s", key)
 }
 
 func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
@@ -106,15 +99,11 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 	directory := identity.NewMockDirectory()
 	directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: pds.URL}}})
 	public, _, _ := launchWithdrawalRuntime(t, ctx, t.TempDir(), nil, testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
-	if err := public.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, public.WaitReady(ctx))
 	dir := t.TempDir()
 	m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), dir)
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "account payload"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	headKey := func(author syntax.DID) []byte { return []byte(repoPrefix(ref, author) + "head") }
 	record := func(author syntax.DID) segment.Event {
 		return segment.Event{Kind: segment.KindCreate, Space: ref.String(), DID: author.String(), Collection: "com.example.record", Rkey: "same", Rev: "3l54abcde2222", WitnessedAt: time.Now().UnixMicro(), Payload: payload}
@@ -126,9 +115,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 			return err
 		},
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	account := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:00Z"}
 	receiptKey := queueAccountReceipt(t, m, accountReceipt{Cursor: 7, TimeUS: time.Now().UnixMicro(), Account: account})
 	applyCtx, stopApply := context.WithCancel(ctx)
@@ -144,9 +131,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 	defer ticker.Stop()
 	for {
 		_, found, err := m.state.Get(flag)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if found {
 			break
 		}
@@ -166,9 +151,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 	release()
 	select {
 	case err := <-applied:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled publication returned %v", err)
-		}
+		require.ErrorIs(t, err, context.Canceled, "canceled publication returned %v", err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -190,9 +173,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 		close:     restarted.Close,
 	})
 	assertWithdrawalServing(t, ctx, runtime, http.StatusServiceUnavailable)
-	if err := restarted.waitAccountReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restarted.waitAccountReady(ctx))
 	if err := restarted.drainAccounts(ctx, sink); err != nil {
 		t.Fatalf("accepted deletion could not recover without new DID evidence: %v", err)
 	}
@@ -211,9 +192,7 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 		t.Fatalf("canonical recovery left receipt pending: found=%t err=%v", found, err)
 	}
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 2 || rows[0].DID != other.String() || rows[0].Kind != jetstream.KindCommit || rows[1].Kind != jetstream.KindAccount || rows[1].Account == nil || *rows[1].Account != account {
-		t.Fatalf("consumer replay lost canonical deletion or retained deleted records: %+v", rows)
-	}
+	require.False(t, len(rows) != 2 || rows[0].DID != other.String() || rows[0].Kind != jetstream.KindCommit || rows[1].Kind != jetstream.KindAccount || rows[1].Account == nil || *rows[1].Account != account, "consumer replay lost canonical deletion or retained deleted records: %+v", rows)
 	if _, err := sink.Apply(ctx, events(record(did)), nil); !errors.Is(err, archive.ErrDeletedScope) {
 		t.Fatalf("recovered deletion resurrected an author: %v", err)
 	}
@@ -221,6 +200,8 @@ func TestAccountAcceptedDeletionSurvivesCanceledPublicationAndRestart(t *testing
 }
 
 func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:deleted.example")
@@ -246,9 +227,7 @@ func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.
 		start:     func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	deleted := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:00Z"}
 	queueAccountReceipt(t, m, accountReceipt{Cursor: 7, TimeUS: time.Now().UnixMicro(), Account: deleted})
 	done := make(chan error, 1)
@@ -265,9 +244,7 @@ func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.
 	unblock()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -277,12 +254,8 @@ func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.
 		t.Fatalf("new admission was consumed without publication: found=%t err=%v", found, err)
 	}
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 1 || rows[0].Account == nil || *rows[0].Account != deleted {
-		t.Fatalf("snapshot drain crossed its admission boundary: %+v", rows)
-	}
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.False(t, len(rows) != 1 || rows[0].Account == nil || *rows[0].Account != deleted, "snapshot drain crossed its admission boundary: %+v", rows)
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	assertAccountCursor(t, m, accountAppliedKey, 8)
 	stop()
 	runtime, _, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
@@ -290,12 +263,12 @@ func TestAccountDrainLeavesReceiptsAdmittedDuringConfirmationPending(t *testing.
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
 	rows = replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 2 || rows[1].Account == nil || *rows[1].Account != active {
-		t.Fatalf("later admission was skipped rather than published: %+v", rows)
-	}
+	require.False(t, len(rows) != 2 || rows[1].Account == nil || *rows[1].Account != active, "later admission was skipped rather than published: %+v", rows)
 }
 
 func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"network", "wrong-did", "canceled"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -324,14 +297,10 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 			directory := identity.NewMockDirectory()
 			directory.Insert(identity.Identity{DID: did, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: pds.URL}}})
 			public, _, _ := launchWithdrawalRuntime(t, ctx, t.TempDir(), nil, testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
-			if err := public.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, public.WaitReady(ctx))
 			m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), t.TempDir())
 			payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "retained until confirmed"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
 				start: func(state *archive.State) error { m.state = state; return nil },
 				bootstrap: func(ctx context.Context, sink *archive.Sink) error {
@@ -339,15 +308,11 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 					return err
 				},
 			})
-			if err := runtime.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.WaitReady(ctx))
 			accountsDone := make(chan struct{})
 			go func() { defer close(accountsDone); m.consumeAccounts(ctx) }()
 			defer func() { cancel(); <-accountsDone }()
-			if err := m.waitAccountReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, m.waitAccountReady(ctx))
 			deleted := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:00Z"}
 			queueAccountReceipt(t, m, accountReceipt{Cursor: 7, TimeUS: time.Now().UnixMicro(), Account: deleted})
 			suspended := jetstream.Account{DID: other.String(), Active: false, Status: "suspended", Seq: 702, Time: "2026-10-08T00:00:01Z"}
@@ -368,15 +333,11 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("canceled confirmation returned %v", err)
-				}
+				require.ErrorIs(t, err, context.Canceled, "canceled confirmation returned %v", err)
 			} else {
 				err = m.drainAccounts(applyCtx, sink)
 			}
-			if err == nil || !retryableSourceFailure(err) {
-				t.Fatalf("confirmation failure did not preserve retryable work: %v", err)
-			}
+			require.False(t, err == nil || !retryableSourceFailure(err), "confirmation failure did not preserve retryable work: %v", err)
 			if _, found, err := m.state.Get([]byte("source/deletedAccount/" + encoded(did.String()))); err != nil || found {
 				t.Fatalf("failed confirmation accepted deletion: found=%t err=%v", found, err)
 			}
@@ -384,15 +345,11 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 				t.Fatalf("failed confirmation skipped pending lifecycle work: found=%t err=%v", found, err)
 			}
 			pending, err := m.state.Scan([]byte("source/account/receipt/"))
-			if err != nil || len(pending) != 2 {
-				t.Fatalf("failed confirmation lost receipts: count=%d err=%v", len(pending), err)
-			}
+			require.False(t, err != nil || len(pending) != 2, "failed confirmation lost receipts: count=%d err=%v", len(pending), err)
 			assertAccountCursor(t, m, accountReceivedKey, 8)
 			assertWithdrawalServing(t, ctx, runtime, http.StatusOK)
 			rows := replayAccountFixture(t, ctx, runtime)
-			if len(rows) != 1 || rows[0].DID != did.String() || rows[0].Kind != jetstream.KindCommit {
-				t.Fatalf("failed confirmation changed consumer records: %+v", rows)
-			}
+			require.False(t, len(rows) != 1 || rows[0].DID != did.String() || rows[0].Kind != jetstream.KindCommit, "failed confirmation changed consumer records: %+v", rows)
 			if err := m.drainAccounts(ctx, sink); err != nil {
 				t.Fatalf("confirmation retry could not apply original receipts: %v", err)
 			}
@@ -403,9 +360,7 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 				bootstrap: func(context.Context, *archive.Sink) error { return nil },
 			})
 			rows = replayAccountFixture(t, ctx, runtime)
-			if len(rows) != 2 || rows[0].Account == nil || *rows[0].Account != deleted || rows[1].Account == nil || *rows[1].Account != suspended {
-				t.Fatalf("retry lost canonical deletion or later lifecycle work: %+v", rows)
-			}
+			require.False(t, len(rows) != 2 || rows[0].Account == nil || *rows[0].Account != deleted || rows[1].Account == nil || *rows[1].Account != suspended, "retry lost canonical deletion or later lifecycle work: %+v", rows)
 			if calls.Load() != 2 {
 				t.Fatalf("confirmation retry requests=%d, want 2", calls.Load())
 			}
@@ -414,21 +369,19 @@ func TestAccountConfirmationFailuresKeepReceiptsAndRecordsUntilRetry(t *testing.
 }
 
 func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "board")
 	public, _, _ := launchWithdrawalRuntime(t, ctx, t.TempDir(), nil, testSource{start: func(*archive.State) error { return nil }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
-	if err := public.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, public.WaitReady(ctx))
 	directory := failedDIDDirectory{identity.NewMockDirectory()}
 	dir := t.TempDir()
 	m := accountFixtureManager(t, directory, publicAccountFeedFixture(t, public), dir)
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": "survives inactivity"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, _, stop := launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start: func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error {
@@ -436,9 +389,7 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 			return err
 		},
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	accounts := []jetstream.Account{
 		{DID: did.String(), Active: false, Status: "suspended", Seq: 901, Time: "2026-10-08T00:00:00Z"},
 		{DID: did.String(), Active: false, Status: "deactivated", Seq: 105, Time: "2026-10-08T00:00:01Z"},
@@ -458,40 +409,28 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 		close:     restarted.Close,
 	})
-	if err := restarted.waitAccountReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restarted.waitAccountReady(ctx))
+	require.NoError(t, restarted.drainAccounts(ctx, sink))
 	assertAccountCursor(t, restarted, accountReceivedKey, 11)
 	assertAccountCursor(t, restarted, accountAppliedKey, 11)
 	value, found, err := restarted.state.Get([]byte("source/account/status/" + encoded(did.String())))
 	var status jetstream.Account
-	if err != nil || !found {
-		t.Fatalf("restart lost latest applied hosting status: found=%t err=%v", found, err)
-	}
+	require.False(t, err != nil || !found, "restart lost latest applied hosting status: found=%t err=%v", found, err)
 	if err := json.Unmarshal(value, &status); err != nil || status != accounts[len(accounts)-1] {
 		t.Fatalf("latest hosting status did not follow receipt order: %+v err=%v", status, err)
 	}
 	if pending, err := restarted.state.Scan([]byte("source/account/receipt/")); err != nil || len(pending) != 0 {
 		t.Fatalf("restart left applied lifecycle work pending: count=%d err=%v", len(pending), err)
 	}
-	if err := restarted.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restarted.drainAccounts(ctx, sink))
+	require.NoError(t, restarted.Close())
 	stop()
 	runtime, _, _ = launchWithdrawalRuntime(t, ctx, dir, nil, testSource{
 		start:     func(state *archive.State) error { restarted.state = state; return nil },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 4 || rows[0].Kind != jetstream.KindCommit || rows[0].DID != did.String() {
-		t.Fatalf("non-deletion lifecycle transitions purged records: %+v", rows)
-	}
+	require.False(t, len(rows) != 4 || rows[0].Kind != jetstream.KindCommit || rows[0].DID != did.String(), "non-deletion lifecycle transitions purged records: %+v", rows)
 	for i, account := range accounts {
 		if rows[i+1].Account == nil || *rows[i+1].Account != account || rows[i+1].Seq <= rows[i].Seq {
 			t.Fatalf("restart reordered or changed lifecycle transition %d: %+v", i, rows[i+1])
@@ -500,6 +439,8 @@ func TestAccountReceiptsReplayTransitionsInOrderAcrossRestart(t *testing.T) {
 }
 
 func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	did := syntax.DID("did:web:writer.example")
@@ -529,9 +470,7 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 	}
 	m := accountFixtureManager(t, cache, current.URL, t.TempDir())
 	payload, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "value": "migrated account"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runtime, sink, stop := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, nil, testSource{
 		start: func(state *archive.State) error { m.state = state; return nil },
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error {
@@ -539,20 +478,14 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 			return err
 		},
 	})
-	if err := runtime.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runtime.WaitReady(ctx))
 	suspended := jetstream.Account{DID: did.String(), Active: false, Status: "suspended", Seq: 700, Time: "2026-10-08T00:00:00Z"}
 	queueAccountReceipt(t, m, accountReceipt{Cursor: 6, TimeUS: time.Now().UnixMicro(), Account: suspended})
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	setHost(current.URL)
 	deleted := jetstream.Account{DID: did.String(), Active: false, Status: "deleted", Seq: 701, Time: "2026-10-08T00:00:01Z"}
 	queueAccountReceipt(t, m, accountReceipt{Cursor: 7, TimeUS: time.Now().UnixMicro(), Account: deleted})
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	assertAccountCursor(t, m, accountAppliedKey, 7)
 	if oldCalls.Load() != 0 || currentCalls.Load() != 1 {
 		t.Fatalf("stale cache decided migrated deletion: old=%d current=%d", oldCalls.Load(), currentCalls.Load())
@@ -567,15 +500,15 @@ func TestAccountMigrationRetiresOldHostDeletionWithoutInventingLifecycle(t *test
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 	})
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 2 || rows[0].DID != did.String() || rows[0].Kind != jetstream.KindCommit || rows[1].Account == nil || *rows[1].Account != suspended {
-		t.Fatalf("migration purged records or fabricated a replacement lifecycle: %+v", rows)
-	}
+	require.False(t, len(rows) != 2 || rows[0].DID != did.String() || rows[0].Kind != jetstream.KindCommit || rows[1].Account == nil || *rows[1].Account != suspended, "migration purged records or fabricated a replacement lifecycle: %+v", rows)
 	if pending, err := m.state.Scan([]byte("source/account/receipt/")); err != nil || len(pending) != 0 {
 		t.Fatalf("superseded hosting signal remained pending: count=%d err=%v", len(pending), err)
 	}
 }
 
 func TestRuntimeCloseStopsAccountSubscription(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	connected := make(chan struct{})
@@ -610,9 +543,7 @@ func TestRuntimeCloseStopsAccountSubscription(t *testing.T) {
 	stop()
 	select {
 	case <-disconnected:
-		if err := ctx.Err(); err != nil {
-			t.Fatal("account subscription stopped only when the test context expired")
-		}
+		require.NoError(t, ctx.Err(), "account subscription stopped only when the test context expired")
 	case <-ctx.Done():
 		t.Fatal("runtime closed its database without stopping the account subscription")
 	}

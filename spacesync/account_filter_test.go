@@ -18,9 +18,12 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const unrelated = "did:web:unrelated.example"
@@ -58,9 +61,7 @@ func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
 	go func() { defer close(done); m.consumeAccounts(ctx) }()
 	defer func() { cancel(); <-done }()
 	awaitAccountCondition(t, ctx, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.accountReceived == 8 })
-	if err := m.drainAccounts(ctx, sink); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, m.drainAccounts(ctx, sink))
 	for _, prefix := range []string{"source/account/receipt/", "source/account/status/", "source/deletedAccount/"} {
 		rows, err := m.state.Scan([]byte(prefix))
 		if err != nil || len(rows) != 0 {
@@ -74,12 +75,12 @@ func TestUnrelatedAccountDeletionNeverJournalsOrPurges(t *testing.T) {
 	assertAccountCursor(t, m, accountAppliedKey, 8)
 	assertWithdrawalServing(t, ctx, runtime, http.StatusOK)
 	rows := replayAccountFixture(t, ctx, runtime)
-	if len(rows) != 1 || rows[0].Commit == nil || rows[0].DID != tracked.String() {
-		t.Fatalf("unrelated account deletion changed consumer-visible records: %+v", rows)
-	}
+	require.False(t, len(rows) != 1 || rows[0].Commit == nil || rows[0].DID != tracked.String(), "unrelated account deletion changed consumer-visible records: %+v", rows)
 }
 
 func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{"authenticated-write-before-staging", "authenticated-write-in-flight", "inventory-first-snapshot-in-flight"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -89,13 +90,9 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			other := syntax.DID("did:web:retained-writer.example")
 			const unrelated = "did:web:no-interest.example"
 			signer, err := atcrypto.GeneratePrivateKeyP256()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			private, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "never publish deleted first snapshot"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			car, rev := snapshotFixture(t, ref, did, signer, []fixtureRecord{{"com.example.record", "same", private}})
 			snapshotStarted, releaseSnapshot := make(chan struct{}), make(chan struct{})
 			var release sync.Once
@@ -164,15 +161,11 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			}))
 			defer public.Close()
 			publicKey, err := signer.PublicKey()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			directory := writer.manager.opts.Directory.(*identity.MockDirectory)
 			directory.Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 			m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: public.URL}, PublicJetstreamURL: public.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			t.Cleanup(func() { _ = m.Close() })
 			writer.manager = m
 			m.workers[ref] = writer
@@ -189,9 +182,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			accountsDone := make(chan struct{})
 			go func() { defer close(accountsDone); m.consumeAccounts(ctx) }()
 			defer func() { cancel(); <-accountsDone }()
-			if err := m.waitAccountReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, m.waitAccountReady(ctx))
 			if phase != "inventory-first-snapshot-in-flight" {
 				controlPlaneWrite(t, ctx, m, runtime.Addr(), ref, did, signer, rev, private)
 			}
@@ -215,16 +206,12 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			deleted.Store(true)
 			close(sendAccounts)
 			awaitAccountCondition(t, ctx, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.accountReceived == 9 })
-			if err := m.drainAccounts(ctx, sink); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, m.drainAccounts(ctx, sink))
 			finishSnapshot()
 			if phase != "authenticated-write-before-staging" {
 				select {
 				case err := <-refreshDone:
-					if err != nil {
-						t.Fatalf("accepted deletion made an in-flight snapshot fatal: %v", err)
-					}
+					require.NoError(t, err, "accepted deletion made an in-flight snapshot fatal: %v", err)
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
@@ -233,18 +220,12 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 			records, deletions := 0, 0
 			for _, row := range rows {
 				if row.Commit != nil {
-					if row.DID == did.String() || bytes.Equal(row.Commit.RecordCBOR, private) {
-						t.Fatalf("deletion before first materialization published private snapshot bytes: %+v", row)
-					}
-					if row.DID != other.String() || !bytes.Equal(row.Commit.RecordCBOR, retained.Payload) {
-						t.Fatalf("first-author deletion changed unrelated private bytes: %+v", row)
-					}
+					require.False(t, row.DID == did.String() || bytes.Equal(row.Commit.RecordCBOR, private), "deletion before first materialization published private snapshot bytes: %+v", row)
+					require.False(t, row.DID != other.String() || !bytes.Equal(row.Commit.RecordCBOR, retained.Payload), "first-author deletion changed unrelated private bytes: %+v", row)
 					records++
 				}
 				if row.Account != nil {
-					if *row.Account != publicDeletion {
-						t.Fatalf("consumer received invented or no-interest account lifecycle: %+v", row)
-					}
+					require.Equal(t, publicDeletion, *row.Account, "consumer received invented or no-interest account lifecycle: %+v", row)
 					deletions++
 				}
 			}
@@ -263,9 +244,7 @@ func TestAccountDeletionBeforeFirstMaterializationFencesPrivateSnapshot(t *testi
 				}
 			}
 			pending, err := m.state.Scan([]byte("source/account/receipt/"))
-			if err != nil || len(pending) != 0 {
-				t.Fatalf("account admission left filtered or applied receipts: count=%d err=%v", len(pending), err)
-			}
+			require.False(t, err != nil || len(pending) != 0, "account admission left filtered or applied receipts: count=%d err=%v", len(pending), err)
 			if phase == "authenticated-write-before-staging" {
 				if stage, err := writer.newStage(did); stage != nil || err == nil {
 					if stage != nil {

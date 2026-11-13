@@ -21,35 +21,31 @@ import (
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/ipfs/go-cid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"wrong-previous-cid", "create-over-existing", "revision-regression", "value-cid-mismatch", "missing-terminal", "bad-mac", "missing-mac", "wrong-terminal-digest", "terminal-before-operation", "nonterminal-head", "cursor-cycle"} {
 		t.Run(failure, func(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "integrity")
 			did := syntax.DID("did:web:writer.example")
 			collection := syntax.NSID("com.example.record")
 			signer, err := atcrypto.GeneratePrivateKeyP256()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			initial, err := atdata.MarshalCBOR(map[string]any{"$type": collection.String(), "value": int64(0)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			final, err := atdata.MarshalCBOR(map[string]any{"$type": collection.String(), "value": int64(1)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			initialCID, finalCID := fixtureCID(t, initial, cid.DagCBOR), fixtureCID(t, final, cid.DagCBOR)
 			initialCAR, initialRev := snapshotFixture(t, ref, did, signer, []fixtureRecord{{collection, "same", initial}})
 			rev := syntax.NewTIDFromInteger(2345)
 			digest := lthash.New()
 			digest.Add([]byte(collection.String() + "/same/" + finalCID.String()))
 			terminal, err := spaces.NewCommit(digest.Sum256(), rev, ref, did)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			badTerminal := *terminal
 			switch failure {
 			case "wrong-terminal-digest", "terminal-before-operation":
@@ -60,9 +56,7 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 					revision = syntax.TID(initialRev)
 				}
 				commit, err := spaces.NewCommit(hash, revision, ref, did)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				badTerminal = *commit
 			}
 			var phase atomic.Int32
@@ -108,9 +102,7 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 							}
 						}
 					}
-					if err := json.NewEncoder(response).Encode(page); err != nil {
-						t.Error(err)
-					}
+					assert.NoError(t, json.NewEncoder(response).Encode(page))
 				default:
 					t.Errorf("unexpected source method: %s", request.URL.Path)
 					response.WriteHeader(http.StatusNotFound)
@@ -163,9 +155,7 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 				return nil
 			}}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			runtime, err := archive.New(archive.Config{DataDir: w.manager.opts.DataDir, Listener: listener, Upstream: source, LogOutput: io.Discard, ShutdownTimeout: 5 * time.Second})
 			if err != nil {
 				_ = listener.Close()
@@ -177,42 +167,28 @@ func TestUntrustedOplogRetainsReceiptUntilVerifiedRecovery(t *testing.T) {
 			go func() { done <- runtime.Run(ctx) }()
 			defer func() {
 				cancel()
-				if err := runtime.Close(); err != nil {
-					t.Error(err)
-				}
+				assert.NoError(t, runtime.Close())
 				<-done
 			}()
-			if err := runtime.WaitReady(ctx); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.WaitReady(ctx))
 			client, err := jetstream.Subscribe("http://"+listener.Addr().String(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly(), jetstream.WithHTTPClient(DefaultHTTPClient(true)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer func() { _ = client.Close() }()
 			found := false
 			for batch, err := range client.Events(ctx) {
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				for _, event := range batch.Events() {
 					if event.Commit == nil || event.Commit.Operation == jetstream.OpDelete {
 						continue
 					}
-					if event.Space != ref.String() || event.DID != did.String() {
-						t.Fatal("recovery changed source identity")
-					}
-					if !bytes.Equal(event.Commit.RecordCBOR, initial) && !bytes.Equal(event.Commit.RecordCBOR, final) {
-						t.Fatal("unverified tentative value escaped into replay")
-					}
+					require.False(t, event.Space != ref.String() || event.DID != did.String(), "recovery changed source identity")
+					require.False(t, !bytes.Equal(event.Commit.RecordCBOR, initial) && !bytes.Equal(event.Commit.RecordCBOR, final), "unverified tentative value escaped into replay")
 					if bytes.Equal(event.Commit.RecordCBOR, final) && event.Commit.CID == finalCID.String() && event.Commit.Rev == rev.String() {
 						found = true
 					}
 				}
 			}
-			if !found {
-				t.Fatal("verified recovered value missing from standard client replay")
-			}
+			require.True(t, found, "verified recovered value missing from standard client replay")
 		})
 	}
 }

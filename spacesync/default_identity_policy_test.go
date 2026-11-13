@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/stretchr/testify/require"
 )
 
 const defaultPolicyDID = syntax.DID("did:plc:abcdefghijklmnopqrstuvwx")
@@ -26,9 +27,7 @@ func newDefaultPolicyManager(t *testing.T, allowLoopback bool) (*Manager, *ident
 		PublicJetstreamURL: "https://jetstream.example.com",
 		DataDir:            t.TempDir(),
 		AllowLoopback:      allowLoopback})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	base := manager.opts.Directory.(*identitycache.Directory).Inner.(*identity.BaseDirectory)
 	return manager, base
 }
@@ -44,9 +43,7 @@ func defaultPolicyRequest(t *testing.T, manager *Manager, base *identity.BaseDir
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, destination+"/.well-known/atproto-did", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := base.HTTPClient.Do(req)
 	if response != nil {
 		_ = response.Body.Close()
@@ -55,6 +52,8 @@ func defaultPolicyRequest(t *testing.T, manager *Manager, base *identity.BaseDir
 }
 
 func TestDefaultSourceIdentityLoopbackPolicy(t *testing.T) {
+	t.Parallel()
+
 	for _, plc := range []bool{false, true} {
 		name := "HTTP"
 		if plc {
@@ -82,10 +81,13 @@ func TestDefaultSourceIdentityLoopbackPolicy(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestDefaultSourceIdentityRejectsProxyAndRedirect(t *testing.T) {
 	// ProxyFromEnvironment caches process state. Isolate this regression so it
 	// still detects accidentally restoring an environment-proxy transport.
 	if os.Getenv("SPACE_SYNC_DEFAULT_IDENTITY_PROXY_TEST") != "1" {
+		t.Parallel()
+
 		cmd := exec.Command(os.Args[0], "-test.run=^TestDefaultSourceIdentityRejectsProxyAndRedirect$")
 		cmd.Env = append(os.Environ(), "SPACE_SYNC_DEFAULT_IDENTITY_PROXY_TEST=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -119,12 +121,8 @@ func TestDefaultSourceIdentityRejectsProxyAndRedirect(t *testing.T) {
 		for _, destination := range []string{"https://10.255.255.1:54321", origin.URL} {
 			manager, base := newDefaultPolicyManager(t, true)
 			err := defaultPolicyRequest(t, manager, base, plc, destination)
-			if plc && !errors.Is(err, identity.ErrDIDResolutionFailed) {
-				t.Fatal("PLC request did not return an identity resolution failure")
-			}
-			if err == nil {
-				t.Fatal("unsafe identity request succeeded")
-			}
+			require.False(t, plc && !errors.Is(err, identity.ErrDIDResolutionFailed), "PLC request did not return an identity resolution failure")
+			require.Error(t, err, "unsafe identity request succeeded")
 		}
 	}
 	if proxyHits.Load() != 0 || targetHits.Load() != 0 || originHits.Load() != 2 {

@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
+	"github.com/stretchr/testify/require"
 )
 
 const appBrokerTestSecret = "a-private-test-secret"
@@ -44,9 +45,7 @@ func appBrokerTestNew(t *testing.T, handler appwire.Handler) (*appBroker, *appBr
 	t.Helper()
 	ready := make(chan struct{}, 1)
 	broker, err := newAppBroker(appBrokerTestSecret, handler, func() { ready <- struct{}{} })
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	server := httptest.NewServer(broker)
 	t.Cleanup(func() { _ = broker.Close(); server.Close() })
 	return broker, &appBrokerTestServer{Server: server, ready: ready}
@@ -59,9 +58,7 @@ func appBrokerTestDial(t *testing.T, ctx context.Context, server *appBrokerTestS
 		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + appBrokerTestSecret}},
 		Subprotocols: []string{protocol.Subprotocol},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	// The client can finish its upgrade before ServeHTTP installs b.active.
 	server.waitReady(t, ctx)
@@ -79,39 +76,30 @@ type appBrokerTestWireMessage struct {
 func appBrokerTestReadMessage(t *testing.T, ctx context.Context, conn *websocket.Conn) appBrokerTestWireMessage {
 	t.Helper()
 	typ, data, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if typ != websocket.MessageText {
-		t.Fatalf("message type = %v", typ)
-	}
+	require.NoError(t, err)
+	require.Equal(t, websocket.MessageText, typ, "message type = %v", typ)
 	var message appBrokerTestWireMessage
-	if err := json.Unmarshal(data, &message); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(data, &message))
 	return message
 }
 
 func appBrokerTestWriteMessage(t *testing.T, ctx context.Context, conn *websocket.Conn, value any) {
 	t.Helper()
 	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, data))
 }
 
 func appBrokerTestAssertCode(t *testing.T, err error, want string) {
 	t.Helper()
 	var remote *protocol.Error
-	if !errors.As(err, &remote) || remote.Code != want {
-		t.Fatalf("error = %v, want %s", err, want)
-	}
+	require.ErrorAs(t, err, &remote)
+	require.Equal(t, want, remote.Code)
 }
 
 func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	for _, scenario := range []struct {
@@ -146,16 +134,10 @@ func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
 		})
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+protocol.Path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("plain unauthenticated request = %d", response.StatusCode)
 	}
@@ -164,12 +146,12 @@ func TestAppBrokerBrokerRequiresAuthenticationBeforeUpgrade(t *testing.T) {
 		t.Fatalf("subprotocol = %q", conn.Subprotocol())
 	}
 	_, response, err = websocket.Dial(ctx, server.URL+protocol.Path, &websocket.DialOptions{HTTPClient: server.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + appBrokerTestSecret}}, Subprotocols: []string{protocol.Subprotocol}})
-	if err == nil || response == nil || response.StatusCode != http.StatusConflict {
-		t.Fatalf("second app = %v, %v", response, err)
-	}
+	require.False(t, err == nil || response == nil || response.StatusCode != http.StatusConflict, "second app = %v, %v", response, err)
 }
 
 func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
+	t.Parallel()
+
 	for _, frame := range []string{
 		`[]`, `null`, `{}`, `{} {}`,
 		`{"id":"0","method":"echo","params":{}}`,
@@ -197,14 +179,14 @@ func TestAppBrokerBrokerRejectsMalformedMessages(t *testing.T) {
 			conn := appBrokerTestDial(t, ctx, server)
 			_ = conn.Write(ctx, websocket.MessageText, []byte(frame))
 			_, _, err := conn.Read(ctx)
-			if websocket.CloseStatus(err) != websocket.StatusProtocolError {
-				t.Fatalf("close = %v", err)
-			}
+			require.Equal(t, websocket.StatusProtocolError, websocket.CloseStatus(err), "close = %v", err)
 		})
 	}
 }
 
 func TestAppBrokerBrokerRejectsBinaryAndOversizedMessages(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []struct {
 		name   string
 		typ    websocket.MessageType
@@ -228,6 +210,8 @@ func TestAppBrokerBrokerRejectsBinaryAndOversizedMessages(t *testing.T) {
 }
 
 func TestAppBrokerInboundIDsCannotBeReusedOrMoveBackward(t *testing.T) {
+	t.Parallel()
+
 	for _, second := range []string{"2", "1"} {
 		t.Run(second, func(t *testing.T) {
 			_, server := appBrokerTestNew(t, func(_ context.Context, _ string, _ json.RawMessage, respond func(any) error) error {
@@ -241,14 +225,14 @@ func TestAppBrokerInboundIDsCannotBeReusedOrMoveBackward(t *testing.T) {
 			}
 			appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": second, "method": "echo", "params": struct{}{}})
 			_, _, err := conn.Read(ctx)
-			if websocket.CloseStatus(err) != websocket.StatusProtocolError {
-				t.Fatalf("close = %v", err)
-			}
+			require.Equal(t, websocket.StatusProtocolError, websocket.CloseStatus(err), "close = %v", err)
 		})
 	}
 }
 
 func TestAppBrokerHandlersCanReplyOutOfOrder(t *testing.T) {
+	t.Parallel()
+
 	release := make(chan struct{})
 	defer close(release)
 	_, server := appBrokerTestNew(t, func(ctx context.Context, method string, _ json.RawMessage, respond func(any) error) error {
@@ -271,6 +255,8 @@ func TestAppBrokerHandlersCanReplyOutOfOrder(t *testing.T) {
 }
 
 func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, func(_ context.Context, method string, _ json.RawMessage, respond func(any) error) error {
 		switch method {
 		case "private":
@@ -300,9 +286,7 @@ func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
 		id := fmt.Sprint(i + 1)
 		appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": id, "method": method, "params": struct{}{}})
 		message := appBrokerTestReadMessage(t, ctx, conn)
-		if message.ID != id {
-			t.Fatalf("extra response = %+v", message)
-		}
+		require.Equal(t, id, message.ID, "extra response = %+v", message)
 		want := "InternalServerError"
 		if method == "wrapped" {
 			want = "NoEligibleGrant"
@@ -320,16 +304,18 @@ func TestAppBrokerHandlerErrorsAreSanitizedAndRespondIsFinal(t *testing.T) {
 }
 
 func TestAppBrokerBrokerAnswersPing(t *testing.T) {
+	t.Parallel()
+
 	_, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
 	conn.CloseRead(ctx)
-	if err := conn.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, conn.Ping(ctx))
 }
 
 func TestAppBrokerDisconnectedBrokerAndInvalidSecrets(t *testing.T) {
+	t.Parallel()
+
 	broker, _ := appBrokerTestNew(t, nil)
 	appBrokerTestAssertCode(t, broker.Call(t.Context(), "echo", struct{}{}, new(struct{})), "Unavailable")
 	for _, secret := range []string{"", "with space", "with\nnewline", "é"} {
@@ -343,6 +329,8 @@ func TestAppBrokerDisconnectedBrokerAndInvalidSecrets(t *testing.T) {
 }
 
 func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testing.T) {
+	t.Parallel()
+
 	broker, server := appBrokerTestNew(t, nil)
 	ctx := appBrokerTestContext(t)
 	conn := appBrokerTestDial(t, ctx, server)
@@ -377,8 +365,6 @@ func TestAppBrokerBrokerCallsMatchOutOfOrderRepliesAndIgnoreLateReplies(t *testi
 	appBrokerTestWriteMessage(t, ctx, conn, map[string]any{"id": a.ID, "result": a.Params})
 	calls.Wait()
 	for range 2 {
-		if err := <-errors; err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, <-errors)
 	}
 }

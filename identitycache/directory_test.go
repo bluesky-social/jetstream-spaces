@@ -17,9 +17,13 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultDirectoryRejectsLoopbackPLC(t *testing.T) {
+	t.Parallel()
+
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -36,9 +40,12 @@ func TestDefaultDirectoryRejectsLoopbackPLC(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestDefaultDirectoryRejectsProxyAndRedirect(t *testing.T) {
 	const helper = "SPACE_SYNC_IDENTITYCACHE_POLICY_TEST"
 	if os.Getenv(helper) != "1" {
+		t.Parallel()
+
 		command := exec.Command(os.Args[0], "-test.run=^TestDefaultDirectoryRejectsProxyAndRedirect$")
 		command.Env = append(os.Environ(), helper+"=1")
 		if output, err := command.CombinedOutput(); err != nil {
@@ -103,10 +110,10 @@ func TestDefaultDirectoryRejectsProxyAndRedirect(t *testing.T) {
 }
 
 func TestDefaultDirectoryDoesNotDialAdvertisedNameservers(t *testing.T) {
+	t.Parallel()
+
 	dns, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var txtQueries, nsQueries, httpAttempts atomic.Int32
 	done := make(chan struct{})
 	go func() {
@@ -182,6 +189,8 @@ func testIdentity(name string) *identity.Identity {
 }
 
 func TestIndependentBoundedLRUs(t *testing.T) {
+	t.Parallel()
+
 	ctx := t.Context()
 	a, b, c := testIdentity("a"), testIdentity("b"), testIdentity("c")
 	identities := map[syntax.DID]*identity.Identity{a.DID: a, b.DID: b, c.DID: c}
@@ -219,17 +228,15 @@ func TestIndependentBoundedLRUs(t *testing.T) {
 	lookup(c)  // Evict identity A and handle B independently.
 	resolve(a)
 	lookup(b)
-	if didCalls[b.DID] != 1 || handleCalls[a.Handle] != 0 {
-		t.Fatal("independent LRU accesses evicted the wrong resident entry")
-	}
+	require.False(t, didCalls[b.DID] != 1 || handleCalls[a.Handle] != 0, "independent LRU accesses evicted the wrong resident entry")
 	resolve(b)
 	lookup(a)
-	if handleCalls[b.Handle] != 1 || didCalls[a.DID] != 2 {
-		t.Fatalf("bounded LRUs did not evict their oldest entries: DID calls=%v handle calls=%v", didCalls, handleCalls)
-	}
+	require.False(t, handleCalls[b.Handle] != 1 || didCalls[a.DID] != 2, "bounded LRUs did not evict their oldest entries: DID calls=%v handle calls=%v", didCalls, handleCalls)
 }
 
 func TestCapacityZeroIsUnlimited(t *testing.T) {
+	t.Parallel()
+
 	var calls int
 	inner := &directoryFuncs{did: func(_ context.Context, did syntax.DID) (*identity.Identity, error) {
 		calls++
@@ -243,12 +250,12 @@ func TestCapacityZeroIsUnlimited(t *testing.T) {
 			}
 		}
 	}
-	if calls != 3 {
-		t.Fatalf("zero capacity evicted entries: %d inner lookups, want 3", calls)
-	}
+	require.Equal(t, 3, calls, "zero capacity evicted entries: %d inner lookups, want 3", calls)
 }
 
 func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			a, b := testIdentity("a"), testIdentity("b")
@@ -263,9 +270,7 @@ func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
 				},
 				handle: func(_ context.Context, h syntax.Handle) (*identity.Identity, error) {
 					handleCalls++
-					if h != a.Handle {
-						t.Errorf("inner received unnormalized or unrelated handle %q", h)
-					}
+					assert.Equal(t, a.Handle, h, "inner received unnormalized or unrelated handle %q", h)
 					return a, nil
 				},
 			}
@@ -280,12 +285,8 @@ func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
 				identifier = "A.ExAmPlE"
 			}
 			atid, err := syntax.ParseAtIdentifier(identifier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cache.Purge(t.Context(), atid); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.NoError(t, cache.Purge(t.Context(), atid))
 			for _, ident := range []*identity.Identity{b, a} {
 				if got, err := cache.ResolveHandle(t.Context(), ident.Handle); err != nil || got != ident.DID {
 					t.Fatalf("resident mapping lost: %s, %v", got, err)
@@ -298,14 +299,14 @@ func TestPurgeKeepsOtherResidentEntries(t *testing.T) {
 			if kind == "handle" {
 				wantDID, wantHandle = 2, 1
 			}
-			if didCalls != wantDID || handleCalls != wantHandle {
-				t.Fatalf("purge removed more than its resident entry: DID calls=%d, handle calls=%d", didCalls, handleCalls)
-			}
+			require.False(t, didCalls != wantDID || handleCalls != wantHandle, "purge removed more than its resident entry: DID calls=%d, handle calls=%d", didCalls, handleCalls)
 		})
 	}
 }
 
 func TestShortLivedIdentityEntries(t *testing.T) {
+	t.Parallel()
+
 	cachedErr := errors.New("cached resolution failure")
 	for _, kind := range []string{"valid", "invalid handle", "error"} {
 		for _, stale := range []bool{false, true} {
@@ -331,11 +332,9 @@ func TestShortLivedIdentityEntries(t *testing.T) {
 				cache.identityCache.Add(cached.DID, entry)
 				got, err := cache.LookupDID(t.Context(), cached.DID)
 				if stale && kind != "valid" {
-					if err != nil || got != fresh || calls != 1 {
-						t.Fatalf("expired short-lived entry was reused: %p, %v; calls=%d", got, err, calls)
-					}
-				} else if got != entry.identity || err != entry.err || calls != 0 {
-					t.Fatalf("live entry was not reused: %p, %v; calls=%d", got, err, calls)
+					require.False(t, err != nil || got != fresh || calls != 1, "expired short-lived entry was reused: %p, %v; calls=%d", got, err, calls)
+				} else {
+					require.False(t, got != entry.identity || err != entry.err || calls != 0, "live entry was not reused: %p, %v; calls=%d", got, err, calls)
 				}
 			})
 		}
@@ -343,6 +342,8 @@ func TestShortLivedIdentityEntries(t *testing.T) {
 }
 
 func TestHandleErrorTTL(t *testing.T) {
+	t.Parallel()
+
 	for _, stale := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
 			ident := testIdentity("a")
@@ -359,26 +360,24 @@ func TestHandleErrorTTL(t *testing.T) {
 			cache.handleCache.Add(ident.Handle, entry)
 			did, err := cache.ResolveHandle(t.Context(), ident.Handle)
 			if stale {
-				if err != nil || did != ident.DID || calls != 1 {
-					t.Fatalf("expired handle error was reused: %s, %v; calls=%d", did, err, calls)
-				}
-			} else if !errors.Is(err, identity.ErrHandleNotFound) || calls != 0 {
-				t.Fatalf("live handle error was not reused: %s, %v; calls=%d", did, err, calls)
+				require.False(t, err != nil || did != ident.DID || calls != 1, "expired handle error was reused: %s, %v; calls=%d", did, err, calls)
+			} else {
+				require.False(t, !errors.Is(err, identity.ErrHandleNotFound) || calls != 0, "live handle error was not reused: %s, %v; calls=%d", did, err, calls)
 			}
 		})
 	}
 }
 
 func TestLookupHandleRechecksCachedMapping(t *testing.T) {
+	t.Parallel()
+
 	for _, declaration := range []string{"other.example", ""} {
 		t.Run(declaration, func(t *testing.T) {
 			original := testIdentity("a")
 			current := original
 			inner := &directoryFuncs{
 				handle: func(_ context.Context, h syntax.Handle) (*identity.Identity, error) {
-					if h != original.Handle {
-						t.Errorf("unnormalized lookup handle: %q", h)
-					}
+					assert.Equal(t, original.Handle, h, "unnormalized lookup handle: %q", h)
 					return original, nil
 				},
 				did: func(context.Context, syntax.DID) (*identity.Identity, error) {
@@ -396,12 +395,8 @@ func TestLookupHandleRechecksCachedMapping(t *testing.T) {
 				wantErr = identity.ErrHandleMismatch
 			}
 			atid, err := syntax.ParseAtIdentifier(original.DID.String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cache.Purge(t.Context(), atid); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.NoError(t, cache.Purge(t.Context(), atid))
 			if got, err := cache.LookupHandle(t.Context(), original.Handle); got != nil || !errors.Is(err, wantErr) {
 				t.Fatalf("cached mapping bypassed current DID declaration: %p, %v; want %v", got, err, wantErr)
 			}
@@ -456,6 +451,8 @@ func awaitError(t *testing.T, ctx context.Context, result <-chan error) error {
 }
 
 func TestCoalescedWaiterCanCancel(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -504,6 +501,8 @@ func TestCoalescedWaiterCanCancel(t *testing.T) {
 }
 
 func TestCoalescedUncacheableErrorsDeliveredDirectly(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 			t.Run(kind+"/"+cause.Error(), func(t *testing.T) {
@@ -553,6 +552,8 @@ func TestCoalescedUncacheableErrorsDeliveredDirectly(t *testing.T) {
 }
 
 func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"did", "handle"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -605,12 +606,8 @@ func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
 				identifier = "B.ExAmPlE"
 			}
 			atid, err := syntax.ParseAtIdentifier(identifier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cache.Purge(ctx, atid); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.NoError(t, cache.Purge(ctx, atid))
 			waiterCtx := &observedContext{Context: ctx, observed: make(chan struct{})}
 			go func() { waiter <- lookup(waiterCtx) }()
 			select {
@@ -621,12 +618,8 @@ func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
 				t.Fatal("unrelated pending lookup did not acquire its waiter")
 			}
 			close(release)
-			if err := awaitError(t, ctx, leader); err != nil {
-				t.Fatal(err)
-			}
-			if err := awaitError(t, ctx, waiter); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, awaitError(t, ctx, leader))
+			require.NoError(t, awaitError(t, ctx, waiter))
 			if err := lookup(ctx); err != nil || calls.Load() != 1 {
 				t.Fatalf("unrelated pending result was not cached: %v; calls=%d", err, calls.Load())
 			}
@@ -638,6 +631,8 @@ func TestPurgeKeepsUnrelatedPendingLookup(t *testing.T) {
 }
 
 func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	old, current := testIdentity("a"), testIdentity("a")
@@ -677,12 +672,8 @@ func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
 	go func() { leader <- lookup(ctx) }()
 	awaitSignal(t, ctx, started)
 	atid, err := syntax.ParseAtIdentifier("A.ExAmPlE")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cache.Purge(ctx, atid); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, cache.Purge(ctx, atid))
 	waiterCtx := &observedContext{Context: ctx, observed: make(chan struct{})}
 	go func() { waiter <- lookup(waiterCtx) }()
 	select {
@@ -693,12 +684,8 @@ func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
 		t.Fatal("pending DID lookup did not acquire its waiter")
 	}
 	close(release)
-	if err := awaitError(t, ctx, leader); err != nil {
-		t.Fatal(err)
-	}
-	if err := awaitError(t, ctx, waiter); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, awaitError(t, ctx, leader))
+	require.NoError(t, awaitError(t, ctx, waiter))
 	if err := lookup(ctx); err != nil || didCalls.Load() != 1 {
 		t.Fatalf("handle purge prevented identity publication: %v; calls=%d", err, didCalls.Load())
 	}
@@ -708,6 +695,8 @@ func TestHandlePurgeKeepsPendingIdentityWithoutHandlePrefill(t *testing.T) {
 }
 
 func TestOldCompletionCannotDetachCurrentPendingLookup(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		kind      string
 		purgeKind string
@@ -763,12 +752,8 @@ func TestOldCompletionCannotDetachCurrentPendingLookup(t *testing.T) {
 				identifier = "A.ExAmPlE"
 			}
 			atid, err := syntax.ParseAtIdentifier(identifier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cache.Purge(ctx, atid); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.NoError(t, cache.Purge(ctx, atid))
 			go func() { currentDone <- lookup(ctx) }()
 			awaitSignal(t, ctx, currentStarted)
 			close(oldRelease)
@@ -787,12 +772,8 @@ func TestOldCompletionCannotDetachCurrentPendingLookup(t *testing.T) {
 				t.Fatal("current lookup did not acquire its waiter")
 			}
 			close(currentRelease)
-			if err := awaitError(t, ctx, currentDone); err != nil {
-				t.Fatal(err)
-			}
-			if err := awaitError(t, ctx, waiterDone); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, awaitError(t, ctx, currentDone))
+			require.NoError(t, awaitError(t, ctx, waiterDone))
 			if got, err := cache.LookupDID(ctx, current.DID); err != nil || got != current || calls.Load() != 2 {
 				t.Fatalf("current identity was not retained: %p, %v; calls=%d", got, err, calls.Load())
 			}
