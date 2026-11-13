@@ -252,7 +252,7 @@ func launchWithdrawalRuntime(t *testing.T, ctx context.Context, dir string, rout
 
 func assertWithdrawalServing(t *testing.T, ctx context.Context, runtime *archive.Runtime, want int) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.listSegments", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

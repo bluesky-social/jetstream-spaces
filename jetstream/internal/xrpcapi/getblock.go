@@ -27,6 +27,7 @@ import (
 // count, and ETag are all derived from a single freshly-opened fd — never the
 // manifest — so a concurrent compaction rewrite cannot splice generations.
 type getBlockHandler struct {
+	scoped               bool
 	src                  SegmentSource
 	logger               *slog.Logger
 	compactionCacheGrace time.Duration
@@ -109,8 +110,8 @@ func (h *getBlockHandler) ServeXRPC(ctx context.Context, w http.ResponseWriter, 
 			slog.String("name", name), slog.String("path", ref.Path), slog.Any("err", err))
 		return fail(resultError, xrpcserver.InternalError("failed to read segment header"))
 	}
-	if hdr.Version > 1 && r.Params.Int64Or("protocolVersion", 1) < 2 {
-		return fail(resultBadRequest, xrpcserver.InvalidRequest("formatVersion=2 requires protocolVersion=2"))
+	if hdr.Version > 1 && !h.scoped {
+		return fail(resultBadRequest, xrpcserver.InvalidRequest("scoped archive artifacts require the Spaces API"))
 	}
 	w.Header().Set(formatHeader, strconv.Itoa(int(hdr.Version)))
 	if hdr.FooterOffset > uint64(info.Size()) {

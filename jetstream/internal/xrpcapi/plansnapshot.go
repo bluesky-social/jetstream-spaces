@@ -65,7 +65,7 @@ func (c PlanConfig) validate() error {
 	return nil
 }
 
-func newPlanSnapshotHandler(src SegmentSource, cfg PlanConfig) xrpcserver.Handler {
+func newPlanSnapshotHandler(src SegmentSource, cfg PlanConfig, scoped bool) xrpcserver.Handler {
 	cfg = cfg.withDefaults()
 	// Validate once at construction rather than per request. runtime.Build
 	// already validates these limits at startup, so a non-nil cfgErr only
@@ -75,11 +75,6 @@ func newPlanSnapshotHandler(src SegmentSource, cfg PlanConfig) xrpcserver.Handle
 	return xrpcserver.Procedure(func(ctx context.Context, _ xrpcserver.Params, input *jetstream.JetstreamPlanSnapshot_Input) (*jetstream.JetstreamPlanSnapshot_Output, error) {
 		if cfgErr != nil {
 			return nil, xrpcserver.InternalError("planSnapshot is misconfigured")
-		}
-		if input.ProtocolVersion.HasVal() {
-			if _, err := protocolVersion(fmt.Sprint(input.ProtocolVersion.Val()), true, 1); err != nil {
-				return nil, err
-			}
 		}
 		req, err := planRequestFromInput(input, cfg)
 		if err != nil {
@@ -98,8 +93,8 @@ func newPlanSnapshotHandler(src SegmentSource, cfg PlanConfig) xrpcserver.Handle
 			return nil, xrpcserver.InternalError("failed to plan snapshot")
 		}
 		for _, entry := range plan.Segments {
-			if artifactFormatVersion(entry.FormatVersion) > 1 && input.ProtocolVersion.ValOr(1) < 2 {
-				return nil, xrpcserver.InvalidRequest("formatVersion=2 plan requires protocolVersion=2")
+			if artifactFormatVersion(entry.FormatVersion) > 1 && !scoped {
+				return nil, xrpcserver.InvalidRequest("scoped archive plans require the Spaces API")
 			}
 		}
 		out, err := planOutput(plan)

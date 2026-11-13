@@ -1,3 +1,5 @@
+//go:build integration
+
 package segment
 
 import (
@@ -18,10 +20,7 @@ import (
 // uniform draw, which the property test in block_test.go already
 // covers, so we force at least one axis on.
 //
-// The test is skipped under -short so `just test-short` (and the
-// default `just` recipe that uses it) stays under one second.
-// `just test` and `just test-race` run it; bounds below are sized
-// so even the race-detector run completes in a few seconds.
+// Run with just test-integration. Use -short for 20 cases instead of 1,000.
 
 const (
 	axisTinyPayloads = iota + 1

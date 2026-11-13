@@ -108,7 +108,6 @@ func TestProviderBadFramesKeepConnection(t *testing.T) {
 						return
 					}
 					connections.Add(1)
-					w.Header().Set(protocolVersionHeader, "2")
 					conn, err := websocket.Accept(w, r, nil)
 					if err != nil {
 						return
@@ -179,7 +178,6 @@ func TestProviderRejectedDictionaryFallsBackWithErrorChain(t *testing.T) {
 						writeXRPCError(w, http.StatusBadRequest, "UnknownZstdDictionary")
 						return
 					}
-					w.Header().Set(protocolVersionHeader, "2")
 					conn, err := websocket.Accept(w, r, nil)
 					if err != nil {
 						return

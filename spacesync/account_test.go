@@ -38,9 +38,6 @@ func publicAccountFeedFixture(t *testing.T, runtime *archive.Runtime) string {
 		switch r.URL.Path {
 		case "/xrpc/network.bsky.jetstream.subscribeEvents":
 			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.subscribeEvents"
-			query := r.URL.Query()
-			query.Set("protocolVersion", "2")
-			r.URL.RawQuery = query.Encode()
 		case "/xrpc/network.bsky.jetstream.getZstdDictionary":
 			r.URL.Path = "/xrpc/network.bsky.jetstream.spaces.getZstdDictionary"
 		default:
@@ -243,7 +240,7 @@ func TestAccountDeletionLiveResumeAndSourcePurgeAcrossSpaces(t *testing.T) {
 	})
 	assertClosed := func() {
 		t.Helper()
-		response, err := testhttp.Client(t).Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
+		response, err := testhttp.Client(t).Get("http://" + public.Addr() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
 		if err != nil {
 			t.Fatal(err)
 		}

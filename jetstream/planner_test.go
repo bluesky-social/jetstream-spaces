@@ -277,10 +277,9 @@ func TestProviderSnapshotFixedContracts(t *testing.T) {
 		name    string
 		factory providerFactory
 		path    string
-		scoped  bool
 	}{
-		{"public", newPublicProvider, "/xrpc/network.bsky.jetstream.planSnapshot", false},
-		{"spaces", newSpacesProvider, "/xrpc/network.bsky.jetstream.spaces.planSnapshot", true},
+		{"public", newPublicProvider, "/xrpc/network.bsky.jetstream.planSnapshot"},
+		{"spaces", newSpacesProvider, "/xrpc/network.bsky.jetstream.spaces.planSnapshot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -289,12 +288,7 @@ func TestProviderSnapshotFixedContracts(t *testing.T) {
 				require.Equal(t, "Bearer archive-key", r.Header.Get("Authorization"))
 				var input map[string]any
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&input))
-				if tc.scoped {
-					require.Equal(t, float64(2), input["protocolVersion"])
-					w.Header().Set(protocolVersionHeader, "2")
-				} else {
-					require.NotContains(t, input, "protocolVersion")
-				}
+				require.NotContains(t, input, "protocolVersion")
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `{"plannedThroughSeq":0,"sealedTipSeq":0,"segments":[],"stats":{}}`)
 			}))
@@ -306,17 +300,4 @@ func TestProviderSnapshotFixedContracts(t *testing.T) {
 			require.Empty(t, plan.Entries)
 		})
 	}
-}
-
-func TestSpacesSnapshotRequiresProtocolHeader(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"plannedThroughSeq":0,"sealedTipSeq":0,"segments":[],"stats":{}}`)
-	}))
-	t.Cleanup(srv.Close)
-	_, err := newSpacesProvider(srv.URL, defaultConfig()).PlanSnapshot(t.Context(), planRequest{})
-	require.ErrorContains(t, err, protocolVersionHeader)
-	var permanent *permanentError
-	require.ErrorAs(t, err, &permanent)
 }

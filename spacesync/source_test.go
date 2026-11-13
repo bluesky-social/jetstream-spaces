@@ -441,7 +441,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	}
 	_, deleted, err := m.state.Get([]byte("source/deletedSpace/" + encoded(ref.String())))
 	require.False(t, err != nil || !deleted, "accepted deletion flag was not durable before producer release: %v", err)
-	response, err := testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
+	response, err := testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
 	require.NoError(t, err)
 	_ = response.Body.Close()
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, "accepted deletion did not close serving before producer release")
@@ -476,7 +476,7 @@ func TestVerifiedStreamDoesNotDelayAcceptedSourceReceipts(t *testing.T) {
 	// not fatal internal persistence errors or attempts to resurrect a worker.
 	require.NoError(t, w.refresh(ctx, sink, did, nil))
 	require.NoError(t, m.receipt(sourceReceipt{Space: ref, Repo: did}))
-	response, err = testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments?protocolVersion=2")
+	response, err = testhttp.Client(t).Get("http://" + listener.Addr().String() + "/xrpc/network.bsky.jetstream.spaces.listSegments")
 	require.NoError(t, err)
 	_ = response.Body.Close()
 	require.Equal(t, http.StatusOK, response.StatusCode, "canonical marker/purge did not restore serving after expected suppression")

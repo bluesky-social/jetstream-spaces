@@ -31,7 +31,7 @@
           go = self.packages.${system}.go;
           buildGoModule = pkgs.callPackage "${nixpkgs}/pkgs/build-support/go/module.nix" { inherit go; };
           golangci-lint = goPkgs.golangci-lint;
-          ciPackages = [ go golangci-lint pkgs.actionlint ];
+          ciPackages = [ go golangci-lint pkgs.actionlint pkgs.just ];
           govulncheck = buildGoModule {
             pname = "govulncheck";
             version = "1.9.0";
@@ -67,7 +67,7 @@
           };
         in
         {
-          # Only include tools CI runs; all three have upstream binary builds.
+          # Only include tools CI runs; all have upstream binary builds.
           ci = pkgs.mkShell {
             packages = ciPackages;
             GOTOOLCHAIN = "local";
@@ -76,7 +76,6 @@
           default = pkgs.mkShell {
             packages = ciPackages ++ [
               pkgs.git
-              pkgs.just
               pkgs.file
               pkgs.docker-client
               pkgs.curl

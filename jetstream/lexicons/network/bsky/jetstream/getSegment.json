@@ -9,7 +9,6 @@
         "type": "params",
         "required": ["name"],
         "properties": {
-          "protocolVersion": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Logical data contract. Omitted means 1; aggregate Spaces archives require 2." },
           "name": {
             "type": "string",
             "description": "The segment filename, e.g. seg_000000002a.jss"

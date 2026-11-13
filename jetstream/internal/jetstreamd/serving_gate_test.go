@@ -81,10 +81,10 @@ func TestServingPurgeFailureStaysClosedUntilExplicitCompletion(t *testing.T) {
 	require.True(t, gate.Ready())
 }
 
-func TestProtocolValidationCannotAdmitUntrackedRequestAfterPurgeFinishes(t *testing.T) {
+func TestRequestValidationCannotAdmitUntrackedRequestAfterPurgeFinishes(t *testing.T) {
 	gate := NewServingGate()
 	handler := gate.WrapValidated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("protocolVersion") != "2" {
+		if r.URL.Query().Get("name") == "" {
 			http.Error(w, "InvalidRequest", http.StatusBadRequest)
 			return
 		}
@@ -97,21 +97,20 @@ func TestProtocolValidationCannotAdmitUntrackedRequestAfterPurgeFinishes(t *test
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	legacy := httptest.NewRecorder()
-	handler.ServeHTTP(legacy, httptest.NewRequest(http.MethodGet, "/artifact", nil))
-	require.Equal(t, http.StatusBadRequest, legacy.Code, "version rejection precedes readiness")
-	modern := httptest.NewRecorder()
-	handler.ServeHTTP(modern, httptest.NewRequest(http.MethodGet, "/artifact?protocolVersion=2", nil))
-	require.Equal(t, http.StatusServiceUnavailable, modern.Code, "denied request cannot become an untracked artifact lease")
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/artifact", nil))
+	require.Equal(t, http.StatusBadRequest, invalid.Code, "request validation precedes readiness")
+	valid := httptest.NewRecorder()
+	handler.ServeHTTP(valid, httptest.NewRequest(http.MethodGet, "/artifact?name=segment", nil))
+	require.Equal(t, http.StatusServiceUnavailable, valid.Code, "denied request cannot become an untracked artifact lease")
 }
 
 func TestSpacesDictionaryAvailableBeforeReadinessAndDuringPurge(t *testing.T) {
 	t.Parallel()
 	gate := NewServingGate()
 	s := xrpcapi.New(xrpcapi.Config{
-		Endpoints:               endpoint.Spaces,
-		RequiredProtocolVersion: 2,
-		Ready:                   gate.CheckReady,
+		Endpoints: endpoint.Spaces,
+		Ready:     gate.CheckReady,
 		Dictionary: xrpcapi.DictionaryConfig{
 			ID:    subscribe.DictionaryV2ID,
 			Bytes: subscribe.DictionaryV2(),
@@ -129,7 +128,7 @@ func TestSpacesDictionaryAvailableBeforeReadinessAndDuringPurge(t *testing.T) {
 			require.Equal(t, http.StatusOK, dict.Code)
 			require.Equal(t, subscribe.DictionaryV2(), dict.Body.Bytes())
 			artifact := httptest.NewRecorder()
-			handler.ServeHTTP(artifact, httptest.NewRequestWithContext(t.Context(), http.MethodGet, endpoint.Spaces.Path(endpoint.ListSegments)+"?protocolVersion=2", nil))
+			handler.ServeHTTP(artifact, httptest.NewRequestWithContext(t.Context(), http.MethodGet, endpoint.Spaces.Path(endpoint.ListSegments), nil))
 			require.Equal(t, http.StatusServiceUnavailable, artifact.Code)
 		})
 	}

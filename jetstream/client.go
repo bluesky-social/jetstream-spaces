@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
 	"github.com/jcalabro/atmos"
 )
 
@@ -261,6 +262,17 @@ func isLoopbackHost(host string) bool {
 
 // validateConfig rejects internally inconsistent option combinations.
 func validateConfig(c *config) error {
+	if c.hasSpaceTypes {
+		if !c.spaces {
+			return fmt.Errorf("jetstream: WithSpaceTypes requires WithSpaces")
+		}
+		if len(c.spaceTypes) == 0 {
+			return fmt.Errorf("jetstream: WithSpaceTypes requires at least one space type")
+		}
+		if err := spacefilter.Validate(c.spaceTypes); err != nil {
+			return fmt.Errorf("jetstream: %w", err)
+		}
+	}
 	if c.hasAPIKey && c.apiKey == "" {
 		return fmt.Errorf("jetstream: API key cannot be empty")
 	}

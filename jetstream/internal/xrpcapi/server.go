@@ -54,8 +54,6 @@ type Config struct {
 	Plan                 PlanConfig
 	Metrics              *Metrics
 	Tracer               trace.Tracer
-	// RequiredProtocolVersion defaults to 1; aggregate Spaces requires 2.
-	RequiredProtocolVersion int
 
 	// Dictionary is the v2 subscribe compression dictionary served by
 	// getZstdDictionary. Empty Bytes leaves the endpoint unregistered.
@@ -64,35 +62,29 @@ type Config struct {
 
 // New constructs the XRPC server and registers all jetstream NSIDs.
 func New(cfg Config) *Server {
-	if cfg.RequiredProtocolVersion == 0 {
-		cfg.RequiredProtocolVersion = 1
-	}
-	if cfg.RequiredProtocolVersion < 1 || cfg.RequiredProtocolVersion > 2 {
-		panic("xrpcapi: RequiredProtocolVersion must be 1 or 2")
-	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{src: cfg.Src, logger: logger, xrpc: &xrpcserver.Server{}, endpoints: cfg.Endpoints}
-	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetSegment), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getSegmentHandler{
-		src: cfg.Src, logger: logger,
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetSegment), withQueryContract(withReady(cfg.Ready, &getSegmentHandler{
+		src: cfg.Src, logger: logger, scoped: cfg.Endpoints == endpoint.Spaces,
 		compactionCacheGrace: cfg.CompactionCacheGrace, compactionDeadline: cfg.CompactionDeadline,
 	}), "name"))
-	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetBlock), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, &getBlockHandler{
-		src: cfg.Src, logger: logger,
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetBlock), withQueryContract(withReady(cfg.Ready, &getBlockHandler{
+		src: cfg.Src, logger: logger, scoped: cfg.Endpoints == endpoint.Spaces,
 		compactionCacheGrace: cfg.CompactionCacheGrace, compactionDeadline: cfg.CompactionDeadline,
 		metrics: cfg.Metrics, tracer: cfg.Tracer,
 	}), "segment", "blockIndex"))
-	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.ListSegments), withQueryContract(cfg.RequiredProtocolVersion, true, withReady(cfg.Ready, newListSegmentsHandler(cfg.Src)), "cursor", "limit"))
-	s.xrpc.HandleProcedure(cfg.Endpoints.NSID(endpoint.PlanSnapshot), withPlanContract(cfg.RequiredProtocolVersion, withReady(cfg.Ready, newPlanSnapshotHandler(cfg.Src, cfg.Plan))))
+	s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.ListSegments), withQueryContract(withReady(cfg.Ready, newListSegmentsHandler(cfg.Src, cfg.Endpoints == endpoint.Spaces)), "cursor", "limit"))
+	s.xrpc.HandleProcedure(cfg.Endpoints.NSID(endpoint.PlanSnapshot), withPlanContract(withReady(cfg.Ready, newPlanSnapshotHandler(cfg.Src, cfg.Plan, cfg.Endpoints == endpoint.Spaces))))
 
 	// The v2 subscribe compression dictionary. Deliberately NOT behind the
 	// readiness gate: the artifact is compiled in and immutable, and a
 	// client warming up during bootstrap should be able to prefetch it.
 	if len(cfg.Dictionary.Bytes) > 0 {
 		s.xrpc.HandleQuery(cfg.Endpoints.NSID(endpoint.GetZstdDictionary),
-			withQueryContract(1, false, newGetZstdDictionaryHandler(cfg.Dictionary), "id"))
+			withQueryContract(newGetZstdDictionaryHandler(cfg.Dictionary), "id"))
 	}
 
 	return s
