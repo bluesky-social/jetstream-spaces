@@ -7,7 +7,7 @@ require (
 	// Pinned from Indigo's identity-cache-sizing branch.
 	github.com/bluesky-social/indigo v0.0.0-20261026183537-803adb37d550
 	github.com/cockroachdb/errors v1.14.0
-	github.com/cockroachdb/pebble v1.1.2
+	github.com/cockroachdb/pebble v1.1.5
 	github.com/cockroachdb/pebble/v2 v2.1.7
 	github.com/coder/websocket v1.8.15
 	github.com/dunglas/httpsfv v1.1.2
