@@ -8,7 +8,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/seqspace"
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 const (

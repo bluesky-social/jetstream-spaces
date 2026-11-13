@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // Phase names a single jetstream-process lifecycle state.

@@ -19,9 +19,10 @@ import (
 	"time"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
+	"github.com/bluesky-social/space-sync/jetstream/internal/testvfs"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
@@ -160,7 +161,7 @@ func (r seqCommitRecorder) BeforeWrite(op store.WriteOp, keys [][]byte) error {
 func TestMkdirAllFSSyncsParentDir(t *testing.T) {
 	t.Parallel()
 
-	baseFS := vfs.NewStrictMem()
+	baseFS := vfs.NewCrashableMem()
 	require.NoError(t, baseFS.MkdirAll("/data", 0o755))
 	syncStrictTestDir(t, baseFS, "/")
 
@@ -179,7 +180,7 @@ func TestMkdirAllFSSyncsParentDir(t *testing.T) {
 func TestMkdirAllSyncedFSSyncsEveryNewParent(t *testing.T) {
 	t.Parallel()
 
-	baseFS := vfs.NewStrictMem()
+	baseFS := vfs.NewCrashableMem()
 	require.NoError(t, baseFS.MkdirAll("/data", 0o755))
 	syncStrictTestDir(t, baseFS, "/")
 
@@ -211,7 +212,7 @@ func recordSyncedDirs(t *testing.T, baseFS *vfs.MemFS, fn func(vfs.FS)) []string
 func TestWriterFlushOrdersSegmentSyncBeforeStoreCommit(t *testing.T) {
 	t.Parallel()
 
-	baseFS := vfs.NewStrictMem()
+	baseFS := vfs.NewCrashableMem()
 	dataDir := "/data"
 	segmentsDir := "/data/segments"
 	require.NoError(t, baseFS.MkdirAll(dataDir, 0o755))
@@ -267,7 +268,7 @@ func TestWriterFlushOrdersSegmentSyncBeforeStoreCommit(t *testing.T) {
 func TestWriterStrictMemPowerLossDropsUnsyncedSegmentAndStoreState(t *testing.T) {
 	t.Parallel()
 
-	fs := vfs.NewStrictMem()
+	fs := testvfs.New()
 	dataDir := "/data"
 	segmentsDir := "/data/segments"
 	require.NoError(t, fs.MkdirAll(dataDir, 0o755))
@@ -294,11 +295,10 @@ func TestWriterStrictMemPowerLossDropsUnsyncedSegmentAndStoreState(t *testing.T)
 	second := segment.Event{Kind: segment.KindCreate, DID: "did:plc:second"}
 	require.NoError(t, w.Append(t.Context(), &second))
 	require.Equal(t, uint64(2), second.Seq)
+	crashed := fs.CrashClone()
 	require.NoError(t, w.Close())
 	require.NoError(t, st.Close())
-
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = crashed
 	require.Equal(t, []uint64{1}, collectActiveSeqs(t, fs, filepath.Join(segmentsDir, SegmentFilename(0))))
 
 	st, err = store.Open(dataDir, nil, store.WithFS(fs))
@@ -331,7 +331,7 @@ func collectActiveSeqs(t *testing.T, fs vfs.FS, path string) []uint64 {
 	return got
 }
 
-func syncStrictTestDir(t *testing.T, fs *vfs.MemFS, dir string) {
+func syncStrictTestDir(t *testing.T, fs vfs.FS, dir string) {
 	t.Helper()
 	f, err := fs.OpenDir(dir)
 	require.NoError(t, err)

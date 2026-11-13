@@ -13,7 +13,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
 	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // defaultDurabilityInterval bounds how long an admitted ordinary source

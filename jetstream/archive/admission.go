@@ -8,7 +8,7 @@ import (
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 type pendingDeletion struct{ scope, identity string }

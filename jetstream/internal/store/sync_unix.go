@@ -2,7 +2,7 @@
 
 package store
 
-import "github.com/cockroachdb/pebble"
+import "github.com/cockroachdb/pebble/v2"
 
 // SyncWrites is the *pebble.WriteOptions every metadata write
 // passes when it wants the docs/README.md §3.1.1 durability anchor.

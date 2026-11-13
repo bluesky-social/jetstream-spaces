@@ -16,7 +16,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
 	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"golang.org/x/sync/errgroup"
 )
 

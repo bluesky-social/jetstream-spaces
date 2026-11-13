@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/bluesky-social/space-sync/jetstream/internal/testvfs"
 	"github.com/jcalabro/atmos/cbor"
 	"github.com/stretchr/testify/require"
 )
@@ -452,7 +452,7 @@ func TestFormatV2ActiveEmptyBlockDoesNotEndScanOrSeal(t *testing.T) {
 
 func TestFormatV2StrictMemDurability(t *testing.T) {
 	t.Parallel()
-	fs := vfs.NewStrictMem()
+	fs := testvfs.New()
 	require.NoError(t, fs.MkdirAll("/segments", 0o755))
 	syncStrictTestDir(t, fs, "/")
 	path := "/segments/active.jss"
@@ -466,9 +466,9 @@ func TestFormatV2StrictMemDurability(t *testing.T) {
 	_, err = w.Append(Event{Seq: 2, Kind: KindCreate, Space: "space:unsynced"})
 	require.NoError(t, err)
 	require.NoError(t, w.Flush())
+	crashed := fs.CrashClone()
 	require.NoError(t, w.Close())
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = crashed
 	var got []Event
 	require.NoError(t, WalkActiveFS(fs, path, func(rows []Event) error { got = append(got, rows...); return nil }))
 	require.Equal(t, []Event{first}, got)

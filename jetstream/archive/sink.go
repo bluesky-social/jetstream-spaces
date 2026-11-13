@@ -16,7 +16,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/jetstreamd"
 	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 var ErrDeletedScope = errors.New("archive: source scope has been permanently deleted")

@@ -10,7 +10,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/bluesky-social/space-sync/jetstream/internal/testvfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 )
 
@@ -116,7 +117,7 @@ func TestNewCreatesEmpty256ByteFile(t *testing.T) {
 func TestStrictMemDropsUnsyncedFlushedBlock(t *testing.T) {
 	t.Parallel()
 
-	fs := vfs.NewStrictMem()
+	fs := testvfs.New()
 	dir := "/segments"
 	path := filepath.Join(dir, "seg.jss")
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
@@ -133,10 +134,9 @@ func TestStrictMemDropsUnsyncedFlushedBlock(t *testing.T) {
 	_, err = w.Append(Event{Seq: 2, Kind: KindCreate, DID: "did:plc:b"})
 	require.NoError(t, err)
 	require.NoError(t, w.Flush())
+	crashed := fs.CrashClone()
 	require.NoError(t, w.Close())
-
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = crashed
 
 	var got []uint64
 	err = WalkActiveFS(fs, path, func(events []Event) error {
@@ -149,7 +149,7 @@ func TestStrictMemDropsUnsyncedFlushedBlock(t *testing.T) {
 	require.Equal(t, []uint64{1}, got)
 }
 
-func syncStrictTestDir(t *testing.T, fs *vfs.MemFS, dir string) {
+func syncStrictTestDir(t *testing.T, fs vfs.FS, dir string) {
 	t.Helper()
 	f, err := fs.OpenDir(dir)
 	require.NoError(t, err)

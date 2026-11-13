@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/cockroachdb/pebble"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +60,7 @@ func TestOpen_StrictMemDropsUnsyncedWrites(t *testing.T) {
 		t.Skip("store.SyncWrites intentionally maps to pebble.NoSync on darwin")
 	}
 
-	fs := vfs.NewStrictMem()
+	fs := vfs.NewCrashableMem()
 	dataDir := "/data"
 	require.NoError(t, fs.MkdirAll(dataDir, 0o755))
 	syncStrictTestDir(t, fs, "/")
@@ -70,10 +70,9 @@ func TestOpen_StrictMemDropsUnsyncedWrites(t *testing.T) {
 	require.NoError(t, s.Set([]byte("synced"), []byte("yes"), store.SyncWrites))
 	require.NoError(t, s.Set([]byte("unsynced"), []byte("no"), pebble.NoSync))
 
-	fs.SetIgnoreSyncs(true)
+	crashed := fs.CrashClone(vfs.CrashCloneCfg{})
 	require.NoError(t, s.Close())
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = crashed
 
 	s, err = store.Open(dataDir, nil, store.WithFS(fs))
 	require.NoError(t, err)
