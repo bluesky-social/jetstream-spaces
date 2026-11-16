@@ -33,8 +33,9 @@ expose metrics.
 Use your daemon's public HTTPS DNS origin for `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN`.
 Nondefault ports are not supported by the current DID resolver.
 The daemon derives `did:web:notifications.example#space-sync` from the example origin.
-Route `/.well-known/did.json` and both `/xrpc/com.atproto.space.notifyWrite` and
-`/xrpc/com.atproto.space.notifySpaceDeleted` to port 3004 through your HTTPS proxy.
+Route `/xrpc/com.atproto.space.confirmRegistration` and
+`/xrpc/com.atproto.space.notifySpaceUpdate` to port 3004 through your HTTPS proxy.
+Callbacks use per-space tokens in their JSON bodies. See the [suggested deployment](../../README.md#suggested-deployment).
 The daemon serves its DID document automatically. Keep the shared app control and archive listener private, along with the debug listener.
 
 Example scrape config:

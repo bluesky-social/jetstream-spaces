@@ -44,7 +44,7 @@ type Options struct {
 	Authorization AuthorizationSource
 	// Client, when injected, must use the same Directory for identity resolution.
 	Client *spaces.Client
-	// PublicOrigin is the public HTTPS DNS origin used for DID discovery and callbacks.
+	// PublicOrigin is the public HTTPS origin registered for token callbacks.
 	PublicOrigin                string
 	PublicJetstreamURL, DataDir string
 	ReconcileInterval           time.Duration
@@ -64,7 +64,7 @@ type Options struct {
 	MetricsRegisterer prometheus.Registerer
 	// RelayOnly skips proactive backfill. Startup registers for notifications
 	// from every catalogue space in the background; a writer is first
-	// snapshotted (verified) when an authenticated notifyWrite names it, and
+	// snapshotted (verified) when an token-authenticated update names it and the authority confirms membership, and
 	// reconciliation catches up and inventories only writers that already have
 	// a head. Source completion then means notification registration.
 	RelayOnly bool
@@ -269,6 +269,9 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	m.mu.Unlock()
 	if state == nil {
 		return errors.New("archive source state is required")
+	}
+	if err := m.restoreNotificationSecret(state); err != nil {
+		return err
 	}
 	archiveID, exists, err := state.GetDurable([]byte("source/archiveId"))
 	if err != nil {
@@ -995,15 +998,21 @@ func (m *Manager) removeSpaceRepos(ctx context.Context, sink *archive.Sink, ref 
 	return nil
 }
 
-func (m *Manager) removeRepo(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, did syntax.DID, cause, rev string, consume []archive.Mutation) (retErr error) {
+func (m *Manager) removeRepo(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, did syntax.DID, cause, rev string, consume []archive.Mutation) error {
+	unlock := m.lockRepo(ref, did)
+	defer unlock()
+	return m.removeRepoLocked(ctx, sink, ref, did, cause, rev, consume)
+}
+
+// removeRepoLocked requires the repo work lock, including for confirmed empty repos.
+func (m *Manager) removeRepoLocked(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, did syntax.DID, cause, rev string, consume []archive.Mutation) (retErr error) {
 	defer func() {
 		if retErr == nil {
 			m.metrics.repoRemoval(cause)
 			m.log.Debug("repo withdrawn", "space", ref.String(), "did", did.String(), "cause", cause)
 		}
 	}()
-	unlock := m.lockRepo(ref, did)
-	defer unlock()
+
 	payload, err := segment.MarshalScope(segment.ScopeData{Operation: "repoRemoved", Cause: cause, LastKnownRev: rev})
 	if err != nil {
 		return err

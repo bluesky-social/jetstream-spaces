@@ -170,7 +170,7 @@ func newMetrics(reg prometheus.Registerer, m *Manager) *Metrics {
 		}, []string{"result"}),
 		NotificationRegistrationTime: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: metricsNamespace, Name: "notification_registration_duration_seconds",
-			Help: "Wall-clock seconds spent registering for space notifications.", Buckets: metricsSlowBuckets,
+			Help: "Wall-clock seconds spent authorizing space sync and registering notifications.", Buckets: metricsSlowBuckets,
 		}),
 
 		HTTPRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -809,7 +809,7 @@ func (m *Manager) instrument(pattern string, handler http.Handler) http.Handler 
 		if m.metrics != nil {
 			m.metrics.HTTPRequestsTotal.WithLabelValues(endpoint, code).Inc()
 			m.metrics.HTTPRequestDurationSeconds.WithLabelValues(endpoint, code).Observe(time.Since(start).Seconds())
-			if strings.Contains(endpoint, "notify") {
+			if strings.Contains(endpoint, "notify") || strings.Contains(endpoint, "confirmRegistration") {
 				result := "accepted"
 				if recorder.status >= http.StatusMultipleChoices {
 					result = "rejected"

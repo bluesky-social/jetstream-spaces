@@ -131,7 +131,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 						}
 						return entry
 					}
-					payload := map[string]any{}
+					payload := map[string]any{"commit": terminal}
 					switch page {
 					case 1:
 						payload["ops"] = []any{op(rev2, "same", &c1, &c0, nil)}
@@ -322,7 +322,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 			} else {
 				assert.False(t, query.Has("since") || query.Get("cursor") != fmt.Sprintf("opaque:delete/recreate/%d", page), "delete/recreate request lost opaque transport cursor")
 			}
-			payload := map[string]any{}
+			payload := map[string]any{"commit": terminal}
 			switch page {
 			case 1:
 				payload["ops"] = []any{op(deleteRev, "same", nil, &oldCID)}

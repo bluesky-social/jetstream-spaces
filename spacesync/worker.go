@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	errUserNotAuthorized  = "UserNotAuthorized"
+	errUserNotAuthorized  = "AccountNotAuthorized"
 	errAppNotAuthorized   = "AppNotAuthorized"
 	errNotAuthorized      = "NotAuthorized"
 	errInvalidDelegation  = "InvalidDelegationToken"
@@ -54,7 +54,8 @@ type worker struct {
 	stops                       uint
 	retry                       time.Time
 	rejectedReplacement         bool
-	notifyRenew                 time.Time
+	forceFull                   bool
+	authorityHost               string
 	hintGeneration, appliedHint uint64
 }
 
@@ -255,10 +256,17 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			}
 			return w.stop("authorityUnavailable")
 		}
+		authorityHost, hostErr := w.manager.opts.Client.ResolveSpaceHost(ctx, w.ref)
+		if hostErr != nil {
+			release()
+			cancel()
+			return w.stop("authorityUnavailable")
+		}
 		credential, err := func() (*spaces.Credential, error) {
 			start := time.Now()
-			credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation})
+			credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation, Notify: &spaces.NotifyRegistration{Endpoint: w.manager.notification.origin, Token: w.manager.notificationToken(w.ref)}})
 			w.manager.metrics.observeCredentialExchange(start, err)
+			w.manager.metrics.observeNotificationRegistration(start, err)
 			return credential, err
 		}()
 		release()
@@ -287,7 +295,12 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			w.registered.space = w.manager.opts.Client.Space(w.ref, credential)
 			lifetimeCtx, retire := context.WithCancel(context.Background())
 			w.lifetime = &credentialLifetime{space: w.registered.space, ctx: lifetimeCtx, retire: retire}
+			w.authorityHost = authorityHost
 			w.registered.expiresAt = expiry
+			w.registered.notifyExpiresAt = expiry
+			if revision := credential.SpaceRevision(); revision != nil {
+				w.hintGeneration++
+			}
 			renewAt := renewalTime(time.Now(), expiry)
 			w.registered.renewAt = renewAt
 			w.authorization = "authorized"
@@ -376,38 +389,14 @@ func (w *worker) maintainContext(parent context.Context) error {
 		}
 	}
 	w.mu.Lock()
-	current, renew := w.registered, w.notifyRenew
-	w.mu.Unlock()
-	if !now.Before(renew) {
-		ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(30*time.Second), current.expiresAt))
-		defer cancel()
-		start := time.Now()
-		expiry, err := readCredential(w, ctx, "", func(space *spaces.Space, ctx context.Context) (syntax.Datetime, error) {
-			return space.RegisterNotify(ctx, w.manager.notification.service)
-		})
-		w.manager.metrics.observeNotificationRegistration(start, err)
-		if err != nil {
-			w.manager.log.Debug("space notification registration failed", "space", w.ref.String(), "err", err)
-			return sourceFailure(err)
-		}
-		if !expiry.Time().After(time.Now()) {
-			return sourceFailure(errors.New("notification registration returned expired expiresAt"))
-		}
-		w.mu.Lock()
-		notifyExpires := expiry.Time()
-		w.registered.notifyExpiresAt = notifyExpires
-		w.notifyRenew = renewalTime(time.Now(), notifyExpires)
-		w.mu.Unlock()
-		w.manager.log.Debug("space notifications registered", "space", w.ref.String(), "expires_at", notifyExpires)
-	}
-	w.mu.Lock()
-	due := minTime(w.notifyRenew, w.registered.expiresAt)
+	due := w.registered.renewAt
 	registered := w.registered.notifyExpiresAt.After(time.Now())
 	w.mu.Unlock()
 	w.manager.schedule(w.ref, due)
 	if registered && w.manager.opts.RelayOnly {
 		w.manager.relayRegistered(w)
 	}
+
 	return nil
 }
 
@@ -443,10 +432,25 @@ func (w *worker) prepareOperation(parent context.Context) error {
 		return err
 	}
 	w.mu.Lock()
+	previousHost := w.authorityHost
+	w.mu.Unlock()
+	if previousHost != "" {
+		host, err := w.manager.opts.Client.ResolveSpaceHost(parent, w.ref)
+		if err != nil {
+			return sourceFailure(err)
+		}
+		if host != previousHost {
+			w.mu.Lock()
+			w.registered.renewAt = time.Time{}
+			w.forceFull = true
+			w.mu.Unlock()
+		}
+	}
+	w.mu.Lock()
 	current := w.registered
 	w.mu.Unlock()
 	now := time.Now()
-	if current.space == nil || !now.Before(current.renewAt) || !now.Before(current.notifyExpiresAt) {
+	if current.space == nil || !now.Before(current.renewAt) {
 		if err := w.maintainContext(parent); err != nil {
 			return err
 		}
@@ -523,8 +527,8 @@ func readCredential[T any](w *worker, parent context.Context, did syntax.DID, ca
 			var failure *atclient.APIError
 			if errors.As(err, &failure) {
 				name := ""
-				if failure.Name == errSpaceDeleted {
-					name = errSpaceDeleted
+				if failure.Name == errSpaceDeleted || failure.Name == "RepoNotFound" {
+					name = failure.Name
 				}
 				err = &atclient.APIError{StatusCode: failure.StatusCode, Name: name}
 			}
@@ -569,13 +573,13 @@ func (w *worker) reject(ctx context.Context, handle *spaces.Space) error {
 	return w.acquire(ctx)
 }
 
-func (w *worker) inventory(parent context.Context) (map[syntax.DID]spaces.RepoInfo, error) {
+func (w *worker) inventory(parent context.Context) (map[syntax.DID]spaces.WriterInfo, error) {
 	repos, _, err := w.inventorySince(parent, nil)
 	return repos, err
 }
-func (w *worker) inventorySince(parent context.Context, since *string) (result map[syntax.DID]spaces.RepoInfo, revision string, retErr error) {
+func (w *worker) inventorySince(parent context.Context, since *string) (result map[syntax.DID]spaces.WriterInfo, revision string, retErr error) {
 	defer func() { retErr = sourceFailure(retErr) }()
-	repos := make(map[syntax.DID]spaces.RepoInfo)
+	repos := make(map[syntax.DID]spaces.WriterInfo)
 	seen := make(map[string]bool)
 	cursor := since
 	limit := int64(1000)
@@ -583,8 +587,8 @@ func (w *worker) inventorySince(parent context.Context, since *string) (result m
 		if err := w.prepareOperation(parent); err != nil {
 			return nil, "", err
 		}
-		page, err := readCredential(w, parent, "", func(space *spaces.Space, ctx context.Context) (*spaces.RepoPage, error) {
-			return space.ListRepos(ctx, spaces.ListReposOptions{Cursor: cursor, Limit: &limit})
+		page, err := readCredential(w, parent, "", func(space *spaces.Space, ctx context.Context) (*spaces.WriterPage, error) {
+			return space.ListWriters(ctx, spaces.ListWritersOptions{Cursor: cursor, Limit: &limit})
 		})
 		if err != nil {
 			return nil, "", err
@@ -619,7 +623,7 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 		// registration needs no credential. Only spaces that already relay a
 		// writer need inventory or any further credential use.
 		w.mu.Lock()
-		renew := w.notifyRenew
+		renew := w.registered.renewAt
 		w.mu.Unlock()
 		if !time.Now().Before(renew) {
 			if err := w.maintainContext(parent); err != nil {
@@ -646,7 +650,10 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 			if err := checkpoint.decode(raw); err != nil {
 				return localFailureOf(err)
 			}
-			if time.Since(checkpoint.Full) < w.manager.opts.FullInventoryInterval && checkpoint.Revision != "" {
+			w.mu.Lock()
+			forceFull := w.forceFull
+			w.mu.Unlock()
+			if !forceFull && time.Since(checkpoint.Full) < min(w.manager.opts.FullInventoryInterval, 72*time.Hour) && checkpoint.Revision != "" && time.Since(syntax.TID(checkpoint.Revision).Time()) < 72*time.Hour {
 				full = false
 				since = &checkpoint.Revision
 			}
@@ -676,7 +683,7 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 			if head == nil {
 				return errors.New("author lookup index has no applied head")
 			}
-			if _, present := current[head.Author]; !present {
+			if info, present := current[head.Author]; !present || info.Removed {
 				if err := w.manager.removeRepo(parent, sink, w.ref, head.Author, "authorityInventoryWithdrawn", head.Rev, nil); err != nil {
 					return err
 				}
@@ -685,6 +692,18 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 	}
 	var failures []error
 	for did, info := range current {
+		if info.Removed {
+			head, err := w.head(did)
+			if err != nil {
+				return err
+			}
+			if head != nil {
+				if err := w.manager.removeRepo(parent, sink, w.ref, did, "authorityInventoryWithdrawn", head.Rev, nil); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if !w.manager.allowed(w.ref, did, w) {
 			continue
 		}
@@ -697,7 +716,7 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 		}
 		if head == nil && relay {
 			// Relay-only never snapshots a writer proactively; its first
-			// authenticated notifyWrite does.
+			// token callback and authority writer-set check do.
 			continue
 		}
 		if err := w.refresh(parent, sink, did, nil); err != nil {
@@ -707,5 +726,48 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 	if err := errors.Join(failures...); err != nil {
 		return err
 	}
-	return w.saveInventory(parent, sink, full, revision)
+	if err := w.saveInventory(parent, sink, full, revision); err != nil {
+		return err
+	}
+	if full {
+		w.mu.Lock()
+		w.forceFull = false
+		w.mu.Unlock()
+	}
+	return nil
+}
+
+// A deletion answer is available even without a user's OAuth session. A token
+// callback alone cannot authorize deleting retained records.
+func (w *worker) confirmSpaceDeletion(ctx context.Context) (bool, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		key, err := atcrypto.GeneratePrivateKeyP256()
+		if err != nil {
+			return false, localFailureOf(err)
+		}
+		request, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, err = w.manager.opts.Client.ExchangeCredential(request, w.ref, "", key, spaces.CredentialExchangeOptions{})
+		cancel()
+		if !spaceDeleted(err) {
+			switch apiErrorName(err) {
+			case errUserNotAuthorized, errAppNotAuthorized, errNotAuthorized, errInvalidDelegation, errInvalidAttestation, errSpaceNotFound:
+				return false, nil
+			}
+			if err != nil {
+				return false, sourceFailure(err)
+			}
+			return false, nil
+		}
+		if attempt == 0 {
+			if err := w.manager.refreshDID(ctx, w.ref.SpaceAuthority()); err != nil {
+				return false, err
+			}
+			continue
+		}
+		if err := w.manager.receipt(sourceReceipt{Space: w.ref, Deleted: true}); err != nil {
+			return false, localFailureOf(err)
+		}
+		return true, nil
+	}
+	return false, nil
 }

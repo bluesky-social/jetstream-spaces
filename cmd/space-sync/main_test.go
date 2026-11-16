@@ -269,12 +269,12 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
+		method := syntax.NSID("com.atproto.space.notifySpaceUpdate")
 		token, err := auth.SignServiceAuth(syntax.DID(did), "did:web:app.example#space-sync", time.Minute, &method, key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := json.Marshal(map[string]string{"space": "at://" + did + "/space/com.example.board/test"})
+		body, _ := json.Marshal(map[string]any{"space": "at://" + did + "/space/com.example.board/test", "token": "wrong-token", "update": map[string]string{"$type": "com.atproto.space.notifySpaceUpdate#spaceDeleted"}})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+notificationAddress+"/xrpc/"+method.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)

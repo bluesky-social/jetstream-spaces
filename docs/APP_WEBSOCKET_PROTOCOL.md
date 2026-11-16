@@ -4,9 +4,9 @@ This document specifies the connection between an app and space-sync. Use it to 
 
 This wire contract is independent of any Go implementation. Go integrations can share [`protocol`](../protocol), the public request and response structs, envelopes, error type, method and error codes, connection constants, and limits used by both the daemon and app client. [`appclient`](../appclient) is an optional convenience package for Go apps; clients in other languages need only implement this document.
 
-The app opens one authenticated WebSocket to the daemon. Both ends send requests on that connection. The daemon requests the catalogue and fresh authorization. The app sends new-space hints. Authority notifications do not use this connection. Authorities send signed HTTP callbacks directly to the daemon's separate public notification listener.
+The app opens one authenticated WebSocket to the daemon. Both ends send requests on that connection. The daemon requests the catalogue and fresh authorization. The app sends new-space hints. Authority notifications do not use this connection. Authorities send HTTP callbacks with per-space body tokens directly to the daemon's public notification listener.
 
-The daemon's public network surface has three routes: `GET /.well-known/did.json`, `POST /xrpc/com.atproto.space.notifyWrite`, and `POST /xrpc/com.atproto.space.notifySpaceDeleted`. The callbacks use signed authority service JWTs, not the app's broker secret. Configure `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` with an HTTPS DNS origin without a nondefault port. The daemon derives `did:web:<hostname>#space-sync`, serves its DID document, and uses that derived service as the callback audience. Its service endpoint is the public origin. This configuration does not change app WebSocket framing.
+The daemon's public notification routes are `POST /xrpc/com.atproto.space.confirmRegistration` and `POST /xrpc/com.atproto.space.notifySpaceUpdate`. Each callback carries a separate secret token for its space in the JSON body. Configure `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` with the public HTTPS origin. Authorization passes this endpoint directly to the authority. The compatibility DID-document route does not participate in registration. The private app WebSocket still uses the broker secret and its existing framing.
 
 ## Connection and authentication
 
@@ -147,7 +147,7 @@ The encoded hint `params` object cannot exceed 32 KiB.
 {"id":"1","result":{}}
 ```
 
-The daemon returns success after durable hint acceptance. The hint schedules work but does not prove membership, grant access, or replace the catalogue. It is not a signed authority write or deletion. Hint failure does not undo the app's catalogue commit. Periodic reconciliation recovers missed hints.
+The daemon returns success after durable hint acceptance. The hint schedules work but does not prove membership, grant access, or replace the catalogue. It does not confirm a write or a space deletion. Hint failure does not undo the app's catalogue commit. Periodic reconciliation recovers missed hints.
 
 The daemon bounds the number of distinct pending space hints. When the queue is full, a hint for another space returns `Unavailable`. Connection capacity or disconnection can also cause `Unavailable`. Repeated hints for one pending space share its queue entry.
 
@@ -195,4 +195,4 @@ Use a server-side Node WebSocket library that can set handshake headers, enforce
 
 A complete implementation needs concurrent method dispatch, serialized bounded writes, response routing, deadlines, cancellation, ping/pong handling, and reconnect cleanup. A basic socket-open example does not implement these guarantees. Use the JSON exchanges above as wire examples, not as a substitute for those behaviors.
 
-Keep the archive client separate from the control client. Both use the same private `--listen` root, normally `http://127.0.0.1:3002`. The event WebSocket uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. The namespace selects the Spaces API contract without capability discovery. Configure Go archive clients with `jetstream.WithSpaces()` or TypeScript clients with `mode: "spaces"`. The DID document and public authority callbacks use `--notification-listen`, normally `:3004`. Callback JWTs use the audience derived from `--public-origin`. The public listener does not serve app control or archived records. If the daemon shares the app origin, proxy its three public routes to the daemon and UI paths to the app. A separate daemon origin can proxy its root to the public listener. Never expose the private listener.
+Keep the archive client separate from the control client. Both use the private `--listen` root, normally `http://127.0.0.1:3002`. Configure Go consumers with `jetstream.WithSpaces()` or TypeScript consumers with `mode: "spaces"`. The public callback listener uses `--notification-listen`, normally `:3004`. Route only `confirmRegistration` and `notifySpaceUpdate` from the public HTTPS origin to that listener. Keep `/app`, archived records, and status private. See the [suggested deployment](../README.md#suggested-deployment) for host and container layouts.

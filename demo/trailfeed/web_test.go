@@ -109,15 +109,15 @@ func TestWebUncertainRevocationStaysDeniedUntilConfirmedAdd(t *testing.T) {
 	api := webNativeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		remoteCalls.Add(1)
 		switch r.URL.Path {
-		case "/xrpc/com.atproto.memberspace.removeMember":
+		case "/xrpc/com.atproto.memberspace.removeMembers":
 			denied, err := app.readerDenied(ctx, webSpaceRef, webReaderDID)
 			assert.False(t, err != nil || !denied, "remote mutation preceded durable denial: %v", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":"UncertainOutcome"}`))
-		case "/xrpc/com.atproto.memberspace.putMember":
-			var input putMemberInput
+		case "/xrpc/com.atproto.memberspace.putMembers":
+			var input putMembersInput
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&input))
-			assert.False(t, input.Space != webSpaceRef || input.DID != webReaderDID || !input.Read || input.Write, "bad reader policy: %+v", input)
+			assert.False(t, input.Space != webSpaceRef || input.Members[0].Did != webReaderDID || !input.Members[0].Read || input.Members[0].Write, "bad reader policy: %+v", input)
 			w.WriteHeader(http.StatusOK)
 		case "/xrpc/com.atproto.memberspace.listMembers":
 			_, _ = w.Write([]byte(`{"members":[{"did":"` + webOwnerDID + `","read":true,"write":true},{"did":"` + webReaderDID + `","read":true,"write":false}]}`))

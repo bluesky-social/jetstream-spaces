@@ -2,6 +2,7 @@ package spacesync
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,14 +15,12 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/bluesky-social/indigo/api/atproto"
-	"github.com/bluesky-social/indigo/atproto/auth"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	lexutil "github.com/bluesky-social/indigo/lex/util"
 	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -31,10 +30,24 @@ import (
 const receiverBodyLimit = 32 * 1024
 
 type sourceReceipt struct {
-	Space        syntax.SpaceRef                 `json:"space"`
-	Repo         syntax.DID                      `json:"repo,omitempty"`
-	Deleted      bool                            `json:"deleted,omitempty"`
-	Notification *atproto.SpaceNotifyWrite_Input `json:"notification,omitempty"`
+	Space         syntax.SpaceRef   `json:"space"`
+	Repo          syntax.DID        `json:"repo,omitempty"`
+	CheckDeletion bool              `json:"checkDeletion,omitempty"`
+	Reauthorize   bool              `json:"reauthorize,omitempty"`
+	Reconcile     bool              `json:"reconcile,omitempty"`
+	Deleted       bool              `json:"deleted,omitempty"`
+	Notification  *repoNotification `json:"notification,omitempty"`
+}
+
+// repoNotification retains the durable receipt shape from earlier drafts.
+// It is a hint and never proves membership in the authority's writer set.
+type repoNotification struct {
+	Space        string           `json:"space"`
+	Repo         string           `json:"repo"`
+	RepoRev      string           `json:"repoRev"`
+	Data         lexutil.LexBytes `json:"data"`
+	SpaceRev     *string          `json:"spaceRev,omitempty"`
+	PrevSpaceRev *string          `json:"prevSpaceRev,omitempty"`
 }
 
 // Routes returns app control and private status beside the archive stream and replay.
@@ -50,13 +63,13 @@ func (m *Manager) Routes() []archive.Route {
 	return routes
 }
 
-// PublicRoutes serves the daemon's DID document and signed authority callbacks.
-// Each callback verifies the authority's signature and journals its receipt.
+// PublicRoutes serves token callbacks and the compatibility DID document.
+// Callback tokens authorize a durable prompt, not a write or deletion.
 func (m *Manager) PublicRoutes() []archive.Route {
 	routes := []archive.Route{
 		{Pattern: "GET /.well-known/did.json", Handler: http.HandlerFunc(m.notification.serveDIDDocument)},
-		{Pattern: "/xrpc/com.atproto.space.notifyWrite", Handler: http.HandlerFunc(m.notifyWrite)},
-		{Pattern: "/xrpc/com.atproto.space.notifySpaceDeleted", Handler: http.HandlerFunc(m.notifySpaceDeleted)},
+		{Pattern: "/xrpc/com.atproto.space.confirmRegistration", Handler: http.HandlerFunc(m.confirmRegistration)},
+		{Pattern: "/xrpc/com.atproto.space.notifySpaceUpdate", Handler: http.HandlerFunc(m.notifySpaceUpdate)},
 	}
 	for i := range routes {
 		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
@@ -70,49 +83,50 @@ func (m *Manager) knows(ref syntax.SpaceRef) bool {
 	_, known := m.catalogue.spaces[ref]
 	return known && !m.deletedSpaces[ref]
 }
-func (m *Manager) notificationAuth(w http.ResponseWriter, r *http.Request, ref syntax.SpaceRef, endpoint syntax.NSID) bool {
-	deletion := endpoint == "com.atproto.space.notifySpaceDeleted"
-	knows := func() bool {
-		if !deletion {
-			return m.knows(ref)
-		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		_, current := m.catalogue.spaces[ref]
-		return current || m.knownSpaces[ref] || m.deletedSpaces[ref]
-	}
-	if !knows() {
-		receiverError(w, http.StatusBadRequest, "SpaceNotFound", "Unknown space")
+func (m *Manager) notificationAuth(w http.ResponseWriter, r *http.Request, ref syntax.SpaceRef, token string) bool {
+	m.mu.Lock()
+	_, selected := m.catalogue.spaces[ref]
+	known := selected || m.knownSpaces[ref] || m.deletedSpaces[ref]
+	m.mu.Unlock()
+	if !known {
+		receiverError(w, 400, "SpaceNotFound", "Unknown space")
 		return false
 	}
-	token, ok := receiverBearer(r)
-	if !ok {
-		receiverError(w, http.StatusUnauthorized, "AuthenticationRequired", "Invalid notification authorization")
-		return false
-	}
-	if deletion {
-		if err := m.refreshDID(r.Context(), ref.SpaceAuthority()); err != nil {
-			receiverError(w, http.StatusServiceUnavailable, "Unavailable", "Cannot confirm current authority identity")
-			return false
-		}
-	}
-	validator := auth.ServiceAuthValidator{Audience: m.notification.service, Dir: m.opts.Directory}
-	if spaces.VerifyNotificationAuth(r.Context(), &validator, token, endpoint, ref.SpaceAuthority()) != nil {
-		receiverError(w, http.StatusUnauthorized, "AuthenticationRequired", "Invalid notification authorization")
-		return false
-	}
-	if !knows() {
-		receiverError(w, http.StatusBadRequest, "SpaceNotFound", "Unknown space")
+	if token == "" || !hmac.Equal([]byte(token), []byte(m.notificationToken(ref))) {
+		receiverError(w, 401, "AuthenticationRequired", "Invalid notification token")
 		return false
 	}
 	return true
 }
 
-func (m *Manager) notifyWrite(w http.ResponseWriter, r *http.Request) {
+func (m *Manager) confirmRegistration(w http.ResponseWriter, r *http.Request) {
 	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
 		return
 	}
-	var input atproto.SpaceNotifyWrite_Input
+	var input atproto.SpaceConfirmRegistration_Input
+	if !receiverDecode(w, r, &input) {
+		return
+	}
+	ref, err := syntax.ParseSpaceRef(input.Space)
+	if err != nil || input.Challenge == "" {
+		receiverError(w, 400, "InvalidRequest", "Invalid space or challenge")
+		return
+	}
+	if !m.knows(ref) {
+		receiverError(w, 400, "SpaceNotFound", "Unknown space")
+		return
+	}
+	if !m.notificationAuth(w, r, ref, input.Token) {
+		return
+	}
+	receiverJSON(w, 200, atproto.SpaceConfirmRegistration_Output{Challenge: input.Challenge})
+}
+
+func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
+	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
+		return
+	}
+	var input atproto.SpaceNotifySpaceUpdate_Input
 	if !receiverDecode(w, r, &input) {
 		return
 	}
@@ -121,54 +135,58 @@ func (m *Manager) notifyWrite(w http.ResponseWriter, r *http.Request) {
 		receiverError(w, 400, "InvalidRequest", "Invalid space reference")
 		return
 	}
-	did, err := syntax.ParseDID(input.Repo)
-	if err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid repo DID")
+	if !m.notificationAuth(w, r, ref, input.Token) {
 		return
 	}
-	if _, err := syntax.ParseTID(input.RepoRev); err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid repo revision")
-		return
-	}
-	for _, rev := range []*string{input.SpaceRev, input.PrevSpaceRev} {
-		if rev != nil {
-			if _, err := syntax.ParseTID(*rev); err != nil {
-				receiverError(w, 400, "InvalidRequest", "Invalid space revision")
-				return
+	receipt := sourceReceipt{Space: ref}
+	valid := true
+	switch {
+	case input.Update.SpaceDefs_RepoWrite != nil:
+		update := input.Update.SpaceDefs_RepoWrite
+		did, didErr := syntax.ParseDID(update.Repo)
+		_, revErr := syntax.ParseTID(update.RepoRev)
+		_, spaceErr := syntax.ParseTID(update.SpaceRev)
+		if update.PrevSpaceRev != nil {
+			_, err = syntax.ParseTID(*update.PrevSpaceRev)
+			if err != nil {
+				valid = false
 			}
 		}
+		valid = valid && didErr == nil && revErr == nil && spaceErr == nil && len(update.Data) == sha256.Size
+		receipt.Repo = did
+		receipt.Notification = &repoNotification{Space: ref.String(), Repo: update.Repo, RepoRev: update.RepoRev, Data: update.Data, SpaceRev: &update.SpaceRev, PrevSpaceRev: update.PrevSpaceRev}
+	case input.Update.SpaceDefs_RepoRemoved != nil:
+		update := input.Update.SpaceDefs_RepoRemoved
+		_, didErr := syntax.ParseDID(update.Repo)
+		_, revErr := syntax.ParseTID(update.SpaceRev)
+		if update.PrevSpaceRev != nil {
+			_, err = syntax.ParseTID(*update.PrevSpaceRev)
+			if err != nil {
+				valid = false
+			}
+		}
+		valid = valid && didErr == nil && revErr == nil
+		receipt.Reconcile = true
+	case input.Update.SpaceNotifySpaceUpdate_SpaceDeleted != nil:
+		receipt.Reauthorize = true
+		receipt.CheckDeletion = true
+	case input.Update.SpaceNotifySpaceUpdate_RegistrationExpired != nil:
+		_, err := syntax.ParseTID(input.Update.SpaceNotifySpaceUpdate_RegistrationExpired.SpaceRev)
+		valid = err == nil
+		receipt.Reauthorize = true
+	default:
+		valid = false
 	}
-	if len(input.Data) != sha256.Size {
-		receiverError(w, 400, "InvalidRequest", "Invalid repo data digest")
+	if !valid {
+		receiverError(w, 400, "InvalidRequest", "Invalid space update")
 		return
 	}
-	if !m.notificationAuth(w, r, ref, "com.atproto.space.notifyWrite") {
+	if !m.knows(ref) && !receipt.CheckDeletion {
+		receiverError(w, 400, "SpaceNotFound", "Space is no longer managed")
 		return
 	}
-	if err := m.receipt(sourceReceipt{Space: ref, Repo: did, Notification: &input}); err != nil {
-		receiverError(w, 503, "Unavailable", err.Error())
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-func (m *Manager) notifySpaceDeleted(w http.ResponseWriter, r *http.Request) {
-	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
-		return
-	}
-	var input atproto.SpaceNotifySpaceDeleted_Input
-	if !receiverDecode(w, r, &input) {
-		return
-	}
-	ref, err := syntax.ParseSpaceRef(input.Space)
-	if err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid space reference")
-		return
-	}
-	if !m.notificationAuth(w, r, ref, "com.atproto.space.notifySpaceDeleted") {
-		return
-	}
-	if err := m.receipt(sourceReceipt{Space: ref, Deleted: true}); err != nil {
-		receiverError(w, 503, "Unavailable", err.Error())
+	if err := m.receipt(receipt); err != nil {
+		receiverError(w, 503, "Unavailable", "Cannot retain space update")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -416,46 +434,6 @@ type repoID struct {
 	author syntax.DID
 }
 
-// Only a retained authority-authenticated notifyWrite advancing the withdrawn
-// head can re-enroll a writer without another inventory. Older/untrusted repair
-// hints still need a current authority listing, and failed downloads keep this
-// proof pending together with the withdrawal fence.
-func (w *worker) advancingWriterReceipt(did syntax.DID, revision string, consume []archive.Mutation) (bool, error) {
-	prefix := repoPrefix(w.ref, did) + "receipt/"
-	for _, mutation := range consume {
-		if !mutation.Delete || !strings.HasPrefix(string(mutation.Key), prefix) {
-			continue
-		}
-		value, exists, err := w.manager.state.Get(mutation.Key)
-		if err != nil {
-			return false, err
-		}
-		if !exists {
-			continue
-		}
-		var receipt sourceReceipt
-		if err := json.Unmarshal(value, &receipt); err != nil {
-			return false, localFailureOf(err)
-		}
-		if receipt.Space != w.ref || receipt.Repo != did || receipt.Deleted {
-			return false, localFailureOf(errors.New("writer repair receipt does not match its scope"))
-		}
-		if receipt.Notification == nil {
-			continue
-		}
-		if receipt.Notification.Space != w.ref.String() || receipt.Notification.Repo != did.String() {
-			return false, localFailureOf(errors.New("writer notification does not match its receipt scope"))
-		}
-		if _, err := syntax.ParseTID(receipt.Notification.RepoRev); err != nil {
-			return false, localFailureOf(err)
-		}
-		if receipt.Notification.RepoRev > revision {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (m *Manager) applySpaceDeletion(ctx context.Context, sink *archive.Sink, ref syntax.SpaceRef, consume []archive.Mutation) error {
 	payload, err := segment.MarshalScope(segment.ScopeData{Operation: "spaceDeleted", Cause: "authenticatedAuthority"})
 	if err != nil {
@@ -504,6 +482,9 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 		return err
 	}
 	groups := make(map[repoID][]archive.Mutation)
+	controls := make(map[syntax.SpaceRef][]archive.Mutation)
+	reauthorize := make(map[syntax.SpaceRef]bool)
+	checkDeletion := make(map[syntax.SpaceRef]bool)
 	// Accepted space deletions need no new network proof. Apply them BEFORE an
 	// ambiguous account signal can wait on current-host HTTP confirmation.
 	for _, row := range rows {
@@ -530,6 +511,10 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 			if err := m.applySpaceDeletion(ctx, sink, receipt.Space, consume); err != nil {
 				return err
 			}
+		} else if receipt.Reauthorize || receipt.Reconcile {
+			controls[receipt.Space] = append(controls[receipt.Space], consume...)
+			reauthorize[receipt.Space] = reauthorize[receipt.Space] || receipt.Reauthorize
+			checkDeletion[receipt.Space] = checkDeletion[receipt.Space] || receipt.CheckDeletion
 		} else {
 			id := repoID{receipt.Space, receipt.Repo}
 			groups[id] = append(groups[id], consume...)
@@ -542,6 +527,69 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 	var failures []error
 	if accountErr != nil {
 		failures = append(failures, accountErr)
+	}
+	for ref, consume := range controls {
+		selected := m.knows(ref)
+		if !selected && !checkDeletion[ref] {
+			continue
+		}
+		var active *worker
+		if selected {
+			active = m.ensureWorker(ref)
+		} else {
+			active = &worker{manager: m, ref: ref, ctx: ctx}
+		}
+		if active == nil {
+			continue
+		}
+		if checkDeletion[ref] {
+			deleted, err := active.confirmSpaceDeletion(ctx)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			if deleted {
+				if err := m.applySpaceDeletion(ctx, sink, ref, consume); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if !selected {
+			if _, err := sink.Apply(ctx, events(), consume); err != nil {
+				return err
+			}
+			continue
+		}
+		if reauthorize[ref] {
+			active.mu.Lock()
+			active.registered.renewAt = time.Time{}
+			active.retry = time.Time{}
+			active.mu.Unlock()
+			if err := active.acquire(ctx); err != nil {
+				m.mu.Lock()
+				deleted := m.deletedSpaces[ref]
+				m.mu.Unlock()
+				if deleted {
+					if err := m.applySpaceDeletion(ctx, sink, ref, consume); err != nil {
+						return err
+					}
+					continue
+				}
+				failures = append(failures, err)
+				continue
+			}
+		}
+		active.mu.Lock()
+		active.forceFull = true
+		active.mu.Unlock()
+		if err := active.reconcile(ctx, sink); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if _, err := sink.Apply(ctx, events(), consume); err != nil {
+			return err
+		}
 	}
 	sem := make(chan struct{}, m.opts.MaxConcurrentSpaces)
 	var wg sync.WaitGroup
@@ -597,7 +645,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 				inventory, inventoryErr := worker.inventory(ctx)
 				if inventoryErr != nil {
 					err = errors.Join(err, inventoryErr)
-				} else if _, present := inventory[id.author]; !present {
+				} else if info, present := inventory[id.author]; !present || info.Removed {
 					head, headErr := m.loadHead(id.space, id.author)
 					if headErr != nil {
 						err = headErr
@@ -637,14 +685,6 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 	return errors.Join(failures...)
 }
 
-func receiverBearer(r *http.Request) (string, bool) {
-	values := r.Header.Values("Authorization")
-	if len(values) != 1 {
-		return "", false
-	}
-	scheme, token, ok := strings.Cut(values[0], " ")
-	return token, ok && strings.EqualFold(scheme, "Bearer") && token != "" && !strings.ContainsAny(token, " \t\r\n,")
-}
 func receiverMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 	if r.Method == method {
 		return true

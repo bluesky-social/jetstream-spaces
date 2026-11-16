@@ -39,13 +39,13 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 				input.Policy.Type != memberSpacePolicyType || input.Policy.PublicRead || input.Policy.PublicWrite ||
 				len(input.Policy.AllowedApps) != 0 || input.Policy.PublishPolicy || input.Policy.PublishMembers, "unexpected create input: %+v", input)
 			created = true
-			_ = json.NewEncoder(w).Encode(map[string]string{"uri": space})
+			_ = json.NewEncoder(w).Encode(map[string]string{"space": space})
 		case "/xrpc/com.atproto.space.getSpace":
 			got = true
 			if r.URL.Query().Get("space") != space {
 				t.Errorf("getSpace space = %q", r.URL.Query().Get("space"))
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"uri": space, "policy": map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"space": space, "policy": map[string]any{
 				"$type": memberSpacePolicyType, "publicRead": false, "publicWrite": false,
 				"publishPolicy": false, "publishMembers": false,
 			}})
@@ -54,13 +54,13 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 				t.Errorf("listMembers space = %q", r.URL.Query().Get("space"))
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"members": []any{}})
-		case "/xrpc/com.atproto.memberspace.putMember":
-			var input putMemberInput
+		case "/xrpc/com.atproto.memberspace.putMembers":
+			var input putMembersInput
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Error(err)
 				return
 			}
-			assert.False(t, input.Space != space || input.DID != owner || !input.Read || !input.Write, "unexpected putMember input: %+v", input)
+			assert.False(t, input.Space != space || input.Members[0].Did != owner || !input.Members[0].Read || !input.Members[0].Write, "unexpected putMember input: %+v", input)
 			put = true
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:
@@ -94,7 +94,7 @@ func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "SpaceAlreadyExists"})
 		case "/xrpc/com.atproto.space.getSpace":
-			_ = json.NewEncoder(w).Encode(map[string]any{"uri": space, "policy": map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"space": space, "policy": map[string]any{
 				"$type": memberSpacePolicyType, "publicRead": true, "publicWrite": false,
 			}})
 		default:

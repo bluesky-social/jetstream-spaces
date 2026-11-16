@@ -27,11 +27,11 @@ import (
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	lexutil "github.com/bluesky-social/indigo/lex/util"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
@@ -299,7 +299,7 @@ func TestLoadRelayOnly(t *testing.T) {
 	}
 	registered := time.Since(started)
 	if snapshots, calls, inventories := f.snapshots.Load(), f.repoCalls.Load(), f.inventories.Load(); snapshots != 0 || calls != 0 || inventories != 0 {
-		t.Fatalf("relay-only startup backfilled: getRepo=%d repo-host calls=%d listRepos=%d, want 0", snapshots, calls, inventories)
+		t.Fatalf("relay-only startup backfilled: getRepo=%d repo-host calls=%d listWriters=%d, want 0", snapshots, calls, inventories)
 	}
 	audit.check(t, "relay-only registration")
 	t.Logf("relay-only startup: spaces=%d writers=%d ready=%s all registered=%s", loadSpaces, loadRepos, ready, registered)
@@ -553,7 +553,7 @@ func (s *loadSnapshot) commit(ref syntax.SpaceRef, did syntax.DID, rev syntax.TI
 func (s *loadSnapshot) writeSTAR(w io.Writer, ref syntax.SpaceRef, did syntax.DID, rev syntax.TID) error {
 	metadata, err := atdata.MarshalCBOR(map[string]any{
 		"$type": "atproto-space-repo", "ver": int64(1), "repo": did.String(),
-		"space": ref.String(), "rev": rev.String(), "data": s.hash[:],
+		"space": ref.String(), "rev": rev.String(), "data": atdata.Bytes(s.hash[:]),
 	})
 	if err != nil {
 		return err
@@ -567,6 +567,9 @@ func (s *loadSnapshot) writeSTAR(w io.Writer, ref syntax.SpaceRef, did syntax.DI
 	}
 	var framing [binary.MaxVarintLen64]byte
 	for _, record := range s.records {
+		if _, err := w.Write([]byte{1}); err != nil {
+			return err
+		}
 		path := record.collection.String() + "/" + record.rkey.String()
 		n := binary.PutUvarint(framing[:], uint64(len(path)))
 		if _, err := w.Write(framing[:n]); err != nil {
@@ -583,7 +586,8 @@ func (s *loadSnapshot) writeSTAR(w io.Writer, ref syntax.SpaceRef, did syntax.DI
 			return err
 		}
 	}
-	return nil
+	_, err = w.Write([]byte{0})
+	return err
 }
 
 type loadUpdate struct {
@@ -598,6 +602,7 @@ type loadUpdate struct {
 	started time.Time
 }
 type loadFixture struct {
+	notifyTokens                                   sync.Map
 	ctx                                            context.Context
 	host                                           *fixtureHost
 	directory                                      *loadDirectory
@@ -740,8 +745,8 @@ func (f *loadFixture) application(w http.ResponseWriter, r *http.Request) {
 func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
-	case "/xrpc/com.atproto.space.getSpaceCredential":
-		var input atproto.SpaceGetSpaceCredential_Input
+	case "/xrpc/com.atproto.space.authorizeSpaceSync":
+		var input atproto.SpaceAuthorizeSpaceSync_Input
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			f.fail(w, err)
 			return
@@ -759,7 +764,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, errors.New("credential exchange must use an unauthenticated POST"))
 			return
 		}
-		boundKey, err := atcrypto.ParsePublicDIDKey(input.CredentialKid)
+		boundKey, err := atcrypto.ParsePublicDIDKey(input.CredentialKey)
 		if err != nil {
 			f.fail(w, err)
 			return
@@ -780,25 +785,19 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, errors.New("credential exchange supplied invalid body delegation token"))
 			return
 		}
-		token, err := loadJWT(jwt.MapClaims{"space": ref.String(), "cnf": map[string]any{"kid": input.CredentialKid}, "exp": time.Now().Add(15 * time.Minute).Unix()})
+		token, err := loadJWT(jwt.MapClaims{"space": ref.String(), "cnf": map[string]any{"kid": input.CredentialKey}, "exp": time.Now().Add(15 * time.Minute).Unix()})
 		if err != nil {
 			f.fail(w, err)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(atproto.SpaceGetSpaceCredential_Output{Credential: token})
-	case "/xrpc/com.atproto.space.registerNotify", "/xrpc/com.atproto.space.unregisterNotify":
-		if strings.HasSuffix(r.URL.Path, "unregisterNotify") {
-			w.WriteHeader(http.StatusNoContent)
+		if input.Notify == nil || input.Notify.Token == "" {
+			f.fail(w, errors.New("missing notification token"))
 			return
 		}
-		var input atproto.SpaceRegisterNotify_Input
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Service != loadService {
-			f.fail(w, errors.New("notification registration changed service identity"))
-			return
-		}
+		f.notifyTokens.Store(ref, input.Notify.Token)
 		f.registrations.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]string{"expiresAt": time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339Nano)})
-	case "/xrpc/com.atproto.space.listRepos":
+		_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: token})
+	case "/xrpc/com.atproto.space.listWriters":
 		f.inventories.Add(1)
 		ref, err := syntax.ParseSpaceRef(r.URL.Query().Get("space"))
 		if err != nil {
@@ -818,7 +817,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, errors.New("inventory did not use limit=1000"))
 			return
 		}
-		out := atproto.SpaceListRepos_Output{Repos: make([]atproto.SpaceListRepos_Repo, 0, loadWriters)}
+		out := fixtureWriterPage{Repos: make([]fixtureWriter, 0, loadWriters)}
 		cursor := r.URL.Query().Get("cursor")
 		for writer := range loadWriters {
 			repo := i*loadWriters + writer
@@ -834,10 +833,10 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 			if cursor != "" && spaceRev.String() <= cursor {
 				continue
 			}
-			out.Repos = append(out.Repos, atproto.SpaceListRepos_Repo{Did: loadDID(repo).String(), RepoRev: rev.String(), SpaceRev: spaceRev.String(), Data: digest[:]})
+			out.Repos = append(out.Repos, fixtureWriter{Did: loadDID(repo).String(), RepoRev: rev.String(), SpaceRev: spaceRev.String(), Data: digest[:]})
 		}
 		sort.Slice(out.Repos, func(i, j int) bool { return out.Repos[i].SpaceRev < out.Repos[j].SpaceRev })
-		// Real listRepos cursors are revisions. Return a terminal watermark,
+		// Real listWriters cursors are revisions. Return a terminal watermark,
 		// followed by an empty page when the caller asks after that watermark.
 		if len(out.Repos) > 0 {
 			out.Cursor = new(out.Repos[len(out.Repos)-1].SpaceRev)
@@ -892,7 +891,7 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 			}
 			rev = last.rev
 		}
-		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, rev, snapshot.hash))
+		f.host.setMAC(w, r, "atproto-space-commit", fixtureCommitContext(ref, did, rev, snapshot.hash))
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if err := snapshot.writeSTAR(w, ref, did, rev); err != nil {
 			f.mu.Lock()
@@ -918,7 +917,7 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
+		f.host.setMAC(w, r, "atproto-space-commit", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
 		_ = json.NewEncoder(w).Encode(map[string]any{"ops": ops, "commit": terminal})
 	case "/xrpc/com.atproto.space.getLatestCommit":
 		terminal, err := f.initial.commit(ref, did, f.initialRev)
@@ -929,7 +928,7 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 		if len(updates) > 0 {
 			terminal = updates[len(updates)-1].commit
 		}
-		f.host.setMAC(w, r, "atproto-space-repo", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
+		f.host.setMAC(w, r, "atproto-space-commit", fixtureCommitContext(ref, did, terminal.Revision, terminal.Data))
 		_ = json.NewEncoder(w).Encode(map[string]any{"commit": terminal})
 	case "/xrpc/com.atproto.space.getRecord":
 		collection, rkey := r.URL.Query().Get("collection"), r.URL.Query().Get("rkey")
@@ -1086,11 +1085,11 @@ func loadEventually(t *testing.T, ctx context.Context, timeout time.Duration, wh
 }
 
 func loadPostNotification(ctx context.Context, client *http.Client, address string, ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, digest [32]byte, token string) error {
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev.String(), Data: digest[:]})
+	body, err := json.Marshal(map[string]any{"space": ref.String(), "token": token, "update": map[string]any{"$type": "com.atproto.space.defs#repoWrite", "repo": did.String(), "repoRev": rev.String(), "spaceRev": rev.String(), "data": lexutil.LexBytes(digest[:])}})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/com.atproto.space.notifyWrite", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/com.atproto.space.notifySpaceUpdate", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -1106,20 +1105,16 @@ func loadPostNotification(ctx context.Context, client *http.Client, address stri
 		return err
 	}
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("notifyWrite: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("notifySpaceUpdate: HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
-func loadNotifyTokens(t *testing.T, f *loadFixture, lifetime time.Duration) [loadHosts]string {
-	t.Helper()
-	var tokens [loadHosts]string
-	method := syntax.NSID("com.atproto.space.notifyWrite")
-	for i := range tokens {
-		var err error
-		tokens[i], err = auth.SignServiceAuth(loadRef(i).SpaceAuthority(), loadService, lifetime, &method, f.signer)
-		require.NoError(t, err)
+func loadNotifyTokens(t *testing.T, f *loadFixture, lifetime time.Duration) func(syntax.SpaceRef) string {
+	return func(ref syntax.SpaceRef) string {
+		token, ok := f.notifyTokens.Load(ref)
+		require.True(t, ok)
+		return token.(string)
 	}
-	return tokens
 }
 func loadWarmReaders(t *testing.T, ctx context.Context, m *Manager, r *archive.Runtime, f *loadFixture) {
 	t.Helper()
@@ -1128,7 +1123,7 @@ func loadWarmReaders(t *testing.T, ctx context.Context, m *Manager, r *archive.R
 	tokens := loadNotifyTokens(t, f, 10*time.Minute)
 	client := DefaultHTTPClient(true)
 	for i := range loadHotSpaces {
-		require.NoError(t, loadPostNotification(ctx, client, r.Addr(), loadRef(i), loadDID(i*loadWriters), f.initialRev, f.initial.hash, tokens[i%loadHosts]))
+		require.NoError(t, loadPostNotification(ctx, client, r.Addr(), loadRef(i), loadDID(i*loadWriters), f.initialRev, f.initial.hash, tokens(loadRef(i))))
 	}
 	loadEventually(t, ctx, 15*time.Minute, "10k-space active working set receipts", func() bool {
 		rows, err := m.state.Scan([]byte("source/receipts/"))
@@ -1268,7 +1263,7 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	for range senderCount {
 		senders.Go(func() {
 			for u := range jobs {
-				if err := loadPostNotification(ctx, client, r.Addr(), loadRef(u.repo/loadWriters), loadDID(u.repo), u.rev, u.hash, tokens[(u.repo/loadWriters)%loadHosts]); err != nil {
+				if err := loadPostNotification(ctx, client, r.Addr(), loadRef(u.repo/loadWriters), loadDID(u.repo), u.rev, u.hash, tokens(loadRef(u.repo/loadWriters))); err != nil {
 					report(err)
 					return
 				}
@@ -1335,8 +1330,8 @@ func loadWriteLatency(t *testing.T, ctx context.Context, m *Manager, r *archive.
 	}
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 	p99 := latencies[(99*len(latencies)+99)/100-1]
-	t.Logf("real notifyWrite -> readable and durable archive: writes=%d offered=200/s duration=%s p99=%s max=%s", len(latencies), loadWriteDuration, p99, latencies[len(latencies)-1])
-	require.Less(t, p99, 5*time.Second, "notifyWrite -> durable archive p99=%s, must be <5s at 200 writes/s", p99)
+	t.Logf("real notifySpaceUpdate -> readable and durable archive: writes=%d offered=200/s duration=%s p99=%s max=%s", len(latencies), loadWriteDuration, p99, latencies[len(latencies)-1])
+	require.Less(t, p99, 5*time.Second, "notifySpaceUpdate -> durable archive p99=%s, must be <5s at 200 writes/s", p99)
 }
 
 // loadVisitArchive decodes every block of every segment in sequence order and
@@ -1488,4 +1483,35 @@ func loadMonitorResidentMemory(t *testing.T, cancelLoad context.CancelFunc) func
 		}
 	}()
 	return func() uint64 { stop(); <-done; return peak.Load() }
+}
+
+// Exercise the load fixtures' real HTTP profiles without the million-space run.
+func TestLoadProtocolCompatibility(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fixture := newLoadFixture(t, ctx)
+	defer fixture.close()
+	credential, err := spaces.NewCredential("load-smoke-credential", fixture.signer)
+	require.NoError(t, err)
+	ref, did := loadRef(0), loadDID(0)
+	client := spaces.NewClient(spaces.ClientOptions{Directory: fixture.directory, HTTPClient: DefaultHTTPClient(true)})
+	repo := client.Space(ref, credential).Repo(did)
+	download, err := repo.GetRepo(ctx)
+	require.NoError(t, err)
+	verified, err := spaces.VerifyRepo(ctx, download, spaces.RepoVerificationOptions{Space: ref, Author: did, Authentication: download.Authentication}, nil)
+	require.NoError(t, err)
+	require.NoError(t, download.Close())
+	require.Equal(t, fixture.initial.hash, verified.Commit.Data)
+	require.Len(t, verified.Index, len(fixture.initial.records))
+	latest, err := repo.GetLatestCommit(ctx)
+	require.NoError(t, err)
+	require.Equal(t, verified.Commit, latest)
+	ops, err := repo.ListOps(ctx, spaces.ListOpsOptions{})
+	require.NoError(t, err)
+	require.Equal(t, latest, ops.Head)
+	first := fixture.initial.records[0]
+	record, err := repo.GetRecord(ctx, first.collection, first.rkey)
+	require.NoError(t, err)
+	require.True(t, record.CID.Equals(fixture.initial.cids[0]))
 }

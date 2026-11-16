@@ -124,7 +124,7 @@ sequenceDiagram
     App->>PDS: Create the activity record in Alice's space
     PDS-->>App: Record accepted
     App-->>Alice: Upload accepted
-    Authority->>Sync: Signed notifyWrite notification
+    Authority->>Sync: Token-authenticated notifySpaceUpdate
     Sync->>PDS: Fetch and verify changed records
     Sync-->>App: Activity record event over the event stream
     App->>App: Update the local activity view and save stream progress
@@ -157,7 +157,7 @@ sequenceDiagram
     App->>Authority: Check Bob's current access to Alice's space
     App->>PDS: Create the cheer in Bob's space
     PDS-->>App: Cheer accepted
-    Authority->>Sync: Signed notifyWrite notification for Bob's space
+    Authority->>Sync: Token-authenticated notifySpaceUpdate for Bob's space
     Sync->>PDS: Fetch and verify Bob's changed records
     Sync-->>App: Cheer record event over the event stream
     App->>App: Update the local cheer view and save stream progress

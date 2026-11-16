@@ -12,10 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -28,18 +26,14 @@ import (
 
 func controlPlaneWrite(t *testing.T, ctx context.Context, m *Manager, address string, ref syntax.SpaceRef, did syntax.DID, signer atcrypto.PrivateKey, rev string, record []byte) {
 	t.Helper()
-	method := syntax.NSID("com.atproto.space.notifyWrite")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), m.notification.service, time.Minute, &method, signer)
-	require.NoError(t, err)
+	method := syntax.NSID("com.atproto.space.notifySpaceUpdate")
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, record, cid.DagCBOR).String()))
 	digest := hash.Sum256()
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: rev, Data: digest[:]})
-	require.NoError(t, err)
+	body := fixtureNotificationBody(t, m, repoNotification{Space: ref.String(), Repo: did.String(), RepoRev: rev, Data: digest[:]})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/xrpc/"+method.String(), bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
 	response, err := DefaultHTTPClient(true).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
@@ -79,10 +73,15 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 	releaseInventory := make(chan struct{})
 	var release sync.Once
 	defer release.Do(func() { close(releaseInventory) })
+	var inventoryCalls atomic.Int32
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/xrpc/com.atproto.space.listRepos" {
+		if r.URL.Path != "/xrpc/com.atproto.space.listWriters" {
 			t.Errorf("unexpected authority operation %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if inventoryCalls.Add(1) > 1 {
+			_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: []fixtureWriter{{Did: did.String(), RepoRev: finalRev, SpaceRev: syntax.NewTIDNow(0).String(), Data: make([]byte, 32)}}})
 			return
 		}
 		close(inventoryStarted)
@@ -94,9 +93,7 @@ func TestInventoryWithdrawalPreservesNewerAuthenticatedReceipt(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"repos": []any{}})
 	}))
 	t.Cleanup(authority.Close)
-	publicKey, err := signer.PublicKey()
-	require.NoError(t, err)
-	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
+	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
 	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: authority.URL}, PublicJetstreamURL: authority.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	require.NoError(t, err)
 	writer.manager = m
@@ -168,7 +165,6 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "not-yet-crawled")
 	did := syntax.DID("did:web:writer.example")
-	service := "did:web:app.example#space-sync"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
 	require.NoError(t, err)
 	publicKey, err := signer.PublicKey()
@@ -201,27 +197,12 @@ func TestAcceptedWritePreservesDeletionEligibilityAcrossRestart(t *testing.T) {
 	m, err = New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: m.opts.Authorization, App: testAppCaller{root: app.URL}, PublicJetstreamURL: publicAccountFeedFixture(t, public), DataDir: m.opts.DataDir, AllowLoopback: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
-	runtime, sink, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
+	_, sink, _ = launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
 		start:     func(state *archive.State) error { return m.Start(ctx, state) },
 		bootstrap: func(context.Context, *archive.Sink) error { return nil },
 		close:     m.Close,
 	})
-	method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, signer)
-	require.NoError(t, err)
-	body, err := json.Marshal(map[string]string{"space": ref.String()})
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	response, err := DefaultHTTPClient(true).Do(req)
-	require.NoError(t, err)
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(response.Body)
-		t.Fatalf("restart forgot accepted uncrawled space: HTTP %d %s", response.StatusCode, body)
-	}
+	require.NoError(t, m.receipt(sourceReceipt{Space: ref, Deleted: true}))
 	require.NoError(t, m.drainReceipts(ctx, sink))
 	for _, prefix := range []string{spacePrefix(ref), "source/receipts/" + encoded(ref.String()) + "/"} {
 		rows, err := m.state.Scan([]byte(prefix))
@@ -265,9 +246,6 @@ func TestReceiptCoalescingKeepsNotificationAdmittedDuringRefresh(t *testing.T) {
 			_, _ = w.Write(finalCAR)
 		}
 	}))
-	publicKey, err := signer.PublicKey()
-	require.NoError(t, err)
-	writer.manager.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Client: writer.manager.opts.Client, Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	require.NoError(t, err)
 	writer.manager = m

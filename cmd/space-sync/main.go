@@ -38,13 +38,13 @@ func newApp() *cli.Command {
 		Name:  "space-sync",
 		Usage: "backfill every known app space into one Jetstream-shaped archive and live stream",
 		Description: "The app connects over a local authenticated WebSocket to supply its catalogue and delegated authorization. " +
-			"space-sync receives signed authority notifications on a separate public listener and retains a private archive. " +
+			"space-sync receives token-authenticated authority callbacks on a separate public listener and retains a private archive. " +
 			"space-sync holds no OAuth sessions or app client keys.",
 		Writer:    os.Stderr,
 		ErrWriter: os.Stderr,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("SPACE_SYNC_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for DID discovery and signed authority callbacks"},
-			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS DNS origin used to derive the notification identity and publish its DID document (http://localhost:<port> with --allow-loopback-upstreams)"},
+			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("SPACE_SYNC_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for registration confirmation and token callbacks"},
+			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("SPACE_SYNC_PUBLIC_ORIGIN"), Usage: "public HTTPS origin registered for notification callbacks"},
 			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for app control, archive, live stream and status"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/space-sync", Sources: cli.EnvVars("SPACE_SYNC_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
 			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("SPACE_SYNC_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},

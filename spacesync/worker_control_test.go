@@ -32,8 +32,8 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 	other := syntax.DID("did:web:other.example")
 	signer, err := atcrypto.GeneratePrivateKeyP256()
 	require.NoError(t, err)
-	entry := func(author syntax.DID, rev uint64, hash byte) atproto.SpaceListRepos_Repo {
-		return atproto.SpaceListRepos_Repo{Did: author.String(), RepoRev: syntax.NewTIDFromInteger(rev).String(), SpaceRev: syntax.NewTIDFromInteger(rev).String(), Data: bytes.Repeat([]byte{hash}, 32)}
+	entry := func(author syntax.DID, rev uint64, hash byte) fixtureWriter {
+		return fixtureWriter{Did: author.String(), RepoRev: syntax.NewTIDFromInteger(rev).String(), SpaceRev: syntax.NewTIDFromInteger(rev).String(), Data: bytes.Repeat([]byte{hash}, 32)}
 	}
 	var requests atomic.Int32
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,13 +43,13 @@ func TestWorkerInventoryCoalescesNewestOpaquePagedReports(t *testing.T) {
 			if _, present := r.URL.Query()["cursor"]; present {
 				t.Error("initial inventory unexpectedly resumed a cursor")
 			}
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{entry(did, 100, 1)}, Cursor: new("opaque:not-a-TID")})
+			_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: []fixtureWriter{entry(did, 100, 1)}, Cursor: new("opaque:not-a-TID")})
 		case 2:
 			assert.Equal(t, "opaque:not-a-TID", r.URL.Query().Get("cursor"), "inventory reinterpreted opaque cursor")
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{entry(did, 200, 2), entry(other, 300, 3)}, Cursor: new("final-page")})
+			_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: []fixtureWriter{entry(did, 200, 2), entry(other, 300, 3)}, Cursor: new("final-page")})
 		case 3:
 			assert.Equal(t, "final-page", r.URL.Query().Get("cursor"), "inventory lost continuation cursor")
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{entry(did, 150, 4)}})
+			_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: []fixtureWriter{entry(did, 150, 4)}})
 		default:
 			t.Error("inventory exceeded clean EOF")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -97,7 +97,7 @@ func TestWorkerInventoryCompletenessControlsReplicaWithdrawal(t *testing.T) {
 					_, _ = w.Write([]byte(`{"repos":[]}`))
 				default:
 					if call == 1 || scenario == "repeated-cursor" {
-						_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{}, Cursor: new("opaque")})
+						_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: []fixtureWriter{}, Cursor: new("opaque")})
 					} else {
 						w.WriteHeader(http.StatusServiceUnavailable)
 					}
@@ -171,9 +171,9 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "renewal")
-	service := "did:web:app.example#space-sync"
+	endpoint := "https://app.example"
 	var delegationCalls, exchanges, registrations atomic.Int32
-	var failRegistration, failAuthorization, rejectReads atomic.Bool
+	var failAuthorization, rejectReads atomic.Bool
 	issued := make([]string, 3)
 	for i := range issued {
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{ID: string(rune('a' + i)), ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Hour))})
@@ -193,12 +193,16 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	authorizations := make(chan string, 4)
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/xrpc/com.atproto.space.getSpaceCredential":
-			var input atproto.SpaceGetSpaceCredential_Input
-			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.DelegationToken == nil || input.CredentialKid == "" {
+		case "/xrpc/com.atproto.space.authorizeSpaceSync":
+			var input atproto.SpaceAuthorizeSpaceSync_Input
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.DelegationToken == nil || input.CredentialKey == "" {
 				t.Errorf("invalid renewal credential body: %+v %v", input, err)
 			}
 			assert.False(t, r.Header.Get("Authorization") != "" || r.Header.Get("Signature") != "" || r.Header.Get("Signature-Input") != "", "credential issuance used HTTP authentication")
+			registrations.Add(1)
+			if input.Notify == nil || input.Notify.Endpoint != endpoint || input.Notify.Token == "" {
+				t.Error("missing notification registration")
+			}
 			call := exchanges.Add(1)
 			if call > int32(len(issued)) {
 				t.Error("registration retry unnecessarily exchanged a credential")
@@ -206,18 +210,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"credential": issued[call-1]})
-		case "/xrpc/com.atproto.space.registerNotify":
-			registrations.Add(1)
-			var input atproto.SpaceRegisterNotify_Input
-			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.Service != service {
-				t.Errorf("renewal changed notification identity: %+v %v", input, err)
-			}
-			if failRegistration.Load() {
-				w.WriteHeader(503)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"expiresAt": time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339Nano)})
-		case "/xrpc/com.atproto.space.listRepos":
+		case "/xrpc/com.atproto.space.listWriters":
 			authorizations <- r.Header.Get("Authorization")
 			if rejectReads.Load() {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -241,19 +234,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	old, oldCtx, cancelOld, err := w.operationContext(ctx)
 	require.NoError(t, err)
 	defer cancelOld()
-	w.mu.Lock()
-	w.notifyRenew = time.Time{}
-	w.mu.Unlock()
-	failRegistration.Store(true)
-	if err := w.maintain(); err == nil || !retryableSourceFailure(err) {
-		t.Fatalf("notification renewal hid upstream failure: %v", err)
-	}
-	usable, _, cancelOperation, err := w.operationContext(ctx)
-	require.False(t, err != nil || usable != old, "failed early registration discarded live credential: %v", err)
-	cancelOperation()
-	failRegistration.Store(false)
-	require.NoError(t, w.maintain())
-	require.False(t, delegationCalls.Load() != 1 || exchanges.Load() != 1 || registrations.Load() != 3, "notification-only renewal reissued credentials")
+	require.EqualValues(t, 1, registrations.Load())
 	// Failed acquisitions retain the immutable handle already held by a download.
 	w.mu.Lock()
 	w.registered.renewAt = time.Now().Add(-time.Minute)
@@ -272,16 +253,16 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	fresh, freshCtx, cancelFresh, err := w.operationContext(ctx)
 	require.False(t, err != nil || fresh == old, "successful renewal did not replace aging handle: %v", err)
 	defer cancelFresh()
-	if _, err := old.ListRepos(oldCtx, spaces.ListReposOptions{}); err != nil {
+	if _, err := old.ListWriters(oldCtx, spaces.ListWritersOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fresh.ListRepos(freshCtx, spaces.ListReposOptions{}); err != nil {
+	if _, err := fresh.ListWriters(freshCtx, spaces.ListWritersOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if oldAuthorization, newAuthorization := <-authorizations, <-authorizations; oldAuthorization != "Atproto-Space-Credential "+issued[0] || newAuthorization != "Atproto-Space-Credential "+issued[1] {
 		t.Fatal("renewal mutated in-flight credential")
 	}
-	if delegationCalls.Load() != 2 || exchanges.Load() != 2 || registrations.Load() != 3 {
+	if delegationCalls.Load() != 2 || exchanges.Load() != 2 || registrations.Load() != 2 {
 		t.Fatalf("credential renewal repeated registration: delegations=%d exchanges=%d registrations=%d", delegationCalls.Load(), exchanges.Load(), registrations.Load())
 	}
 	rejectReads.Store(true)
@@ -376,7 +357,7 @@ func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *t
 	head, err := w.head(did)
 	require.False(t, err != nil || head == nil, "missing verified initial head: %v", err)
 	before, writes := marshalRepoHead(*head), w.manager.headWrites.Load()
-	spaceRev := syntax.NewTIDFromInteger(100).String()
+	spaceRev := syntax.NewTIDNow(0).String()
 	var listings atomic.Int32
 	authority := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		assert.Equal(t, "1000", request.URL.Query().Get("limit"), "inventory did not use maximum page size")
@@ -385,7 +366,7 @@ func TestIncrementalInventorySkipsUnchangedWritersAndFullInventoryWithdraws(t *t
 			if _, present := request.URL.Query()["cursor"]; present {
 				t.Error("initial full inventory used an incremental cursor")
 			}
-			_ = json.NewEncoder(response).Encode(atproto.SpaceListRepos_Output{Repos: []atproto.SpaceListRepos_Repo{{Did: did.String(), RepoRev: head.Rev, SpaceRev: spaceRev, Data: head.Hash[:]}}})
+			_ = json.NewEncoder(response).Encode(fixtureWriterPage{Repos: []fixtureWriter{{Did: did.String(), RepoRev: head.Rev, SpaceRev: spaceRev, Data: head.Hash[:]}}})
 		case 2:
 			assert.Equal(t, spaceRev, request.URL.Query().Get("cursor"), "incremental inventory did not resume its processed spaceRev")
 			_, _ = response.Write([]byte(`{"repos":[]}`))

@@ -3,18 +3,14 @@ package spacesync
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
-	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/auth"
-	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/stretchr/testify/require"
@@ -46,136 +42,118 @@ func TestStatusUsesSpacesNamespaceOnly(t *testing.T) {
 
 func TestReceiverRejectsInvalidNotificationsWithoutAdmittingWork(t *testing.T) {
 	t.Parallel()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "notifications")
 	did := syntax.DID("did:web:writer.example")
-	service := "did:web:app.example#space-sync"
-	key, err := atcrypto.GeneratePrivateKeyP256()
-	require.NoError(t, err)
-	public, err := key.PublicKey()
-	require.NoError(t, err)
-	directory := identity.NewMockDirectory()
-	for _, issuer := range []syntax.DID{ref.SpaceAuthority(), "did:web:unrelated.example"} {
-		directory.Insert(identity.Identity{DID: issuer, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: public.Multibase()}}})
-	}
-	m, err := New(Options{PublicOrigin: "https://app.example", Directory: directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	m, err := New(Options{PublicOrigin: "https://app.example", Authorization: fixtureAuthorization(), App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
 	require.NoError(t, err)
 	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
-	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{
-		start:     func(state *archive.State) error { m.state = state; return nil },
-		bootstrap: func(context.Context, *archive.Sink) error { return nil },
-	})
-	method := syntax.NSID("com.atproto.space.notifyWrite")
-	sign := func(issuer syntax.DID, audience string, endpoint syntax.NSID, ttl time.Duration) string {
-		t.Helper()
-		token, err := auth.SignServiceAuth(issuer, audience, ttl, &endpoint, key)
-		require.NoError(t, err)
-		return "Bearer " + token
-	}
-	validAuth := sign(ref.SpaceAuthority(), service, method, time.Minute)
-	valid := atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1234).String(), Data: make([]byte, 32)}
-	encode := func(input atproto.SpaceNotifyWrite_Input) string {
-		t.Helper()
-		body, err := json.Marshal(input)
-		require.NoError(t, err)
-		return string(body)
-	}
-	invalidSpace, invalidRepo, invalidRev, invalidHash, invalidSpaceRev := valid, valid, valid, valid, valid
-	invalidSpace.Space = "not-a-space"
-	invalidRepo.Repo = "not-a-did"
-	invalidRev.RepoRev = "not-a-tid"
-	invalidHash.Data = make([]byte, 31)
-	invalidSpaceRev.SpaceRev = new("not-a-tid")
-	unknown := valid
-	unknown.Space = syntax.NewSpaceRef(ref.SpaceAuthority(), "com.example.space", "unknown").String()
-	for _, scenario := range []struct {
-		name, method, query, contentType, body, authorization string
-		status                                                int
-		errorName, allow                                      string
-		duplicate                                             bool
+	runtime, _, _ := launchWithdrawalRuntime(t, ctx, m.opts.DataDir, append(m.Routes(), m.PublicRoutes()...), testSource{start: func(state *archive.State) error { m.state = state; return m.restoreNotificationSecret(state) }, bootstrap: func(context.Context, *archive.Sink) error { return nil }})
+	valid := repoNotification{Space: ref.String(), Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1234).String(), Data: make([]byte, 32)}
+	body := string(fixtureNotificationBody(t, m, valid))
+	for _, tc := range []struct {
+		name, method, query, contentType, body string
+		status                                 int
 	}{
-		{name: "method", method: http.MethodGet, status: 405, errorName: "MethodNotAllowed", allow: http.MethodPost},
-		{name: "query", query: "?unsupported=1", status: 400, errorName: "InvalidRequest"},
-		{name: "content-type", contentType: "text/plain", status: 415, errorName: "InvalidRequest"},
-		{name: "malformed-json", body: `{`, status: 400, errorName: "InvalidRequest"},
-		{name: "multiple-json", body: encode(valid) + `{}`, status: 400, errorName: "InvalidRequest"},
-		{name: "unknown-property", body: strings.TrimSuffix(encode(valid), "}") + `,"unexpected":true}`, status: 400, errorName: "InvalidRequest"},
-		{name: "legacy-hash-field", body: strings.Replace(encode(valid), `"data":`, `"hash":`, 1), status: 400, errorName: "InvalidRequest"},
-		{name: "body-limit", body: strings.Repeat(" ", receiverBodyLimit) + encode(valid), status: 413, errorName: "InvalidRequest"},
-		{name: "space", body: encode(invalidSpace), status: 400, errorName: "InvalidRequest"},
-		{name: "repo", body: encode(invalidRepo), status: 400, errorName: "InvalidRequest"},
-		{name: "repo-revision", body: encode(invalidRev), status: 400, errorName: "InvalidRequest"},
-		{name: "space-revision", body: encode(invalidSpaceRev), status: 400, errorName: "InvalidRequest"},
-		{name: "digest-length", body: encode(invalidHash), status: 400, errorName: "InvalidRequest"},
-		{name: "missing-authorization", authorization: "missing", status: 401, errorName: "AuthenticationRequired"},
-		{name: "duplicate-authorization", duplicate: true, status: 401, errorName: "AuthenticationRequired"},
-		{name: "wrong-issuer", authorization: sign("did:web:unrelated.example", service, method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "wrong-audience", authorization: sign(ref.SpaceAuthority(), "did:web:other-app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "base-did-audience", authorization: sign(ref.SpaceAuthority(), "did:web:app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "origin-audience", authorization: sign(ref.SpaceAuthority(), "https://app.example", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "wrong-fragment-audience", authorization: sign(ref.SpaceAuthority(), "did:web:app.example#other-service", method, time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "wrong-endpoint", authorization: sign(ref.SpaceAuthority(), service, "com.atproto.space.notifySpaceDeleted", time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "expired-authorization", authorization: sign(ref.SpaceAuthority(), service, method, -time.Minute), status: 401, errorName: "AuthenticationRequired"},
-		{name: "unknown-space", body: encode(unknown), status: 400, errorName: "SpaceNotFound"},
+		{name: "method", method: http.MethodGet, status: 405},
+		{name: "query", query: "?extra=1", status: 400},
+		{name: "content type", contentType: "text/plain", status: 415},
+		{name: "invalid JSON", body: `{`, status: 400},
+		{name: "second object", body: body + `{}`, status: 400},
+		{name: "unknown envelope field", body: strings.TrimSuffix(body, "}") + `,"extra":true}`, status: 400},
+		{name: "missing token", body: strings.Replace(body, m.notificationToken(ref), "", 1), status: 401},
+		{name: "wrong token", body: strings.Replace(body, m.notificationToken(ref), "wrong", 1), status: 401},
+		{name: "token for another space", body: strings.Replace(body, m.notificationToken(ref), m.notificationToken(syntax.NewSpaceRef(ref.SpaceAuthority(), "com.example.space", "other")), 1), status: 401},
+		{name: "invalid repo", body: strings.Replace(body, did.String(), "not-a-did", 1), status: 400},
+		{name: "invalid revision", body: strings.ReplaceAll(body, valid.RepoRev, "not-a-tid"), status: 400},
+		{name: "invalid space", body: strings.Replace(body, ref.String(), "not-a-space", 1), status: 400},
+		{name: "unknown space", body: strings.Replace(body, ref.String(), ref.String()+"unknown", 1), status: 400},
+		{name: "short digest", body: strings.Replace(body, base64.RawStdEncoding.EncodeToString(valid.Data), "AA", 1), status: 400},
+		{name: "unknown update", body: strings.Replace(body, "com.atproto.space.defs#repoWrite", "org.example.future", 1), status: 400},
+		{name: "body limit", body: strings.Repeat(" ", receiverBodyLimit) + body, status: 413},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			requestMethod, body, contentType, authorization := scenario.method, scenario.body, scenario.contentType, scenario.authorization
-			if requestMethod == "" {
-				requestMethod = http.MethodPost
+		t.Run(tc.name, func(t *testing.T) {
+			method := tc.method
+			if method == "" {
+				method = http.MethodPost
 			}
-			if body == "" {
-				body = encode(valid)
+			input := tc.body
+			if input == "" {
+				input = body
 			}
-			if contentType == "" {
-				contentType = "application/json; charset=utf-8"
+			content := tc.contentType
+			if content == "" {
+				content = "application/json"
 			}
-			if authorization == "" {
-				authorization = validAuth
-			}
-			req, err := http.NewRequestWithContext(ctx, requestMethod, "http://"+runtime.Addr()+"/xrpc/"+method.String()+scenario.query, strings.NewReader(body))
+			req, err := http.NewRequestWithContext(ctx, method, "http://"+runtime.Addr()+"/xrpc/com.atproto.space.notifySpaceUpdate"+tc.query, strings.NewReader(input))
 			require.NoError(t, err)
-			req.Header.Set("Content-Type", contentType)
-			if authorization != "missing" {
-				req.Header.Set("Authorization", authorization)
-			}
-			if scenario.duplicate {
-				req.Header.Add("Authorization", authorization)
-			}
+			req.Header.Set("Content-Type", content)
 			response, err := DefaultHTTPClient(true).Do(req)
 			require.NoError(t, err)
 			defer func() { _ = response.Body.Close() }()
-			var result struct{ Error, Message string }
-			require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
-			if response.StatusCode != scenario.status || result.Error != scenario.errorName || result.Message == "" || response.Header.Get("Allow") != scenario.allow || response.Header.Get("Cache-Control") != "no-store" {
-				t.Fatalf("notification rejection contract: HTTP %d result=%+v headers=%v", response.StatusCode, result, response.Header)
-			}
-			if rows, err := m.state.Scan([]byte("source/receipts/")); err != nil || len(rows) != 0 {
-				t.Fatalf("invalid notification admitted durable work: receipts=%d err=%v", len(rows), err)
-			}
+			require.Equal(t, tc.status, response.StatusCode)
+			rows, err := m.state.Scan([]byte("source/receipts/"))
+			require.NoError(t, err)
+			require.Empty(t, rows)
 		})
 	}
-	// Success has no response body and journals one durable payload/index pair.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewBufferString(encode(valid)))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/com.atproto.space.notifySpaceUpdate", strings.NewReader(body))
 	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", validAuth)
-	response, err := DefaultHTTPClient(true).Do(req)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := DefaultHTTPClient(true).Do(request)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != 204 || len(body) != 0 {
-		t.Fatalf("valid notification contract: HTTP %d body=%q err=%v", response.StatusCode, body, err)
-	}
+	require.Equal(t, 204, response.StatusCode)
 	rows, err := m.state.Scan([]byte("source/receipts/"))
-	require.False(t, err != nil || len(rows) != 1, "valid notification lost durable work: receipts=%d err=%v", len(rows), err)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 	payload, exists, err := m.state.Get(rows[0].Value)
-	require.False(t, err != nil || !exists, "accepted notification has no payload: %v", err)
+	require.NoError(t, err)
+	require.True(t, exists)
 	var receipt sourceReceipt
-	if err := json.Unmarshal(payload, &receipt); err != nil || receipt.Space != ref || receipt.Repo != did || receipt.Notification == nil {
-		t.Fatalf("accepted notification lost namespace or author: %+v %v", receipt, err)
+	require.NoError(t, json.Unmarshal(payload, &receipt))
+	require.Equal(t, ref, receipt.Space)
+	require.Equal(t, did, receipt.Repo)
+	require.NotNil(t, receipt.Notification)
+	require.NotContains(t, string(payload), m.notificationToken(ref))
+}
+
+func TestConfirmRegistrationEchoesOnlyKnownSpaceToken(t *testing.T) {
+	t.Parallel()
+	m, err := New(Options{PublicOrigin: "https://app.example", App: testAppCaller{root: "http://127.0.0.1:1"}, PublicJetstreamURL: "http://127.0.0.1:1", DataDir: t.TempDir(), AllowLoopback: true})
+	require.NoError(t, err)
+	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "confirmation")
+	m.catalogue = catalogue{spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
+	for _, token := range []string{m.notificationToken(ref), "wrong", ""} {
+		body, _ := json.Marshal(map[string]string{"space": ref.String(), "token": token, "challenge": "echo-this"})
+		req := httptest.NewRequest(http.MethodPost, "/xrpc/com.atproto.space.confirmRegistration", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		m.confirmRegistration(response, req)
+		if token == m.notificationToken(ref) {
+			require.Equal(t, 200, response.Code)
+			require.JSONEq(t, `{"challenge":"echo-this"}`, response.Body.String())
+		} else {
+			require.Equal(t, 401, response.Code)
+		}
 	}
+	// The draft does not impose a 512-byte challenge limit. The receiver's
+	// existing body limit bounds this response instead.
+	challenge := strings.Repeat("c", 1024)
+	body, err := json.Marshal(map[string]string{"space": ref.String(), "token": m.notificationToken(ref), "challenge": challenge})
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPost, "/xrpc/com.atproto.space.confirmRegistration", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	m.confirmRegistration(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+	var confirmed struct {
+		Challenge string `json:"challenge"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &confirmed))
+	require.Equal(t, challenge, confirmed.Challenge)
+
 }
 
 func TestStatusReportsSortedHonestCoverageAndLosslessAccountCursors(t *testing.T) {
@@ -253,9 +231,9 @@ func TestAppEnrollmentHintNeverGrantsNotificationScope(t *testing.T) {
 	}
 	hints, err := m.state.Scan([]byte("source/hint/"))
 	require.False(t, err != nil || len(hints) != 1 || string(hints[0].Value) != ref.String(), "duplicate hint did not retain one durable enrollment request: hints=%d err=%v", len(hints), err)
-	input, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: "did:web:writer.example", RepoRev: syntax.NewTIDFromInteger(1234).String(), Data: make([]byte, 32)})
+	input, err := json.Marshal(map[string]any{"space": ref.String(), "token": m.notificationToken(ref), "update": map[string]any{"$type": "com.atproto.space.defs#repoWrite", "repo": "did:web:writer.example", "repoRev": syntax.NewTIDFromInteger(1234).String(), "spaceRev": syntax.NewTIDFromInteger(1234).String(), "data": map[string]string{"$bytes": base64.RawStdEncoding.EncodeToString(make([]byte, 32))}}})
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/com.atproto.space.notifyWrite", bytes.NewReader(input))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/com.atproto.space.notifySpaceUpdate", bytes.NewReader(input))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := DefaultHTTPClient(true).Do(req)

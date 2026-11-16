@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
@@ -121,8 +120,8 @@ func relayEvents(t *testing.T, ctx context.Context, runtime *archive.Runtime, af
 	return nil
 }
 
-// A writer's first authenticated notifyWrite yields a verified snapshot (#sync
-// plus current records); later notifyWrites relay ordinary verified ops.
+// A first write hint yields a verified snapshot after authority discovery.
+// Later write hints relay verified operations for that writer.
 // Reconcile then inventories only the headed space and still never snapshots
 // a head-less writer.
 func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
@@ -179,7 +178,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	digest.Add(indexElement(repo.collection+"/second", secondCID))
 	commit, err := spaces.NewCommit(digest.Sum256(), rev2, ref, repo.did)
 	require.NoError(t, err)
-	// getRepo must stay consistent with listRepos after the fixture advances:
+	// getRepo must stay consistent with listWriters after the fixture advances:
 	// a retried refresh may legitimately fall back from the oplog to a snapshot.
 	car, _ := snapshotFixtureAt(t, ref, repo.did, repo.key, []fixtureRecord{
 		{collection: syntax.NSID(repo.collection), rkey: "same", data: repo.record},
@@ -210,7 +209,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 
 	stranger := syntax.DID("did:web:stranger.example")
 	f.mu.Lock()
-	f.extraRepos[ref] = []atproto.SpaceListRepos_Repo{{Did: stranger.String(), RepoRev: rev2.String(), SpaceRev: rev2.String(), Data: repo.hash[:]}}
+	f.extraRepos[ref] = []fixtureWriter{{Did: stranger.String(), RepoRev: rev2.String(), SpaceRev: rev2.String(), Data: repo.hash[:]}}
 	f.mu.Unlock()
 	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
 	repoCalls, listCalls, _ := f.counts()

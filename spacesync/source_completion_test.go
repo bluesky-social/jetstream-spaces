@@ -1,14 +1,10 @@
 package spacesync
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
@@ -82,21 +78,7 @@ func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
 	}
 	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
 	require.True(t, authorizationStatus(t, ctx, runtime).Sources[0].Complete, "re-enrolled source did not complete")
-	method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), manager.notification.service, time.Minute, &method, f.authorityKey)
-	require.NoError(t, err)
-	body, err := json.Marshal(map[string]string{"space": ref.String()})
-	require.NoError(t, err)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-	require.NoError(t, err)
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := DefaultHTTPClient(true).Do(request)
-	require.NoError(t, err)
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("authenticated deletion failed: HTTP %d", response.StatusCode)
-	}
+	require.NoError(t, manager.receipt(sourceReceipt{Space: ref, Deleted: true}))
 	if source := authorizationStatus(t, ctx, runtime).Sources[0]; !source.Complete {
 		t.Fatalf("deleted space did not complete: %+v", source)
 	}

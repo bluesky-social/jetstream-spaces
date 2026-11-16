@@ -12,13 +12,13 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-// These local wire types follow the current com.atproto.space and
-// com.atproto.memberspace Lexicons. The pinned SDK does not generate these
-// draft APIs.
+// These views describe the app's memberspace policy. Mutation inputs use the
+// current generated batch-member API types.
 const memberSpacePolicyType = "com.atproto.memberspace.policy"
 
 var errSpaceDeleted = errors.New("this account's trail feed space was permanently deleted")
@@ -39,7 +39,7 @@ type createSpaceInput struct {
 }
 
 type nativeSpace struct {
-	URI    string            `json:"uri"`
+	Space  string            `json:"space"`
 	Policy memberSpacePolicy `json:"policy"`
 }
 
@@ -49,16 +49,10 @@ type SpaceMember struct {
 	Write bool
 }
 
-type putMemberInput struct {
-	Space string `json:"space"`
-	DID   string `json:"did"`
-	Read  bool   `json:"read"`
-	Write bool   `json:"write"`
-}
+type putMembersInput = atproto.MemberspacePutMembers_Input
 
-type removeMemberInput struct {
-	Space string `json:"space"`
-	DID   string `json:"did"`
+func memberInput(space, did string, read, write bool) putMembersInput {
+	return putMembersInput{Space: space, Members: []atproto.MemberspaceDefs_Member{{Did: did, Read: read, Write: write}}}
 }
 
 func initWebStore(ctx context.Context, store *Store) error {
@@ -216,9 +210,9 @@ func (a *App) changeReader(ctx context.Context, api *atclient.APIClient, space M
 		return err
 	}
 	if !add {
-		return nativeRPC(ctx, api, "com.atproto.memberspace.removeMember", nil, removeMemberInput{Space: space.Space, DID: did}, nil)
+		return nativeRPC(ctx, api, "com.atproto.memberspace.removeMembers", nil, atproto.MemberspaceRemoveMembers_Input{Space: space.Space, Dids: []string{did}}, nil)
 	}
-	if err := nativeRPC(ctx, api, "com.atproto.memberspace.putMember", nil, putMemberInput{Space: space.Space, DID: did, Read: true, Write: false}, nil); err != nil {
+	if err := nativeRPC(ctx, api, "com.atproto.memberspace.putMembers", nil, memberInput(space.Space, did, true, false), nil); err != nil {
 		return err
 	}
 	members, err := nativeMembers(ctx, api, space.Space)
@@ -264,7 +258,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 		return errSpaceDeleted
 	}
 	var result struct {
-		URI string `json:"uri"`
+		Space string `json:"space"`
 	}
 	input := createSpaceInput{
 		SpaceType: a.cfg.SpaceType,
@@ -280,7 +274,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 		if !errors.As(err, &apiErr) || apiErr.Name != "SpaceAlreadyExists" {
 			return err
 		}
-	} else if result.URI != expected {
+	} else if result.Space != expected {
 		return errors.New("space host returned a different space")
 	}
 	// This also makes retries after uncertain creation safe. Never adopt a space
@@ -289,7 +283,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	if err := nativeRPC(ctx, api, "com.atproto.space.getSpace", url.Values{"space": {expected}}, nil, &existing); err != nil {
 		return err
 	}
-	if existing.URI != expected || existing.Policy.Type != memberSpacePolicyType ||
+	if existing.Space != expected || existing.Policy.Type != memberSpacePolicyType ||
 		existing.Policy.PublicRead || existing.Policy.PublicWrite ||
 		len(existing.Policy.AllowedApps) != 0 || existing.Policy.PublishPolicy || existing.Policy.PublishMembers {
 		return errors.New("the existing space does not use this app's private member policy")
@@ -303,7 +297,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 			return errors.New("the existing space permits another writer")
 		}
 	}
-	if err := nativeRPC(ctx, api, "com.atproto.memberspace.putMember", nil, putMemberInput{Space: expected, DID: viewer.DID, Read: true, Write: true}, nil); err != nil {
+	if err := nativeRPC(ctx, api, "com.atproto.memberspace.putMembers", nil, memberInput(expected, viewer.DID, true, true), nil); err != nil {
 		return err
 	}
 	_, err = a.store.DB.ExecContext(ctx, `INSERT INTO spaces(space,owner,handle,created_at) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET handle=excluded.handle WHERE spaces.space=excluded.space`, expected, viewer.DID, viewer.Handle, time.Now().UTC().Format(time.RFC3339Nano))
