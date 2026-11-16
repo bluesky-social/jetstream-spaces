@@ -37,7 +37,10 @@ describe('getBlock', () => {
     const retries: RetryInfo[] = []
     const fetchImpl = (async (url: URL) => {
       calls++
-      expect(url.searchParams.get('protocolVersion')).toBe('2')
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        segment: 'seg.jss',
+        blockIndex: '4',
+      })
       if (calls === 1) throw new TypeError('fetch failed')
       if (calls === 2) return new Response('busy', { status: 503 })
       return new Response(new Uint8Array([1, 2, 3]))

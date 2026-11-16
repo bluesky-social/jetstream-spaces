@@ -1,7 +1,7 @@
 import { zstdDecompressSync } from 'node:zlib'
 import { XrpcInvalidResponseError, buildAgent, xrpc } from '@atproto/lex-client'
+import getZstdDictionary from '../../lexicons/network/bsky/jetstream/spaces/getZstdDictionary.js'
 import { DictionaryFetchError, MalformedError } from '../errors.js'
-import { getZstdDictionary } from '../xrpc/lexicons.js'
 import {
   type ResolvedRetry,
   abortableDelay,

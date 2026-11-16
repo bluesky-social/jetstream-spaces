@@ -18,8 +18,10 @@ export function spaceTypeOf(space: string | undefined): string | undefined {
 const MAX_CACHED_REFS = 1024
 
 /**
- * The archive has no space filter, so each read keeps the events of one space
- * type: scoped events whose `space` is of that type, and every account event
+ * Archive plans have no space filter (live subscriptions ask the daemon for
+ * one space type with `spaceTypes`, except a bounded replay's live phase), so
+ * each read keeps the events of one space type itself: scoped events whose
+ * `space` is of that type, and every account event
  * (accounts are unscoped and apply to the author in all spaces). Public
  * (unscoped) commits and syncs have no space, so they never match. Kept
  * events carry `space` as a {@link SpaceRef}.

@@ -1,17 +1,23 @@
 import { decode as cborDecode } from '@atproto/lex-cbor'
-import { type TypedLexMap, isLexValue } from '@atproto/lex-data'
+import {
+  type LexValue,
+  type TypedLexMap,
+  isLexValue,
+  isPlainObject,
+  isTypedLexMap,
+} from '@atproto/lex-data'
 import { type JsonValue, jsonToLex } from '@atproto/lex-json'
 import {
   type LexValidationError,
   type RecordSchema,
   type Space,
-  ValidationContext,
 } from '@atproto/lex-schema'
 import { MalformedError } from './errors.js'
 import type {
   EventOf,
   InvalidPutCommit,
   UnvalidatedCommit,
+  ValidPutCommit,
   WireEvent,
 } from './events.js'
 
@@ -35,21 +41,15 @@ export type WireRecord = WireRecordJson | WireRecordCbor
  * A converted event: a put's record is atproto data, validated when its
  * collection has a schema (an invalid one carries its `validationError`).
  */
-export type ConvertedEvent<S extends Space = Space> = EventOf<
-  S,
-  UnvalidatedCommit | InvalidPutCommit<RecordSchema>
+export type ConvertedEvent<
+  TSpace extends Space = Space,
+  TRecordSchema extends RecordSchema = RecordSchema,
+> = EventOf<
+  TSpace,
+  | InvalidPutCommit<TRecordSchema>
+  | ValidPutCommit<TRecordSchema>
+  | UnvalidatedCommit
 >
-
-// O(1) gate for a value that is already a lex value: a prototype check
-// answers "plain object with a $type" without deep-walking the record.
-// Arrays, Uint8Array, and Cid instances all fail it.
-function isTypedLexMapShallow(v: unknown): v is TypedLexMap {
-  if (typeof v !== 'object' || v === null) return false
-  const proto: unknown = Object.getPrototypeOf(v)
-  if (proto !== Object.prototype && proto !== null) return false
-  const t = (v as { $type?: unknown }).$type
-  return typeof t === 'string' && t.length > 0
-}
 
 /**
  * Converts a wire record (either representation) to atproto data. CBOR bytes
@@ -61,23 +61,24 @@ function isTypedLexMapShallow(v: unknown): v is TypedLexMap {
  * a `$type`'d object
  */
 export function parseWireRecord(record: WireRecord): TypedLexMap {
-  let lex: unknown
+  let lex: LexValue
   try {
-    lex =
-      record instanceof Uint8Array
-        ? cborDecode(record)
-        : jsonToLex(record, { strict: true })
-    // lex-cbor decodes values the data model excludes, which strict jsonToLex
-    // rejects (floats; integers past 2^53, as BigInt): checked here.
-    if (record instanceof Uint8Array && !isLexValue(lex)) {
-      throw new TypeError('DAG-CBOR record outside the AT data model')
+    if (record instanceof Uint8Array) {
+      lex = cborDecode(record)
+      // lex-cbor decodes values the data model excludes, which strict jsonToLex
+      // rejects (floats; integers past 2^53, as BigInt): checked here.
+      if (!isLexValue(lex)) {
+        throw new TypeError('DAG-CBOR record outside the AT data model')
+      }
+    } else {
+      lex = jsonToLex(record, { strict: true })
     }
   } catch (err) {
     throw new MalformedError('record is not valid atproto data', {
       cause: err,
     })
   }
-  if (!isTypedLexMapShallow(lex)) {
+  if (!isTypedLexMap(lex)) {
     const got =
       lex === null ? 'null' : Array.isArray(lex) ? 'array' : typeof lex
     throw new MalformedError(`record is not a $type'd object (got ${got})`)
@@ -97,7 +98,7 @@ export function validateRecord(
 ):
   | { success: true; value: TypedLexMap }
   | { success: false; error: LexValidationError } {
-  const key = ValidationContext.validate(rkey, schema.keySchema, {
+  const key = schema.keySchema.safeValidate(rkey, {
     path: ['rkey'],
   })
   if (!key.success) return { success: false, error: key.reason }
@@ -125,21 +126,35 @@ export function toEvent<S extends Space>(
   const { operation, collection, rkey, rev } = wire
   const record = parseWireRecord(wire.record)
   const schema = schemasByNsid.get(collection)
-  const result = schema && validateRecord(schema, rkey, record)
-  const commit = (
+  const result = schema ? validateRecord(schema, rkey, record) : undefined
+  const commit =
     result === undefined
-      ? { operation, collection, rkey, rev, record }
+      ? ({
+          operation,
+          collection,
+          rkey,
+          rev,
+          record,
+          valid: undefined,
+        } as UnvalidatedCommit)
       : result.success
-        ? { operation, collection, rkey, rev, record: result.value }
-        : {
+        ? ({
+            operation,
+            collection,
+            rkey,
+            rev,
+            record: result.value,
+            valid: true,
+          } as ValidPutCommit)
+        : ({
             operation,
             collection,
             rkey,
             rev,
             record,
+            valid: false,
             validationError: result.error,
-          }
-  ) as UnvalidatedCommit | InvalidPutCommit<RecordSchema>
+          } as InvalidPutCommit)
   // cid delegates through a getter so the archive's lazy hash is not forced
   // for every event; live cids are plain strings, free either way.
   Object.defineProperty(commit, 'cid', {

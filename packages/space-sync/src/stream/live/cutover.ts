@@ -179,7 +179,12 @@ export async function* cutoverReplay(
         // A bounded phase filters client-side (see above).
         ...(keep
           ? {}
-          : { collections: ctx.collections, dids: ctx.dids, kinds: ctx.kinds }),
+          : {
+              spaceTypes: [ctx.spaceType],
+              collections: ctx.collections,
+              dids: ctx.dids,
+              kinds: ctx.kinds,
+            }),
         cursor: cutover,
         // With an empty archive (cutover 0) every seq is new.
         dedupFloor: cutover === 0 ? undefined : cutover,

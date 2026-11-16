@@ -43,12 +43,12 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
   Web-standard globals that Node provides (`fetch`, `crypto.subtle`, `crypto.randomUUID`, `TextEncoder`, `AbortSignal`, `DOMException`) are used as such.
 
-- **Build**: one TypeScript project, `tsconfig.build.json` (`types: ["node"]`), writing its `.tsbuildinfo` into `dist` (excluded from the package with `"!dist/*.tsbuildinfo"`). Tests use `tsconfig.tests.json` (`noEmit`).
-- **Strictness** (`tsconfig.base.json`, on top of atproto's base config): `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `allowUnusedLabels: false`, `allowUnreachableCode: false`, `isolatedModules`, `verbatimModuleSyntax`, `erasableSyntaxOnly` (no enums, no parameter properties), `useDefineForClassFields`; `module: Node20`, `moduleResolution: node16`, `target: ES2023`, `composite`, declarations and source maps. Built with TypeScript 6 (`@typescript/typescript6`, `tsc6`).
-- **Dependencies**: `@atproto/lex-cbor`, `lex-client`, `lex-data`, `lex-json`, `lex-schema`, `lex-space`, `space`, `syntax`, `ws-client`, and `ipaddr.js` (IP literal parsing and ranges). Peer: `@atproto/oauth-client >= 0.8.5`.
+- **Build**: `tsconfig.build.json` (`types: ["node"]`) compiles `src` except the generated `src/lexicons`, which is a referenced project of its own, `tsconfig.lexicons.json` (writing `dist/lexicons`). Both write their `.tsbuildinfo` into `dist` (excluded from the package with `"!dist/*.tsbuildinfo"`). Tests use `tsconfig.tests.json` (`noEmit`), which references the lexicons project too.
+- **Strictness** (`tsconfig.base.json`, on top of atproto's base config; the generated `src/lexicons` alone is compiled without `exactOptionalPropertyTypes`, see **XRPC over HTTP**): `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `allowUnusedLabels: false`, `allowUnreachableCode: false`, `isolatedModules`, `verbatimModuleSyntax`, `erasableSyntaxOnly` (no enums, no parameter properties), `useDefineForClassFields`; `module: Node20`, `moduleResolution: node16`, `target: ES2023`, `composite`, declarations and source maps. Built with TypeScript 6 (`@typescript/typescript6`, `tsc6`).
+- **Dependencies**: `@atproto/lex-cbor`, `lex-client`, `lex-data`, `lex-json`, `lex-schema`, `lex-space`, `space`, `syntax`, `ws-client`, and `ipaddr.js` (IP literal parsing and ranges). Peer: `@atproto/oauth-client >= 0.8.5`. Dev: `@atproto/lex`, for code generation only.
 - **atproto tooling**: atproto data and requests go through the `@atproto/lex-*` packages, never hand-rolled code:
-  - **XRPC over HTTP** is made with `xrpc()` from `@atproto/lex-client`, on an agent built from the service URL and the caller's `fetch` (`AgentConfig.fetch`), with the daemon's methods described as `@atproto/lex-schema` definitions of its lexicon documents (`jetstream/lexicons/network/bsky/jetstream/spaces/*.json`). They are written by hand with lex-schema's builders: the `@atproto/lex` generator's output does not compile under this package's `exactOptionalPropertyTypes` (follow-up). This covers `planSnapshot`, `getBlock` and `getZstdDictionary`, and `com.atproto.space.getDelegationToken` through `@atproto/lex-space`'s `delegationTokenProviderFor`. Responses from the trusted daemon are not validated (`validateResponse: false`). Failures are lex-client's `XrpcFailure`s (`XrpcResponseError`, `XrpcFetchError`, `XrpcInvalidResponseError`), and their `shouldRetry()` decides what is retried.
-  - **One exception**, `getSegment`: `xrpc()` buffers binary responses whole (`lex-client` `response.ts:327-349`), while segments are 256 MiB by default (`jetstream/internal/ingest/config.go:31`) and a broken download resumes with `Range` (§2.4, §5.3). It is fetched with the agent's `fetch` and streamed. **NOTE**: switch it to `xrpc()` if and when `xrpc()` supports streaming responses.
+  - **XRPC over HTTP** is made with `xrpc()` from `@atproto/lex-client`, on an agent built from the service URL and the caller's `fetch` (`AgentConfig.fetch`), with the daemon's methods described by lex-schema definitions **generated** with `@atproto/lex` from the repository's lexicon documents, as atproto's packages do: a `lexicons.json` manifest (checked in) lists the methods and resolves them from `lexicons/network/bsky/jetstream/spaces/*.json` and, for the public definitions they reference, `jetstream/lexicons/` (directory resolvers, locked by CID); `lex install` symlinks the documents into the package's `lexicons/` and `lex build --clear --indexFile --lib @atproto/lex-schema` writes `src/lexicons/`, both git-ignored. The build runs `lex install --ci` then `lex build` first (`prebuild`), failing when a document drifted from the manifest. The generator types an optional property as `p?: T` while `l.optional()` infers `T | undefined`, which `exactOptionalPropertyTypes` rejects, so `src/lexicons` is its own TypeScript project with that flag off; hand-written code sees it through its declarations. This covers `planSnapshot`, `getBlock` and `getZstdDictionary`, and `com.atproto.space.getDelegationToken` through `@atproto/lex-space`'s `delegationTokenProviderFor`. Responses from the trusted daemon are not validated (`validateResponse: false`). Failures are lex-client's `XrpcFailure`s (`XrpcResponseError`, `XrpcFetchError`, `XrpcInvalidResponseError`), and their `shouldRetry()` decides what is retried.
+  - **One exception**, `getSegment`: `xrpc()` buffers binary responses whole (`@atproto/lex-rpc` `response.ts:309-365`, re-exported by lex-client), while segments are 256 MiB by default (`jetstream/internal/ingest/config.go:31`) and a broken download resumes with `Range` (§2.4, §5.3). It is fetched with the agent's `fetch` and streamed; its URL (`nsid`, `parameters.toURLSearchParams`) comes from the generated `getSegment` schema, and its failures are reported as lex-client's (`XrpcFetchError`, `XrpcResponse.fromFetchResponse`). **NOTE**: switch it to `xrpc()` if and when `xrpc()` supports streaming responses.
   - **Data**: `@atproto/lex-json` (`jsonToLex`) and `@atproto/lex-cbor` (`decode`) convert records; `@atproto/lex-data` provides `Cid`s, CID construction and base64; `@atproto/lex-schema` defines and validates spaces and records; `@atproto/syntax` parses identifiers (`SpaceRef`, DIDs, NSIDs).
   - **WebSockets** (the control connection and the live stream) use `@atproto/ws-client`.
 - **API surface**: the public APIs below (Part 1, and Part 2 section 11) are the minimum an implementation offers, not a limit. It may add public or static methods and export more types where that keeps the code simple: e.g. the runner's batch streams as stream methods, or a static method that starts a controller over a substitute provider. Code shared across classes goes through such methods, not through module-level hooks into private members (a `static {}` block assigning to a module variable), and generators are not private methods (`async *#name`).
@@ -345,7 +345,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 Conventions:
 
-- **Server references** are `path:line` in `bluesky-social/space-sync` at commit `bf060b0`, relative to the repository root. Older trees carry the same engine under `third_party/jetstream/` (module `github.com/bluesky-social/jetstream`, wired by a `replace` in `go.mod`); it is wire-identical for everything below.
+- **Server references** are `path:line` in `bluesky-social/space-sync` at commit `ccdfebd`, relative to the repository root. The client needs a daemon at least that recent: before `5a0a127` the Spaces endpoints required `protocolVersion=2`, which the client no longer sends, and before `1c303a7` `subscribeEvents` did not accept `spaceTypes`.
 - Section numbers in this part ("section 4.4", "§9") refer to this part.
 - **Dependency references** name `@atproto/*` packages (the versions this package links).
 - "The client" means this package. MUST/MUST NOT are requirements on a rebuild.
@@ -360,7 +360,7 @@ SpaceSyncStream ──live()──────► subscribeEvents (WebSocket)   
                 ──runner(indexer)──► SpaceSyncRunner ──► SpaceSyncIndexer handlers + CursorStore
 ```
 
-Every read takes a **space type** (a lex-schema `Space`, or the lexicon namespace exporting it as `main`). The daemon serves all managed spaces of all types and has no space filter, so the client keeps the events of the requested type and drops the rest (section 4.4).
+Every read takes a **space type** (a lex-schema `Space`, or the lexicon namespace exporting it as `main`). Live subscriptions ask the daemon for that type (`spaceTypes`), but archive plans have no space filter and a bounded replay's live phase subscribes unfiltered, so the client also keeps the events of the requested type and drops the rest (section 4.4).
 
 Internally every read is a stream of **batches**, `{ events, lastCursor }`. `events` are the events kept for the consumer, in ascending seq order. `lastCursor` is the highest seq the source has passed, including events it dropped, so the cursor watermark can move past them (section 10.2). Live reads yield one batch per received event (possibly empty); archive reads yield one batch per segment block.
 
@@ -368,19 +368,19 @@ Internally every read is a stream of **batches**, `{ events, lastCursor }`. `eve
 
 #### 2.1 Endpoints
 
-The daemon serves these on its private listener, unauthenticated (`jetstream/internal/jetstreamd/runtime.go:300-322`; paths `jetstream/internal/endpoint/endpoint.go:25-26,56-62`). The Spaces runtime requires protocol 2 and writes segment format 2 (`jetstream/archive/archive.go:182`).
+The daemon serves these on its private listener, unauthenticated (`jetstream/internal/jetstreamd/runtime.go:300-322`; paths `jetstream/internal/endpoint/endpoint.go:25-26,56-62`). The `network.bsky.jetstream.spaces` namespace selects the Spaces API: there is no protocol version to send, and the daemon rejects `protocolVersion` like any other unknown parameter or body field. The runtime writes segment format 2 (`jetstream/archive/archive.go:182`).
 
-| Use           | Method                    | Path                                                    | `protocolVersion`                                                                                                                     |
-| ------------- | ------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Live stream   | `GET` (WebSocket upgrade) | `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`   | query `protocolVersion=2`                                                                                                             |
-| Archive plan  | `POST` (JSON body)        | `/xrpc/network.bsky.jetstream.spaces.planSnapshot`      | body field `"protocolVersion": 2`; **no query parameters allowed** (`jetstream/internal/xrpcapi/protocol.go:78-80`)                   |
-| Whole segment | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getSegment`        | query `protocolVersion=2`                                                                                                             |
-| One block     | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getBlock`          | query `protocolVersion=2`                                                                                                             |
-| Dictionary    | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getZstdDictionary` | **none**: the query contract is unversioned and only accepts `id` (`jetstream/internal/xrpcapi/server.go:94-95`, `protocol.go:57-76`) |
+| Use           | Method                    | Path                                                    | Parameters                                                                                           |
+| ------------- | ------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Live stream   | `GET` (WebSocket upgrade) | `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`   | query filters, cursor, dictionary (section 2.2)                                                      |
+| Archive plan  | `POST` (JSON body)        | `/xrpc/network.bsky.jetstream.spaces.planSnapshot`      | body (section 2.3); **no query parameters allowed** (`jetstream/internal/xrpcapi/protocol.go:48-50`) |
+| Whole segment | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getSegment`        | query `name`                                                                                         |
+| One block     | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getBlock`          | query `segment`, `blockIndex`                                                                        |
+| Dictionary    | `GET`                     | `/xrpc/network.bsky.jetstream.spaces.getZstdDictionary` | query `id` only (`jetstream/internal/xrpcapi/server.go:86-87`)                                       |
 
-Not used: `listSegments` and `getStatus`. Paths are resolved against the service origin: `new URL('/xrpc/<nsid>', service)` replaces any path in `service`. The client sends no `Authorization` and no `Origin` header. The private aggregate keeps the WebSocket library's same-host Origin check (`jetstream/internal/subscribe/handler.go:429-433`).
+Not used: `listSegments` and `getStatus`. Paths are resolved against the service origin: `new URL('/xrpc/<nsid>', service)` replaces any path in `service`. The client sends no `Authorization` and no `Origin` header. The private aggregate keeps the WebSocket library's same-host Origin check (`jetstream/internal/subscribe/handler.go:408-412`).
 
-For `getSegment`, `getBlock` and `planSnapshot`, each query parameter must appear exactly once and be non-empty, and unknown parameters are rejected with 400 `InvalidRequest` (`jetstream/internal/xrpcapi/protocol.go:34-55`, `server.go:78-88`). `subscribeEvents` rejects unknown parameters, and repeats of `cursor`, `maxMessageSizeBytes`, `zstdDictionary` or `protocolVersion`, with 400 (`jetstream/internal/subscribe/filterv2.go:151-171`).
+For `getSegment`, `getBlock` and `planSnapshot`, each query parameter must appear exactly once and be non-empty, and unknown parameters are rejected with 400 `InvalidRequest` (`jetstream/internal/xrpcapi/protocol.go:16-37`, `server.go:70-80`). `subscribeEvents` rejects unknown parameters, and repeats of `cursor`, `maxMessageSizeBytes` or `zstdDictionary`, with 400 (`jetstream/internal/subscribe/filterv2.go:168-192`). Its `spaceTypes` parameter (Spaces endpoint only) is repeatable, up to 100 exact NSIDs (`filterv2.go:182-185,258-260`).
 
 #### 2.2 `subscribeEvents`
 
@@ -388,55 +388,56 @@ For `getSegment`, `getBlock` and `planSnapshot`, each query parameter must appea
 
 ```
 ws(s)://<service host>/xrpc/network.bsky.jetstream.spaces.subscribeEvents
-  ?protocolVersion=2
-  [&cursor=<decimal seq>]
+  [?cursor=<decimal seq>]  (the first parameter present takes `?`, the rest `&`)
   [&kinds=<k>]*        (one parameter per value, in the caller's order)
   [&dids=<did>]*
   [&collections=<nsid>]*
+  [&spaceTypes=<space type NSID>]  (once, the read's space type; not in a bounded replay's live phase)
   [&zstdDictionary=<id>]  (compression on, the default)
 ```
 
 - The scheme is `http:`→`ws:` and `https:`→`wss:`, and the URL is built on the service **origin**.
-- With compression (the default) the client sends `zstdDictionary=<id>` with the dictionary it just fetched, and every frame is binary (see **Compression** below). With `compress: false` it omits it, and every frame is text (`handler.go:226-249`).
-- It never sends `maxMessageSizeBytes` (the server default 0 means no limit, `spaces/subscribeEvents.json`), and never sends a subprotocol. Negotiating one is optional; the framing is identical either way (`handler.go:423`).
+- `spaceTypes` makes the daemon deliver only events of spaces of that type, plus unscoped account (and identity) events (`jetstream/internal/subscribe/filterv2.go:126-128`, `jetstream/internal/spacefilter/filter.go:42-55`). Events of other types therefore never reach the client, so the cursor does not advance past them.
+- With compression (the default) the client sends `zstdDictionary=<id>` with the dictionary it just fetched, and every frame is binary (see **Compression** below). With `compress: false` it omits it, and every frame is text (`handler.go:201-224`).
+- It never sends `maxMessageSizeBytes` (the server default 0 means no limit, `spaces/subscribeEvents.json`), and never sends a subprotocol. Negotiating one is optional; the framing is identical either way (`handler.go:394-403`).
 
 **Cursor semantics.**
 
 - `cursor=N` is **inclusive**: the server sends events with `seq >= N`.
-- With no cursor the server starts at its tip: the next seq to be allocated, fixed before the upgrade completes (`handler.go:436-437`; `Tail.Tip` returns the read log's next seq, `tail.go:180-194`, `jetstream/internal/ingest/readlog.go:94,116`).
+- With no cursor the server starts at its tip: the next seq to be allocated, fixed before the upgrade completes (`handler.go:415-416`; `Tail.Tip` returns the read log's next seq, `jetstream/internal/subscribe/tail.go:180-194`, `jetstream/internal/ingest/readlog.go:94,116`).
 - A cursor at or past the next seq is also served from the tip (`cursor.go:165-167`).
 - Cursor `0` starts at seq 1 (`cursor.go:177-180`).
 - A cursor inside a registered seq gap is moved up to the gap's end (`cursor.go:181-185,207-211`).
 - Values `>= 1e15` are read as unix-microsecond timestamps (`jetstream/internal/seqspace/seqspace.go:14`; `cursor.go:217-269`). **The client never sends them**: a cursor outside `[0, 1e15)` throws `RangeError` (section 4.2).
 - On the same data directory the server never starts below the requested seq cursor. Client-visible seqs are leased before publication, and an unclean restart registers the leased range as a gap and resumes past it (`jetstream/internal/ingest/doc.go:17-33`). This is what makes `ArchiveChangedError` sound (section 7).
 
-**Errors before the upgrade.** These come as an HTTP status with a JSON body `{"error": name, "message": msg}` (`handler.go:135-145`). The body is not readable through the WebSocket client, which exposes only the status (`HandshakeRejectedError.status`, `@atproto/ws-client`).
+**Errors before the upgrade.** These come as an HTTP status with a JSON body `{"error": name, "message": msg}` (`handler.go:130-140`). The body is not readable through the WebSocket client, which exposes only the status (`HandshakeRejectedError.status`, `@atproto/ws-client`).
 
 | Status | Name                    | When                                                                                                                                                              | Client handling                                                                                                                       |
 | ------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `InvalidRequest`        | bad parameters (`handler.go:191-202,265`, `filterv2.go`)                                                                                                          | `live()`: fatal (the iterator rejects with `HandshakeRejectedError`). `replay()` live phase: treated as `CursorTooOld` (section 6.3). |
-| 400    | `CursorTooOld`          | seq cursor below the retention floor; the Spaces runtime keeps 36h of lookback (`cursor.go:197-198`, `handler.go:365`, `archive.go:186`)                          | same as above                                                                                                                         |
-| 400    | `UnknownZstdDictionary` | the dictionary ID is not the daemon's current one (`handler.go:244`); only possible if the daemon changed dictionaries between the client's fetch and its upgrade | as `InvalidRequest`; the next dial (in `replay()`) refetches the dictionary                                                           |
-| 503    | `ServiceUnavailable`    | bootstrap, readiness gate, warming manifest/writer, cursor resolution failure (`handler.go:280,283-288,327,358`)                                                  | retried with backoff                                                                                                                  |
+| 400    | `InvalidRequest`        | bad parameters (`handler.go:203-214,244`, `filterv2.go`)                                                                                                          | `live()`: fatal (the iterator rejects with `HandshakeRejectedError`). `replay()` live phase: treated as `CursorTooOld` (section 6.3). |
+| 400    | `CursorTooOld`          | seq cursor below the retention floor; the Spaces runtime keeps 36h of lookback (`cursor.go:197-198`, `handler.go:344`, `archive.go:186`)                          | same as above                                                                                                                         |
+| 400    | `UnknownZstdDictionary` | the dictionary ID is not the daemon's current one (`handler.go:219`); only possible if the daemon changed dictionaries between the client's fetch and its upgrade | as `InvalidRequest`; the next dial (in `replay()`) refetches the dictionary                                                           |
+| 503    | `ServiceUnavailable`    | bootstrap, readiness gate, warming manifest/writer, cursor resolution failure (`handler.go:259,262-267,306,337`)                                                  | retried with backoff                                                                                                                  |
 
 **Compression** (on by default; `compress: false` disables it). Before **each** dial, the client fetches the daemon's current dictionary with `xrpc()` (`network.bsky.jetstream.spaces.getZstdDictionary`, a `GET` without parameters), so a dictionary changed by a daemon upgrade is picked up on the next reconnect:
 
-- The response is a raw zstd structured dictionary (RFC 8878 §5), `application/octet-stream`, with `ETag: "zstd-dict-<id>"`, `X-Zstd-Dictionary-Id: <id>` and `Cache-Control: public, max-age=31536000, immutable`; it supports conditional GETs (`getzstddictionary.go:44-62`). The client keeps the last dictionary it fetched (bytes, ID, ETag) on the `SpaceSyncStream` and sends `If-None-Match: <etag>` in the request `headers` on every attempt, retries included, so a retry picks up a new dictionary whenever the daemon has one; a `304`, which `xrpc()` reports as an `XrpcInvalidResponseError` whose `response.status` is 304 (`lex-client` `response.ts:217-226`), reuses it.
+- The response is a raw zstd structured dictionary (RFC 8878 §5), `application/octet-stream`, with `ETag: "zstd-dict-<id>"`, `X-Zstd-Dictionary-Id: <id>` and `Cache-Control: public, max-age=31536000, immutable`; it supports conditional GETs (`jetstream/internal/xrpcapi/getzstddictionary.go:44-62`). The client keeps the last dictionary it fetched (bytes, ID, ETag) on the `SpaceSyncStream` and sends `If-None-Match: <etag>` in the request `headers` on every attempt, retries included, so a retry picks up a new dictionary whenever the daemon has one; a `304`, which `xrpc()` reports as an `XrpcInvalidResponseError` whose `response.status` is 304 (`@atproto/lex-rpc` `response.ts:217-226`), reuses it.
 - The dictionary ID is read from the dictionary itself: bytes 0-3 are the magic `0xEC30A437` (little-endian), bytes 4-7 the ID as a little-endian u32. Missing magic → `MalformedError`.
 - A transient failure (one whose `shouldRetry()` is true: a network failure, or a retryable status: 408, 425, 429, 500, 502, 503, 504, 522, 524) is retried in place with the stream's `retry` policy (§5.3 defaults; `onRetry` gets `target: { kind: 'dictionary' }`), honoring `Retry-After`. It has to be: the fetch runs inside the URL function `@atproto/ws-client` awaits before each dial, and an error thrown there ends the stream instead of going through `shouldReconnect` (`ws-client` `websocket.ts:182`). A permanent failure, or exhausting `maxAttempts`, fails the read with `DictionaryFetchError { status? }`.
 - A compressed read runs the WebSocket in binary mode, an uncompressed one (`compress: false`) in text mode: `@atproto/ws-client` fails a connection on a frame of the other kind (`DataModeError`).
-- The upgrade then carries `zstdDictionary=<id>`. Every frame on the connection (message, info and error alike) is one binary zstd frame of the same JSON, compressed with that dictionary (`handler.go:550-563,750-769`; `compress.go:113`). Deflate is never negotiated (`handler.go:405-412`).
+- The upgrade then carries `zstdDictionary=<id>`. Every frame on the connection (message, info and error alike) is one binary zstd frame of the same JSON, compressed with that dictionary (`handler.go:529-542,729-748`; `jetstream/internal/subscribe/compress.go:113`). Deflate is never negotiated (`handler.go:384-391`).
 - A frame is decompressed with `zstdDecompressSync(frame, { dictionary, maxOutputLength: MAX_DECODED_BLOCK_BYTES })`, trying the most recently fetched dictionary first, then the earlier ones fetched by the same read (a frame buffered from the previous connection can still name the previous dictionary). A frame no dictionary decodes is a `MalformedError`.
 
 **Framing** (`xrpc.v1.json`, `jetstream/internal/subscribe/encoder.go:56-61,72-135,170-196`). Each frame (text, or decompressed binary) is one JSON object:
 
 - message: `{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#<kind>", ...}}`. Payload `$type`s keep the public NSID, without `.spaces` (`spaces/subscribeEvents.json:74-80`).
-- error: `{"$type":"error","error":"<Name>","message":"<text>"}`. The server closes right after sending one: `ConsumerTooSlow` (`handler.go:793`) or `InternalError` (`handler.go:686,690,703`).
-- info: a message whose payload `$type` is `#info`, `{"name","message?"}`, carrying no seq. It is only sent for clamped timestamp cursors (`handler.go:532-545`).
+- error: `{"$type":"error","error":"<Name>","message":"<text>"}`. The server closes right after sending one: `ConsumerTooSlow` (`handler.go:772`) or `InternalError` (`handler.go:665,669,682`).
+- info: a message whose payload `$type` is `#info`, `{"name","message?"}`, carrying no seq. It is only sent for clamped timestamp cursors (`handler.go:511-524`).
 
-The server pings every 30s (`handler.go:31`), answers client pings, and closes the connection on any client data frame (`handler.go:505-511`).
+The server pings every 30s (`handler.go:32`), answers client pings, and closes the connection on any client data frame (`handler.go:484-490`).
 
-**Payloads as received** (lexicon `jetstream/lexicons/network/bsky/jetstream/subscribeEvents.json:70-190`; encoder `encoder.go:72-135`). `time` is RFC 3339 UTC with exactly six fractional digits (`encoder.go:50`), rendered from the event's display time.
+**Payloads as received** (lexicon `jetstream/lexicons/network/bsky/jetstream/subscribeEvents.json:69-188`; encoder `encoder.go:72-135`). `time` is RFC 3339 UTC with exactly six fractional digits (`encoder.go:50`), rendered from the event's display time.
 
 | `$type` fragment | Fields                                                                    | Notes                                                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -455,29 +456,28 @@ Known causes are listed below. Others MUST be accepted.
 | `repoRemoved`   | `authorityInventoryWithdrawn` | `spacesync/receiver.go:605`, `worker.go:680` |
 | `spaceDeleted`  | `authenticatedAuthority`      | `spacesync/receiver.go:460`                  |
 
-**Server-side filtering**, which the client relies on (`filterv2.go:103-132,151-240`):
+**Server-side filtering**, which the client relies on (`filterv2.go:108-140,168-255`):
 
 - `kinds` is the set of message kinds to send; omitted means all.
 - `dids` filters by `did`, except that a `scope` event with no `did` (`spaceDeleted`) always passes.
 - `collections` applies to commits with a non-empty collection only.
 - Combining `collections` with a `kinds` list that excludes `commit` is a 400.
-- Limits: at most 5 kinds, 10 000 dids and 100 collections (`filter.go:26-29`, `filterv2.go:187,200`).
+- Limits: at most 5 kinds, 10 000 dids and 100 collections (`jetstream/internal/subscribe/filter.go:26-29`, `filterv2.go:202,215`).
 - Server-side visibility hides scoped events of `deactivated` authors; unscoped events (accounts) are always delivered (`jetstream/internal/jetstreamd/visibility.go:48-55`).
 
 #### 2.3 `planSnapshot`
 
-Request: `xrpc(agent, planSnapshot, { body, validateResponse: false })` (`POST`, `content-type: application/json`). The body is a JSON object with only these fields (`spaces/planSnapshot.json:8-65`; unknown fields → 400, `protocol.go:105-131`):
+Request: `xrpc(agent, planSnapshot, { body, validateResponse: false })` (`POST`, `content-type: application/json`). The body is a JSON object with only these fields (`spaces/planSnapshot.json:8-57`; unknown fields → 400, `protocol.go:74-91`). It carries no `$type`: the daemon accepts one only for the public `network.bsky.jetstream.planSnapshot`, and rejects `null` filter values:
 
 | Field             | Sent when                                         |
 | ----------------- | ------------------------------------------------- |
-| `protocolVersion` | always, value `2`                                 |
 | `kinds`           | non-empty list                                    |
 | `dids`            | non-empty list                                    |
 | `collections`     | non-empty list                                    |
 | `afterSeq`        | non-zero (exclusive lower bound; omitted means 0) |
 | `beforeSeq`       | defined (inclusive upper bound)                   |
 
-Response (`jetstream/lexicons/network/bsky/jetstream/spaces/planSnapshot.json:67-95`; the segment and block-range definitions it references are in `jetstream/lexicons/network/bsky/jetstream/planSnapshot.json:70-104`):
+Response (`lexicons/network/bsky/jetstream/spaces/planSnapshot.json:58-92`; the segment and block-range definitions it references are in `jetstream/lexicons/network/bsky/jetstream/planSnapshot.json:69-98`):
 
 ```
 { plannedThroughSeq: int, sealedTipSeq: int, stats: {...},
@@ -491,8 +491,8 @@ Server behavior relied on:
 - `sealedTipSeq` is the highest `maxSeq` across sealed segments, capped by `beforeSeq` (`jetstream/internal/manifest/plan.go:154-172`).
 - `plannedThroughSeq` equals `sealedTipSeq` unless the page was truncated, in which case it is the `maxSeq` of the last admitted unit (`plan.go:175,184-265`). A page always admits at least one unit (`plan.go:187-195`).
 - Only segments whose seq range overlaps `(afterSeq, beforeSeq]` are planned (`plan.go:271-282`). The plan is one-sided: a planned block can contain rows outside the window and rows that don't match the filters.
-- `beforeSeq <= afterSeq` is a 400 (`jetstream/internal/xrpcapi/plansnapshot.go:158`).
-- `collections` combined with a `kinds` list lacking `commit` is a 400 (`plansnapshot.go:139`).
+- `beforeSeq <= afterSeq` is a 400 (`jetstream/internal/xrpcapi/plansnapshot.go:153`).
+- `collections` combined with a `kinds` list lacking `commit` is a 400 (`plansnapshot.go:134`).
 - At most 5 kinds (`plansnapshot.go:23`).
 - The Spaces runtime plans a whole segment when at least 80% of its blocks match (`archive.go:191`).
 - Errors are XRPC JSON `{error, message}` with a non-2xx status.
@@ -503,14 +503,14 @@ The response is trusted: the client does not validate it against the schema.
 
 |              | Query                                                  | Success                                                           |
 | ------------ | ------------------------------------------------------ | ----------------------------------------------------------------- |
-| `getSegment` | `name`, `protocolVersion=2`                            | 200 with the whole sealed `.jss` file                             |
-| `getBlock`   | `segment`, `blockIndex` (decimal), `protocolVersion=2` | 200 with exactly one stored zstd frame, without its length prefix |
+| `getSegment` | `name`                                                 | 200 with the whole sealed `.jss` file                             |
+| `getBlock`   | `segment`, `blockIndex` (decimal)                      | 200 with exactly one stored zstd frame, without its length prefix |
 
 `getBlock` is called with `xrpc()`; its `application/octet-stream` output arrives buffered as a `Uint8Array`. `getSegment` is fetched with the agent's `fetch` and streamed (the exception in [Package](#package)). **NOTE**: switch `getSegment` to `xrpc()` if and when it supports streaming responses.
 
-`getSegment` errors: 404 `SegmentNotFound`. `getBlock` errors: 404 `SegmentNotFound` / `BlockNotFound` (`getsegment.go:44`, `getblock.go:83,124`).
+`getSegment` errors: 404 `SegmentNotFound`. `getBlock` errors: 404 `SegmentNotFound` / `BlockNotFound` (`jetstream/internal/xrpcapi/getsegment.go:45`, `jetstream/internal/xrpcapi/getblock.go:84,125`).
 
-Both are served through `http.ServeContent`, so `Range`/`If-Range` work (`getsegment.go:96`, `getblock.go:166`). `ETag` is the quoted 16-hex segment checksum for a segment (`getsegment.go:86`) and `"<checksum>:<blockIndex>"` for a block (`getblock.go:153`). Both send `Jetstream-Format-Version` (`getsegment.go:83`, `getblock.go:115`) and `Jetstream-Protocol-Version` (`protocol.go:72`).
+Both are served through `http.ServeContent`, so `Range`/`If-Range` work (`getsegment.go:97`, `getblock.go:167`). `ETag` is the quoted 16-hex segment checksum for a segment (`getsegment.go:87`) and `"<checksum>:<blockIndex>"` for a block (`getblock.go:154`). Both send `Jetstream-Format-Version` (`getsegment.go:84`, `getblock.go:116`).
 
 **Headers the client reads:**
 
@@ -518,7 +518,7 @@ Both are served through `http.ServeContent`, so `Range`/`If-Range` work (`getseg
 - `Content-Range` from a 206 resume.
 - `Retry-After` on retryable failures.
 
-The protocol and format version headers are **not** checked: the daemon is trusted, and blocks identify their own format (section 5.4).
+The format version header is **not** checked: the daemon is trusted, and blocks identify their own format (section 5.4).
 
 #### 2.5 Record representations and CIDs
 
@@ -704,7 +704,7 @@ State: `lastSeq = dedupFloor` (the highest delivered seq, which is both the dedu
 ```
 requested = lastSeq ?? cursor          // undefined → no cursor param (the tip)
 dict = compress ? await fetchDictionary() : undefined   // section 2.2, Compression
-return url(protocolVersion=2, cursor=requested?, kinds*, dids*, collections*,
+return url(cursor=requested?, kinds*, dids*, collections*, spaceTypes*,
            zstdDictionary=dict?.id)
 ```
 
@@ -769,14 +769,14 @@ Archive rows are pre-filtered by the same rule during decoding (section 5.6), so
 
 | Filter        | Sent to the server                                            | Applied by the client                      | Validation (errors)                                                                                                                                                                                                                                                                                                     |
 | ------------- | ------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| space type    | never (no server parameter)                                   | always (4.4)                               | —                                                                                                                                                                                                                                                                                                                       |
+| space type    | live: yes (`spaceTypes`). planSnapshot, bounded live: no      | always (4.4)                               | —                                                                                                                                                                                                                                                                                                                       |
 | `collections` | live: yes. planSnapshot: yes. bounded replay's live phase: no | archive rows: yes. bounded live phase: yes | each entry must name a collection the space type declares; a namespace wildcard `ns.*` is rejected, since it names no record type → `TypeError('space-sync: <nsid> is not a collection of <space>')`, thrown synchronously by `live()`/`snapshot()`/`replay()`. Duplicates are collapsed. More than 100 → `RangeError`. |
 | `kinds`       | live: yes. planSnapshot: yes. bounded live phase: no          | archive and bounded live phase: yes        | more than 5 → `RangeError`. With `collections` non-empty and `kinds` non-empty but lacking `'commit'` → `TypeError('collections filter can never apply: kinds excludes 'commit' ...')`. Values outside `Kind` are a type error.                                                                                         |
 | `dids`        | same as `kinds`                                               | same as `kinds`                            | more than 10 000 → `RangeError`                                                                                                                                                                                                                                                                                         |
 
 The limit and conflict checks run at the first pull of the live source, and again before each `planSnapshot`. The rules mirror the server's 400s, so a bad filter fails locally instead of being misread as `CursorTooOld` inside a replay. The client caps `kinds` at 5, as the server does, although the client's `Kind` has only 4 values.
 
-Client-side filter semantics, identical to the server's (`filterv2.go:103-132`):
+Client-side filter semantics, identical to the server's (`filterv2.go:108-140`):
 
 - `kinds` matches the event kind.
 - `dids` matches `did`, except a `scope` without an author always passes.
@@ -970,7 +970,7 @@ Row fields as stored (`jetstream/segment/event.go`; producers in `spacesync/`):
 - Commits carry `space, did, collection, rkey, rev`, plus the payload (the DAG-CBOR record) unless the row is a delete. A delete has no payload.
 - Sync carries `space, did, rev` and a CBOR payload `{did, rev, seq: 0, time}` (`spacesync/repo.go:235-240`).
 - AccountStatus carries `did` and a CBOR payload `{did, active, status?, seq?, time?}`, with `space = ""` (`spacesync/account.go:423`, `account_recovery.go:228-242`).
-- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `spacesync/manager.go:1004-1028`, `receiver.go:460-465`).
+- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `spacesync/manager.go:1007-1031`, `receiver.go:460-465`).
 
 #### 5.5 Row to event
 
@@ -1048,7 +1048,7 @@ loop:
   try:
     for ev of liveSource(cursor = cutover,
                          dedupFloor = cutover == 0 ? undefined : cutover,
-                         server filters = keep ? none : { collections, dids, kinds }):
+                         server filters = keep ? none : { spaceTypes, collections, dids, kinds }):
       lastDelivered = ev.seq
       if beforeSeq !== undefined && ev.seq > beforeSeq: return
       yield { events: (!keep || keep(ev)) ? [ev] : [], lastCursor: ev.seq }
@@ -1397,7 +1397,7 @@ All fatal errors reject the iterator, or the runner, after everything already yi
 - **planSnapshot is not retried**: one transient planSnapshot failure ends the read.
 - **First connection gap.** A `live()` read without a cursor that reconnects before receiving any event resubscribes at the tip, so events written in between are missed. Durable consumers use `replay()` with a cursor.
 - **Experimental zstd API.** Archive reads and compressed live frames rely on `zlib.zstdDecompressSync` (dictionaries since Node 22.19.0 and 24.6.0), which Node still marks experimental.
-- **No checksums.** The daemon is trusted: segment checksums, protocol and format headers, and plan structure are not verified beyond what decoding requires.
+- **No checksums.** The daemon is trusted: segment checksums, format headers, and plan structure are not verified beyond what decoding requires.
 
 ### 14. Acceptance tests
 
@@ -1415,7 +1415,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 #### 14.2 Live reads (§2.2, §4)
 
-- **S1** The URL is `ws(s)://<service origin>/xrpc/network.bsky.jetstream.spaces.subscribeEvents` with `protocolVersion=2` and one parameter per `collections`, `dids` and `kinds` value; without a cursor there is no `cursor` parameter.
+- **S1** The URL is `ws(s)://<service origin>/xrpc/network.bsky.jetstream.spaces.subscribeEvents` with one parameter per `collections`, `dids` and `kinds` value, and one `spaceTypes` parameter, the read's space type (none in a bounded replay's live phase, which subscribes unfiltered); without a cursor there is no `cursor` parameter. No request, live or archive, carries `protocolVersion`.
 - **S2** Each reconnect sends the highest delivered seq as the (inclusive) cursor, and the overlap is dropped: sessions yielding seqs 1-2, then 2-3, then 3 deliver `[1, 2, 3]` with cursors `[none, 2, 3]`.
 - **S3** A stored cursor is sent as is, and the event at that seq is not delivered again.
 - **S4** Events of another space type, and commits without a space, are dropped; scope events of another type are dropped; same-type sync and scope events and every account event pass. `space` is a `SpaceRef` whose `spaceType` narrows to the space type, and a `repoRemoved` scope narrows to one with `did`.
@@ -1451,7 +1451,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 #### 14.5 Snapshots and downloads (§2.3, §2.4, §5)
 
-- **S28** Plans are requested by `POST` with a JSON body (`protocolVersion: 2` plus the non-empty filters) and no query string; later pages send `afterSeq` = the previous `plannedThroughSeq` and `beforeSeq` = the pinned sealed tip. `getBlock` queries are exactly `segment`, `blockIndex` and `protocolVersion=2`.
+- **S28** Plans are requested by `POST` with a JSON body (the non-empty filters only) and no query string; later pages send `afterSeq` = the previous `plannedThroughSeq` and `beforeSeq` = the pinned sealed tip. `getBlock` queries are exactly `segment` and `blockIndex`.
 - **S29** The archive is filtered on the client by space type, `dids`, `kinds` and `collections` (a planned block can contain rows outside the filters).
 - **S30** A plan entry in `segment` mode is read with `getSegment`.
 - **S31** A snapshot resumes after the stored cursor, pruning rows of a block straddling it; `afterSeq` wins over the cursor; `beforeSeq` bounds the read; an empty window (`beforeSeq <= afterSeq`) makes no request.
@@ -1529,11 +1529,10 @@ The code imports Node built-ins directly where it needs them (see [Package](#pac
 
 ## Follow-ups
 
-- **`spaceTypes` subscription filter**: adopt the server-side space-type filter of draft PR #13 once merged (a repeatable `spaceTypes` parameter on `subscribeEvents`; archive downloads stay shared across types and are filtered on the client).
 - **Exact replaced-archive detection**: store `getStatus.archiveId` next to the cursor and check it on every (re)connect, as the app guide §11 recommends.
 - **Consent identifier**: a documented consent identifier on `OAuthSession` (`@atproto/oauth-client`), replacing the read of `session.server.dpopKey.bareJwk`.
 - **Refused upgrade bodies**: `@atproto/ws-client` exposing a refused upgrade's body would let `replay()` tell `CursorTooOld` from other 400s.
-- **Generated lexicon definitions**: generate the daemon's method definitions with `@atproto/lex` once its output compiles under `exactOptionalPropertyTypes` (e.g. optional `formatVersion` in `planSnapshot`'s segment entries).
+- **Generated lexicon strictness**: drop `tsconfig.lexicons.json` once `@atproto/lex` output compiles under `exactOptionalPropertyTypes` (optional properties typed `p?: T` against `l.optional()`'s `T | undefined`, e.g. `formatVersion` in `planSnapshot`'s segment entries).
 - **Streaming XRPC responses**: once `xrpc()` from `@atproto/lex-client` can stream a binary response (and resume it with `Range`), fetch `getSegment` with it too.
 - **`getStatus`**: a typed reader for the daemon's progress and readiness endpoint.
 - **Repository docs**: they still describe a `@bsky/jetstream` `mode: "spaces"` for TypeScript consumers (issue #14).

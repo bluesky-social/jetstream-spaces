@@ -65,6 +65,7 @@ describe('SpaceSyncRunner', () => {
     const [url] = urls
     expect(url?.searchParams.get('cursor')).toBe('3')
     expect(url?.searchParams.getAll('collections')).toEqual([note.$type])
+    expect(url?.searchParams.getAll('spaceTypes')).toEqual([board.nsid])
     expect(url?.searchParams.getAll('kinds')).toEqual([
       'commit',
       'sync',

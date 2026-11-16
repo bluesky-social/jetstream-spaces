@@ -5,8 +5,9 @@ import {
   extractFetchErrorCause,
   xrpc,
 } from '@atproto/lex-client'
+import { main as getBlockMethod } from '../../lexicons/network/bsky/jetstream/spaces/getBlock.defs.js'
+import { main as getSegment } from '../../lexicons/network/bsky/jetstream/spaces/getSegment.defs.js'
 import { DownloadError } from '../errors.js'
-import { getBlock as getBlockMethod, getSegment } from './lexicons.js'
 import {
   type RetryPolicy,
   type RetryTarget,
@@ -38,7 +39,7 @@ export async function getBlock(
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await xrpc(agent, getBlockMethod, {
-        params: { segment, blockIndex, protocolVersion: 2 },
+        params: { segment, blockIndex },
         ...(signal ? { signal } : {}),
         validateResponse: false,
       })
@@ -74,9 +75,12 @@ export async function getBlock(
  * transport failure, or a status in `RETRYABLE_HTTP_STATUS_CODES`, resumes
  * included) are retried in place.
  *
- * NOTE: fetched without `xrpc()`, which buffers binary responses whole, while
- * segments are large and resumable. Switch to `xrpc()` if and when it
- * supports streaming responses.
+ * NOTE: fetched without `xrpc()`, which buffers binary responses whole
+ * (`XrpcResponse.fromFetchResponse` reads them with `arrayBuffer()`), while
+ * segments are large (256 MiB by default, an operator setting) and resumable.
+ * Its URL, and the failures it reports, still come from the generated
+ * getSegment schema. Switch to `xrpc()` if and when it supports streaming
+ * responses.
  *
  * @throws {DownloadError} on a non-retryable failure, or once the policy's
  * attempts are exhausted
@@ -87,10 +91,8 @@ export async function* streamSegment(
   signal?: AbortSignal,
   retry?: RetryPolicy,
 ): AsyncGenerator<Uint8Array> {
-  const query = getSegment.parameters.toURLSearchParams({
-    name,
-    protocolVersion: 2,
-  })
+  // The URL xrpc() would build, from the generated schema.
+  const query = getSegment.parameters.toURLSearchParams({ name })
   const path = `/xrpc/${getSegment.nsid}?${query}` as const
   const policy = resolveRetry(retry)
   const target: RetryTarget = { kind: 'segment', name }

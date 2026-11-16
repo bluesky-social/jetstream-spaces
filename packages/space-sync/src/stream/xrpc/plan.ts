@@ -1,8 +1,8 @@
 import { type Agent, xrpc } from '@atproto/lex-client'
 import type { DidString } from '@atproto/syntax'
+import planSnapshotMethod from '../../lexicons/network/bsky/jetstream/spaces/planSnapshot.js'
 import type { Kind } from '../events.js'
 import { assertWireFilters } from '../filter-limits.js'
-import { planSnapshot as planSnapshotMethod } from './lexicons.js'
 
 export interface BlockRange {
   first: number
@@ -54,8 +54,10 @@ export interface PlanRequest {
 }
 
 /**
- * Plans sealed archive downloads. `protocolVersion` travels in the body: the
- * procedure accepts no query parameters
+ * Plans sealed archive downloads. The body carries only the non-empty
+ * filters, and no `$type`: the procedure accepts no query parameters, and
+ * rejects unknown body fields and any `$type` but the public
+ * `network.bsky.jetstream.planSnapshot`
  * (jetstream/internal/xrpcapi/protocol.go withPlanContract). The response is
  * trusted, not validated.
  *
@@ -69,7 +71,6 @@ export async function planSnapshot(
   assertWireFilters(req)
   const res = await xrpc(agent, planSnapshotMethod, {
     body: {
-      protocolVersion: 2,
       ...(req.kinds?.length ? { kinds: [...req.kinds] } : {}),
       ...(req.dids?.length ? { dids: [...req.dids] } : {}),
       ...(req.collections?.length ? { collections: [...req.collections] } : {}),
@@ -79,5 +80,5 @@ export async function planSnapshot(
     ...(signal ? { signal } : {}),
     validateResponse: false,
   })
-  return res.body as Plan
+  return res.body
 }

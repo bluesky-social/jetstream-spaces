@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "resolvers": [
+    {
+      "type": "directory",
+      "path": "../../lexicons",
+      "include": ["network.bsky.jetstream.spaces.*"]
+    },
+    {
+      "type": "directory",
+      "path": "../../jetstream/lexicons",
+      "include": ["network.bsky.jetstream.*"]
+    }
+  ],
+  "lexicons": [
+    "network.bsky.jetstream.spaces.getBlock",
+    "network.bsky.jetstream.spaces.getSegment",
+    "network.bsky.jetstream.spaces.getZstdDictionary",
+    "network.bsky.jetstream.spaces.planSnapshot"
+  ],
+  "resolutions": {
+    "network.bsky.jetstream.planSnapshot": {
+      "uri": "file://../../jetstream/lexicons/network/bsky/jetstream/planSnapshot.json",
+      "cid": "bafyreidkp4elxeh7u2dhsi3lqgfpu6m7uhijkm5w2a2gxgopgu733qq2pq"
+    },
+    "network.bsky.jetstream.spaces.getBlock": {
+      "uri": "file://../../lexicons/network/bsky/jetstream/spaces/getBlock.json",
+      "cid": "bafyreihrtr43yhbw24btyz5aovwob5ukeohtuwtewjk4v6fumcc56zo34i"
+    },
+    "network.bsky.jetstream.spaces.getSegment": {
+      "uri": "file://../../lexicons/network/bsky/jetstream/spaces/getSegment.json",
+      "cid": "bafyreibkdbotstvkrrdkxyswjefajyvddd5qaoio5osddbjgr5h5i5uhhu"
+    },
+    "network.bsky.jetstream.spaces.getZstdDictionary": {
+      "uri": "file://../../lexicons/network/bsky/jetstream/spaces/getZstdDictionary.json",
+      "cid": "bafyreibmetm2pbso3te4vwr36mtm7gv76jzqd56sbfjfz6zfm47q32ucxu"
+    },
+    "network.bsky.jetstream.spaces.planSnapshot": {
+      "uri": "file://../../lexicons/network/bsky/jetstream/spaces/planSnapshot.json",
+      "cid": "bafyreigvx6drn4xwdclrgpofcgrmmgbnbihgsqi4uojjb3wqkxee64xqfe"
+    }
+  }
+}

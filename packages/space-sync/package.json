@@ -34,6 +34,13 @@
   },
   "packageManager": "pnpm@12.16.1",
   "scripts": {
+    "lex:build": "lex build --clear --indexFile --lib @atproto/lex-schema",
+    "lex:install": "lex install",
+    "postlex:install": "pnpm run lex:build",
+    "lex:update": "lex update",
+    "postlex:update": "pnpm run lex:build",
+    "codegen:lex": "pnpm run lex:install --ci",
+    "prebuild": "pnpm run '/^(codegen:.+)$/'",
     "build": "tsc6 --build tsconfig.build.json",
     "typecheck": "tsc6 --build tsconfig.json",
     "test": "vitest --run",
@@ -58,6 +65,7 @@
   "devDependencies": {
     "@atproto/jwk": "link:../../../atproto/packages/oauth/jwk",
     "@atproto/jwk-jose": "link:../../../atproto/packages/oauth/jwk-jose",
+    "@atproto/lex": "link:../../../atproto/packages/lex/lex",
     "@atproto/oauth-client": "link:../../../atproto/packages/oauth/oauth-client",
     "@types/node": "^22.19.0",
     "@types/ws": "^8.18.1",

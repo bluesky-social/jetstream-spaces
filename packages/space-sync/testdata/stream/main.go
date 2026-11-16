@@ -1,6 +1,6 @@
 // This fixture serves a real Spaces archive and live stream to the TypeScript
 // stream client: the daemon's own embedded Jetstream runtime
-// (third_party/jetstream/archive, the one spacesync feeds), with segments
+// (jetstream/archive, the one spacesync feeds), with segments
 // sealed every few events so the archive endpoints have data to plan and
 // download. It writes a known history through the runtime's sink, then
 // appends a live batch when asked ("live" on stdin). It reports what it wrote
@@ -23,8 +23,8 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/jetstream/archive"
-	"github.com/bluesky-social/jetstream/segment"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
+	"github.com/bluesky-social/space-sync/jetstream/segment"
 )
 
 const (
@@ -218,7 +218,7 @@ func liveBatch() []labeled {
 func waitSealed(ctx context.Context, root string, tip uint64) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		res, err := http.Post(root+"/xrpc/network.bsky.jetstream.spaces.planSnapshot", "application/json", bytes.NewReader([]byte(`{"protocolVersion":2}`)))
+		res, err := http.Post(root+"/xrpc/network.bsky.jetstream.spaces.planSnapshot", "application/json", bytes.NewReader([]byte(`{}`)))
 		if err == nil {
 			var plan struct {
 				SealedTipSeq uint64 `json:"sealedTipSeq"`

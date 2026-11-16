@@ -67,7 +67,7 @@ async function liveRead(
 
 describe('SpaceSyncStream.live', () => {
   // S1
-  it('subscribes to the Spaces endpoint with protocolVersion=2 and the filters', async () => {
+  it('subscribes to the Spaces endpoint with the filters, without protocolVersion', async () => {
     const { transport, urls } = scriptedTransport([[commitFrame(1)]])
     await collect(
       stream.live(board, {
@@ -82,13 +82,14 @@ describe('SpaceSyncStream.live', () => {
     expect(url?.pathname).toBe(
       '/xrpc/network.bsky.jetstream.spaces.subscribeEvents',
     )
-    expect(url?.searchParams.get('protocolVersion')).toBe('2')
+    expect(url?.searchParams.has('protocolVersion')).toBe(false)
     expect(url?.searchParams.getAll('collections')).toEqual([
       note.$type,
       cheer.$type,
     ])
     expect(url?.searchParams.getAll('dids')).toEqual([AUTHOR, OTHER])
     expect(url?.searchParams.getAll('kinds')).toEqual(['commit', 'scope'])
+    expect(url?.searchParams.getAll('spaceTypes')).toEqual([board.nsid])
     // No cursor: the live tip. No zstd frames.
     expect(url?.searchParams.has('cursor')).toBe(false)
     expect(url?.searchParams.has('zstdDictionary')).toBe(false)

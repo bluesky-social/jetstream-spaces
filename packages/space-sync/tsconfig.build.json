@@ -10,4 +10,6 @@
     "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo",
   },
   "include": ["./src"],
+  "exclude": ["./src/lexicons"],
+  "references": [{ "path": "./tsconfig.lexicons.json" }],
 }

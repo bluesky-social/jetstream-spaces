@@ -128,7 +128,8 @@ export class SpaceSyncStream {
   /**
    * The batch stream underlying live(), records still in their wire form;
    * {@link SpaceSyncRunner} drives it directly. One batch per event, with no
-   * buffering: an event of another space type yields an empty batch, so the
+   * buffering. The daemon delivers only this space type (and accounts); an
+   * event of another type that still arrives yields an empty batch, so the
    * cursor watermark passes it.
    *
    * @internal
@@ -144,6 +145,7 @@ export class SpaceSyncStream {
     const keep = spaceFilter(schema)
     for await (const ev of liveEvents({
       service: this.service,
+      spaceTypes: [schema.nsid],
       collections: nsids,
       dids: options.dids,
       kinds: options.kinds,

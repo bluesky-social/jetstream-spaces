@@ -44,7 +44,7 @@ const seqs = (events: { seq: number }[]) => events.map((e) => e.seq)
 
 describe(SpaceSyncStream.prototype.snapshot, () => {
   // S28
-  it('pages planSnapshot with protocolVersion=2, pinning the sealed tip', async () => {
+  it('pages planSnapshot without protocolVersion, pinning the sealed tip', async () => {
     const archive = fakeArchive({
       pages: [
         {
@@ -77,16 +77,21 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
       [3, 'sync'],
       [4, 'account'],
     ])
+    // Exactly these fields: no protocolVersion, which the daemon rejects as
+    // an unknown field, and no $type.
     expect(archive.plans).toEqual([
-      { protocolVersion: 2, dids: [AUTHOR], collections: [note.$type] },
+      { dids: [AUTHOR], collections: [note.$type] },
       {
-        protocolVersion: 2,
         dids: [AUTHOR],
         collections: [note.$type],
         afterSeq: 2,
         beforeSeq: 4,
       },
     ])
+    for (const plan of archive.plans) {
+      expect(plan).not.toHaveProperty('protocolVersion')
+      expect(plan).not.toHaveProperty('$type')
+    }
     const planUrl = archive.urls[0]
     expect(planUrl?.pathname).toBe(
       '/xrpc/network.bsky.jetstream.spaces.planSnapshot',
@@ -99,8 +104,8 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
     expect(Object.fromEntries(blockUrl?.searchParams ?? [])).toEqual({
       segment: 'seg_a.jss',
       blockIndex: '0',
-      protocolVersion: '2',
     })
+    expect(blockUrl?.searchParams.has('protocolVersion')).toBe(false)
     const [first] = events
     expect(first?.kind === 'commit' && first.commit).toMatchObject({
       record: { $type: note.$type, text: 'note 1' },
@@ -128,10 +133,14 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
       ),
     ).toEqual([])
     expect(archive.plans).toEqual([
-      { protocolVersion: 2 },
-      { protocolVersion: 2, afterSeq: 2, beforeSeq: 6 },
-      { protocolVersion: 2, afterSeq: 4, beforeSeq: 6 },
+      {},
+      { afterSeq: 2, beforeSeq: 6 },
+      { afterSeq: 4, beforeSeq: 6 },
     ])
+    for (const plan of archive.plans) {
+      expect(plan).not.toHaveProperty('protocolVersion')
+      expect(plan).not.toHaveProperty('$type')
+    }
     expect(archive.urls).toHaveLength(3)
     for (const [i, url] of archive.urls.entries()) {
       expect(url.pathname).toBe(
@@ -161,7 +170,6 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
     )
     expect(filtered.plans).toEqual([
       {
-        protocolVersion: 2,
         kinds: ['commit', 'account'],
         dids: [AUTHOR],
         collections: [note.$type],
@@ -245,8 +253,10 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
       fetch: archive.fetch,
     })
     expect(seqs(await collect(stream.snapshot(board)))).toEqual([1, 2, 3])
-    expect(archive.urls[1]?.searchParams.get('protocolVersion')).toBe('2')
-    expect(archive.urls[1]?.searchParams.get('name')).toBe('seg.jss')
+    expect(Object.fromEntries(archive.urls[1]?.searchParams ?? [])).toEqual({
+      name: 'seg.jss',
+    })
+    expect(archive.urls[1]?.searchParams.has('protocolVersion')).toBe(false)
   })
 
   // S31
@@ -306,7 +316,8 @@ describe(SpaceSyncStream.prototype.snapshot, () => {
     expect(
       seqs(await collect(stream.snapshot(board, { beforeSeq: 5 }))),
     ).toEqual([4, 5])
-    expect(archive.plans[0]).toEqual({ protocolVersion: 2, beforeSeq: 5 })
+    expect(archive.plans[0]).toEqual({ beforeSeq: 5 })
+    expect(archive.plans[0]).not.toHaveProperty('protocolVersion')
     expect(
       await collect(stream.snapshot(board, { afterSeq: 5, beforeSeq: 5 })),
     ).toEqual([])
@@ -545,12 +556,11 @@ describe(SpaceSyncStream.prototype.replay, () => {
       [5, 'account'],
     ])
     // No cursor: a full backfill from the start of the archive.
-    expect(a.plans[0]).toEqual({
-      protocolVersion: 2,
-      collections: [note.$type],
-    })
+    expect(a.plans[0]).toEqual({ collections: [note.$type] })
+    expect(a.plans[0]).not.toHaveProperty('protocolVersion')
     expect(urls[0]?.searchParams.get('cursor')).toBe('3')
     expect(urls[0]?.searchParams.getAll('collections')).toEqual([note.$type])
+    expect(urls[0]?.searchParams.getAll('spaceTypes')).toEqual([board.nsid])
   })
 
   // S38
@@ -682,6 +692,7 @@ describe(SpaceSyncStream.prototype.replay, () => {
     expect(seqs(events)).toEqual([1, 2, 4])
     expect(urls[0]?.searchParams.get('cursor')).toBe('3')
     expect(urls[0]?.searchParams.has('collections')).toBe(false)
+    expect(urls[0]?.searchParams.has('spaceTypes')).toBe(false)
     expect(urls[0]?.searchParams.has('kinds')).toBe(false)
   })
 })
@@ -728,10 +739,10 @@ describe('SpaceSyncRunner archive modes', () => {
     expect(seen).toEqual([1, 2])
     expect(await cursor.load()).toBe(3)
     expect(a.plans[0]).toEqual({
-      protocolVersion: 2,
       kinds: ['commit', 'sync', 'scope', 'account'],
       collections: [note.$type],
     })
+    expect(a.plans[0]).not.toHaveProperty('protocolVersion')
   })
 
   // S51

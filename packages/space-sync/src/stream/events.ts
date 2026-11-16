@@ -101,9 +101,10 @@ export interface PutCommit<
 
 /** A record its schema accepted, record key included: the parsed value. */
 export interface ValidPutCommit<
-  TRecordSchema extends RecordSchema,
+  TRecordSchema extends RecordSchema = RecordSchema,
 > extends PutCommit<InferOutput<TRecordSchema>> {
   validationError?: never
+  valid: true
 }
 
 /**
@@ -111,16 +112,20 @@ export interface ValidPutCommit<
  * the converted value, with the reason.
  */
 export interface InvalidPutCommit<
-  TRecordSchema extends RecordSchema,
+  TRecordSchema extends RecordSchema = RecordSchema,
 > extends PutCommit<TypedLexMap<TRecordSchema['$type']>> {
   validationError: LexValidationError
+  valid: false
 }
 
 /** Records checked to be `$type`'d objects only (no schema): weakly typed. */
-export type UnvalidatedCommit = PutCommit | DeleteCommit
+export type UnvalidatedCommit = (PutCommit | DeleteCommit) & {
+  validationError?: never
+  valid?: undefined
+}
 
 /** The commits of a collection read with its record schema. */
-export type TypedCommit<TRecordSchema extends RecordSchema> =
+export type TypedCommit<TRecordSchema extends RecordSchema = RecordSchema> =
   // If TRecordSchema is a union, distributes over each member.
   TRecordSchema extends unknown
     ? | ValidPutCommit<TRecordSchema>

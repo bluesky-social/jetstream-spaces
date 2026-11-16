@@ -24,6 +24,11 @@ export interface LiveEventsOpts {
   collections?: readonly string[] | undefined
   dids?: readonly DidString[] | undefined
   kinds?: readonly Kind[] | undefined
+  /**
+   * Space types the daemon delivers (`spaceTypes`); account events always
+   * pass. Undefined: every space type.
+   */
+  spaceTypes?: readonly string[] | undefined
   /** Inclusive start; undefined: the live tip. */
   cursor?: number | undefined
   /** Drop seq <= floor; undefined: nothing delivered yet. */
@@ -80,7 +85,6 @@ export async function* liveEvents(
 
   const getUrl = async (): Promise<string> => {
     const u = new URL(`/xrpc/${SUBSCRIBE_EVENTS_NSID}`, origin)
-    u.searchParams.set('protocolVersion', '2')
     if (opts.dictionary) {
       // Before each dial: a daemon upgrade can change the dictionary.
       const dict = await opts.dictionary.current(signal)
@@ -100,6 +104,8 @@ export async function* liveEvents(
     for (const c of opts.collections ?? []) {
       u.searchParams.append('collections', c)
     }
+    for (const t of opts.spaceTypes ?? [])
+      u.searchParams.append('spaceTypes', t)
     return u.toString()
   }
 

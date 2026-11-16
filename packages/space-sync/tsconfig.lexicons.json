@@ -1,0 +1,18 @@
+{
+  // The generated lexicon schemas (src/lexicons, `pnpm lex:build`), a project of
+  // their own, built without exactOptionalPropertyTypes: `@atproto/lex` types an
+  // optional property as `p?: T` and checks its schema against that type, while
+  // lex-schema's `l.optional(...)` infers `T | undefined`, which the flag
+  // rejects (planSnapshot's `formatVersion` and `blocks`). The hand-written
+  // projects keep the flag and see these files through their declarations.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": false,
+    "lib": ["ES2023"],
+    "types": [],
+    "rootDir": "./src/lexicons",
+    "outDir": "./dist/lexicons",
+    "tsBuildInfoFile": "./dist/tsconfig.lexicons.tsbuildinfo",
+  },
+  "include": ["./src/lexicons"],
+}

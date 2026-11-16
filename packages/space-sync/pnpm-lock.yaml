@@ -203,6 +203,9 @@ importers:
       '@atproto/jwk-jose':
         specifier: link:../../../atproto/packages/oauth/jwk-jose
         version: link:../../../atproto/packages/oauth/jwk-jose
+      '@atproto/lex':
+        specifier: link:../../../atproto/packages/lex/lex
+        version: link:../../../atproto/packages/lex/lex
       '@atproto/oauth-client':
         specifier: link:../../../atproto/packages/oauth/oauth-client
         version: link:../../../atproto/packages/oauth/oauth-client

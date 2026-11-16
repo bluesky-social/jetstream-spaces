@@ -1,6 +1,7 @@
 {
   "include": [],
   "references": [
+    { "path": "./tsconfig.lexicons.json" },
     { "path": "./tsconfig.build.json" },
     { "path": "./tsconfig.tests.json" },
   ],

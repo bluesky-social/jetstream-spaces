@@ -77,7 +77,7 @@ const isAliceAccount = (event: { kind: string; did?: string }) =>
   event.kind === 'account' && event.did === ALICE
 
 // Builds testdata/stream, which serves a real Spaces archive and live stream
-// from the daemon's embedded Jetstream runtime (third_party/jetstream).
+// from the daemon's embedded Jetstream runtime (jetstream/ at the repository root).
 describe.skipIf(!hasGo())('Go interop: stream and archive', () => {
   const cleanup: (() => Promise<unknown>)[] = []
   let fixture: ChildProcess

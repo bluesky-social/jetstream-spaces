@@ -90,7 +90,13 @@ await sql`INSERT INTO boards (uri, owner_did) VALUES (${space.toString()}, ${did
 await controller.notifySpaceAvailable(space)
 ```
 
-`space` is a `SpaceRef` or an `at://` string. Commit the space to the catalogue first: the hint only makes the daemon look now instead of at its next reconciliation. It rejects with `SpaceSyncError` `Unavailable` while disconnected; a failed hint is harmless.
+`space` is a `SpaceRef` or an `at://` string. Commit the space to the catalogue first: the hint only makes the daemon look now instead of at its next reconciliation. It resolves once the daemon durably accepted the hint (syncing can still be incomplete).
+
+It makes one attempt, like the Go client: retries are the app's. It rejects with `SpaceSyncError` `Unavailable` while disconnected, at capacity (including when the daemon's queue of pending hints is full) or past the deadline, and with the daemon's code otherwise. As the protocol recommends, retry `Unavailable` with exponential backoff and jitter under one total deadline, stop on other codes and on cancellation, and keep the catalogue entry if you give up: the daemon's periodic reconciliation finds the space anyway. Resubmitting the same space after a timeout is safe.
+
+### Removing a space
+
+There is no call: leave the space out of `getCatalog`, and return `undefined` from `getReaders` for it (the daemon gets `SpaceNotManaged`), since it may still ask until its next full reconciliation (at startup, after each connection, and every `--reconcile-interval`, one minute by default). Do not hint a removed space. The withdrawal then emits a `repoRemoved` scope event with `cause: 'catalogueWithdrawn'` per author with imported records; a space with none emits nothing, so remove your own metadata for it without waiting for an event.
 
 ### Connection behavior
 
@@ -120,7 +126,7 @@ for await (const evt of stream.live(board, {
 }
 ```
 
-Every read takes a space type first; events of other space types are dropped (`account` events, which concern an author in every space, always pass). `collections` only accepts record types the space type declares, as record schemas or NSIDs. Records are always converted to atproto data: links become `Cid`s and bytes `Uint8Array`s (a blob stays a plain `{ $type: 'blob', ref, mimeType, size }` object, its `ref` a `Cid`), whether they came as JSON from the live stream or as DAG-CBOR from the archive.
+Every read takes a space type first; events of other space types are dropped (`account` events, which concern an author in every space, always pass). Live subscriptions ask the daemon to filter by type (`spaceTypes`); the archive is shared by all types and filtered on the client. `collections` only accepts record types the space type declares, as record schemas or NSIDs. Records are always converted to atproto data: links become `Cid`s and bytes `Uint8Array`s (a blob stays a plain `{ $type: 'blob', ref, mimeType, size }` object, its `ref` a `Cid`), whether they came as JSON from the live stream or as DAG-CBOR from the archive.
 
 Records are authored by arbitrary users, so they are always validated; this cannot be turned off:
 
@@ -213,6 +219,7 @@ The event stream's known limits:
 - **Prefetch outlives `break`**: stopping an archive read with `break` rather than aborting lets the prefetched downloads (up to 1 segment and `blockConcurrency` blocks) run to completion before the generator returns. Aborting the signal cancels them.
 - **`snapshot()` is blind to a replaced archive** when resuming from a cursor past the new archive's sealed tip (`replay()` catches it at its live hand-off).
 - **planSnapshot is not retried**: one transient planSnapshot failure ends the read.
+- **Quiet space types**: since the daemon filters live events by space type, a cursor does not move past other types' events. A `live()` read resumed from a cursor older than the daemon's live retention fails (400); `replay()` recovers through the archive.
 - **First connection gap**: a `live()` read without a cursor that reconnects before receiving any event resubscribes at the tip, so events written in between are missed. Durable consumers use `replay()` with a cursor.
 - **Experimental zstd API**: archive reads and compressed live frames rely on `zlib.zstdDecompressSync`, which Node still marks experimental.
 - **No checksums**: segment checksums, protocol and format headers, and plan structure are not verified beyond what decoding requires.
@@ -227,17 +234,23 @@ The `@atproto/*` dependencies, `@atproto/ws-client` included, are `link:`ed to a
 
 ```sh
 pnpm install
+pnpm build       # regenerates src/lexicons first (prebuild); needed before test and typecheck
 pnpm test        # vitest, plus the Go interop tests when `go` is on PATH
 pnpm typecheck   # strict tsconfig, src and tests
-pnpm build
 pnpm format
 ```
 
-The daemon's archive and dictionary methods are described for `xrpc()` in `src/stream/xrpc/lexicons.ts`, transcribed with `@atproto/lex-schema` builders from the daemon's lexicon documents (`jetstream/lexicons/network/bsky/jetstream/spaces/`): `@atproto/lex` codegen emits types that `exactOptionalPropertyTypes` rejects.
+The daemon's archive and dictionary methods (`planSnapshot`, `getBlock`, `getSegment`, `getZstdDictionary`) are lex-schema definitions in `src/lexicons/`, generated with `@atproto/lex` from the repository's lexicon documents, as in atproto's own packages:
+
+- `lexicons.json` is the manifest: the methods the package calls, the resolvers that find them (`lexicons/network/bsky/jetstream/spaces/` at the repository root, then `jetstream/lexicons/` for the public Jetstream definitions they reference), and the resolved documents with their CIDs.
+- `pnpm lex:install` symlinks those documents into `lexicons/` and updates the manifest, then runs `pnpm lex:build`, which generates `src/lexicons/`. Both directories are git-ignored; `lexicons.json` is checked in.
+- `pnpm build` runs `lex install --ci` first (its `prebuild` step), which fails when a lexicon changed since the manifest was written: run `pnpm lex:install` (or `pnpm lex:update`) and commit the manifest. Build before testing or type-checking.
+
+The generated code is a TypeScript project of its own, `tsconfig.lexicons.json`, compiled without `exactOptionalPropertyTypes`, which its optional properties do not satisfy; the hand-written code keeps the flag and sees the generated code through its declarations.
 
 Two interop tests run the daemon's own Go code, built from `testdata/` (Go tooling ignores that directory, so `go test ./...` does not build them):
 
 - `tests/interop.test.ts` builds `testdata/daemon.go`, which serves `/app` with the daemon's wire peer (`internal/appwire`) and checks every authorization with its authorization source.
 - `tests/stream/interop.test.ts` builds `testdata/stream/main.go`, which serves a real Spaces archive and live stream from the daemon's archive runtime.
 
-`tsconfig.base.json` starts from atproto's `base.tsconfig.json` and turns on the checks it leaves off (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noUnusedParameters`, `useDefineForClassFields`, `erasableSyntaxOnly`). `tsconfig.build.json` compiles `src` for Node.js (`types: ["node"]`).
+`tsconfig.base.json` starts from atproto's `base.tsconfig.json` and turns on the checks it leaves off (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noUnusedParameters`, `useDefineForClassFields`, `erasableSyntaxOnly`). `tsconfig.build.json` compiles `src` for Node.js (`types: ["node"]`), except `src/lexicons`, which it references.
