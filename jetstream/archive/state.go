@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // State owns only the producer's source/ keyspace in the engine's Pebble DB.

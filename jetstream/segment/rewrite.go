@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 type RowDecision uint8

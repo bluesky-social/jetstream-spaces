@@ -22,7 +22,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/coder/websocket"
 )
 

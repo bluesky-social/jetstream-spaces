@@ -4,7 +4,7 @@ import (
 	"os"
 
 	"github.com/cockroachdb/errors/oserror"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 func storageFS(fs vfs.FS) vfs.FS {

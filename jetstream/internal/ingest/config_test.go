@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 )
 

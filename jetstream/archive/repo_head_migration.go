@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // MigrateRepoHeads atomically replaces existing head encodings and checkpoints

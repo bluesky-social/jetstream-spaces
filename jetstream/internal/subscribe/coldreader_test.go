@@ -14,7 +14,7 @@ import (
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/store"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"

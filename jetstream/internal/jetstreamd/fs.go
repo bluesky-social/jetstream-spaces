@@ -4,7 +4,7 @@ import (
 	"os"
 
 	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 func runtimeFS(fs vfs.FS) vfs.FS {

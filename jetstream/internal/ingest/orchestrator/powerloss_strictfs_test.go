@@ -16,7 +16,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
 	"github.com/cockroachdb/errors/oserror"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,7 +55,7 @@ func TestRunDeleteCompaction_StrictMemPowerLossCompactionCrashpoints(t *testing.
 func runStrictMemCompactionPowerLossCase(t *testing.T, point crashpoint.Point) {
 	t.Helper()
 
-	fs := vfs.NewStrictMem()
+	fs := vfs.NewCrashableMem()
 	syncStrictMemDir(t, fs, "/")
 	const dataDir = "/data"
 	segmentsDir := fs.PathJoin(dataDir, "segments")
@@ -67,8 +67,7 @@ func runStrictMemCompactionPowerLossCase(t *testing.T, point crashpoint.Point) {
 		{Seq: 2, WitnessedAt: 20, Kind: segment.KindDelete, DID: did, Collection: "app.bsky.feed.post", Rkey: "r", Rev: "2"},
 	}
 	segPath := writeStrictMemSegment(t, fs, segmentsDir, 0, sealed)
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = fs.CrashClone(vfs.CrashCloneCfg{})
 
 	liveSet := tombstone.New()
 	for i := range sealed {
@@ -81,10 +80,9 @@ func runStrictMemCompactionPowerLossCase(t *testing.T, point crashpoint.Point) {
 	err := o.runDeleteCompaction(context.Background(), compactionMergeTail, nil)
 	require.ErrorIsf(t, err, errStrictFSPowerLoss, "first compaction pass must fail at %s", point)
 	require.Truef(t, inj.fired.Load(), "crashpoint %s did not fire", point)
+	require.NotNil(t, inj.crashedFS)
 	require.NoError(t, st.Close())
-
-	fs.ResetToSyncedState()
-	fs.SetIgnoreSyncs(false)
+	fs = inj.crashedFS
 
 	st = openStrictMemStore(t, fs, dataDir)
 	t.Cleanup(func() { _ = st.Close() })
@@ -103,9 +101,10 @@ func runStrictMemCompactionPowerLossCase(t *testing.T, point crashpoint.Point) {
 }
 
 type strictFSPowerLossPointInjector struct {
-	point crashpoint.Point
-	fs    *vfs.MemFS
-	fired atomic.Bool
+	point     crashpoint.Point
+	fs        *vfs.MemFS
+	crashedFS *vfs.MemFS
+	fired     atomic.Bool
 }
 
 func (i *strictFSPowerLossPointInjector) SimulateCrash(_ context.Context, point crashpoint.Point) error {
@@ -115,7 +114,7 @@ func (i *strictFSPowerLossPointInjector) SimulateCrash(_ context.Context, point 
 	if !i.fired.CompareAndSwap(false, true) {
 		return nil
 	}
-	i.fs.SetIgnoreSyncs(true)
+	i.crashedFS = i.fs.CrashClone(vfs.CrashCloneCfg{})
 	return fmt.Errorf("%w: %s", errStrictFSPowerLoss, point)
 }
 

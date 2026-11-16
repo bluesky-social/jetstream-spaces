@@ -10,7 +10,7 @@ import (
 	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
 	"github.com/bluesky-social/space-sync/jetstream/internal/seqspace"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 // CursorSeqMaxThreshold splits the v2 seq cursor namespace from the

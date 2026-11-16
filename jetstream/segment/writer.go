@@ -7,7 +7,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 const (
@@ -242,7 +242,7 @@ func New(cfg Config) (*Writer, error) {
 // initializeNewSegment writes and fsyncs the reserved header. V1 keeps its
 // original magic-and-zeroes bytes; v2 also persists version at offset 12,
 // before any frame can become durable. The caller closes f on failure.
-func initializeNewSegment(f vfs.File, cfg Config) error {
+func initializeNewSegment(f segmentWriteFile, cfg Config) error {
 	header := make([]byte, ReservedHeaderBytes)
 	copy(header, segmentMagic)
 	if cfg.FormatVersion == FormatVersion2 {

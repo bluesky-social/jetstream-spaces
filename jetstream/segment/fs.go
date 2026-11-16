@@ -2,10 +2,11 @@ package segment
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/cockroachdb/errors/oserror"
-	"github.com/cockroachdb/pebble/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
 func segmentFS(fs vfs.FS) vfs.FS {
@@ -15,7 +16,7 @@ func segmentFS(fs vfs.FS) vfs.FS {
 	return fs
 }
 
-func syncSegmentFile(fs vfs.FS, f vfs.File) error {
+func syncSegmentFile(fs vfs.FS, f interface{ Sync() error }) error {
 	if fs == nil {
 		return syncFile(f)
 	}
@@ -27,7 +28,13 @@ func openSegmentReadOnly(fs vfs.FS, path string) (vfs.File, error) {
 }
 
 func openSegmentReadWrite(fs vfs.FS, path string) (vfs.File, error) {
-	return segmentFS(fs).OpenReadWrite(path)
+	return segmentFS(fs).OpenReadWrite(path, vfs.WriteCategoryUnspecified)
+}
+
+type segmentWriteFile interface {
+	io.WriterAt
+	io.Closer
+	Sync() error
 }
 
 // createSegmentFileExclusive creates path, failing loudly if it already
@@ -50,38 +57,21 @@ func openSegmentReadWrite(fs vfs.FS, path string) (vfs.File, error) {
 // the tier is single-threaded and deterministic, so no racer exists to
 // exploit the gap; the explicit Stat still fails loud on an unexpected
 // pre-existing tmp.
-func createSegmentFileExclusive(fs vfs.FS, path string) (vfs.File, error) {
+func createSegmentFileExclusive(fs vfs.FS, path string) (segmentWriteFile, error) {
 	if fs == nil {
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
 			return nil, err
 		}
-		return osFileAdapter{f}, nil
+		return f, nil
 	}
 	if _, err := fs.Stat(path); err == nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrExist}
 	} else if !oserror.IsNotExist(err) {
 		return nil, err
 	}
-	return fs.Create(path)
+	return fs.Create(path, vfs.WriteCategoryUnspecified)
 }
-
-// osFileAdapter lifts an *os.File to vfs.File. *os.File already
-// satisfies the read/write/sync/stat surface segment I/O uses; this
-// only fills the vfs-specific methods (Preallocate, SyncTo, SyncData,
-// Prefetch, Fd) with faithful minimal behavior so the O_EXCL production
-// path can flow through the same vfs.File-typed seam as the test FS.
-type osFileAdapter struct{ *os.File }
-
-func (a osFileAdapter) Preallocate(offset, length int64) error { return nil }
-func (a osFileAdapter) SyncData() error                        { return a.Sync() }
-func (a osFileAdapter) SyncTo(length int64) (fullSync bool, err error) {
-	// os.File.Sync fsyncs the whole file, which satisfies (and exceeds)
-	// syncing the requested prefix, so report a full durable sync.
-	return true, a.Sync()
-}
-func (a osFileAdapter) Prefetch(offset, length int64) error { return nil }
-func (a osFileAdapter) Fd() uintptr                         { return a.File.Fd() }
 
 func removeSegmentFile(fs vfs.FS, path string) error {
 	return segmentFS(fs).Remove(path)

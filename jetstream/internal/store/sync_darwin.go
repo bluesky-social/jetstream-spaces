@@ -2,7 +2,7 @@
 
 package store
 
-import "github.com/cockroachdb/pebble"
+import "github.com/cockroachdb/pebble/v2"
 
 // SyncWrites downgrades to pebble.NoSync on darwin. Every
 // pebble.Sync write triggers a WAL fsync, which on darwin is
