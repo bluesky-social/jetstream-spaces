@@ -8,7 +8,6 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/internal/appwire"
-	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/protocol"
 )
 
@@ -93,7 +92,7 @@ func New(cfg Config) (*Client, error) {
 	if !appwire.ValidSecret(cfg.BrokerSecret) {
 		return nil, errors.New("appclient: invalid broker secret")
 	}
-	root, err := localnet.LocalRootURL(cfg.SyncURL)
+	root, err := appwire.RootURL(cfg.SyncURL)
 	if err != nil {
 		return nil, errors.New("appclient: invalid private sync URL")
 	}

@@ -139,7 +139,7 @@ The app's OAuth client ID identifies the app that receives user consent. A manag
 
 Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to that URL. Route `com.atproto.space.confirmRegistration` and `com.atproto.space.notifySpaceUpdate` to the public listener. The daemon includes this endpoint and a separate secret token for each space when it calls `authorizeSpaceSync`. Keep this origin stable across restarts.
 
-Authorities receive the notification endpoint directly during authorization. A shared app origin needs only the two callback routes forwarded to the daemon. A dedicated callback origin can use the proxy example in the README's [suggested deployment](../README.md#suggested-deployment).
+Authorities receive the notification endpoint directly during authorization. A shared app origin needs only the two callback routes forwarded to the daemon. A dedicated callback origin can use the proxy example in [suggested deployment](SECURITY_BOUNDARY.md#suggested-deployment).
 
 Use public HTTPS for callback registration, including development against a remote authority. `--allow-loopback-upstreams` permits local fixture traffic. It does not make plain HTTP a valid production callback endpoint. Keep app control, archive access, and metrics on private listeners.
 
@@ -457,9 +457,7 @@ The public account stream supplies account lifecycle events, not private space r
 
 Keep default backfill enabled when the UI needs existing records. `--relay-only` registers for notifications but omits historical backfill. Its first notified write starts that writer's retained history; it does not import every writer's current state. Notification registration alone is therefore not proof that an existing space's records are available.
 
-Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use a root URL without credentials, paths, queries, or fragments for the app connection. Under the shared private-network policy, plain HTTP supports localhost and supported literal private or link-local addresses. Do not use a public hostname or public address for this connection.
-
-Separate containers do not share loopback: `127.0.0.1` inside the app container does not reach a daemon in another container. Use a supported literal private address between them. Keep the public notification root separate from the shared private root used for app control and archive access.
+Start the app's `Run` loop with the same shared secret. It reconnects if the daemon is not yet available. Use an HTTP or HTTPS root URL without credentials, paths, queries, or fragments for the app connection (for example `http://127.0.0.1:3002` on the same host, or `http://space-sync:3002` on a private container network). Keep the public notification root separate from the private root used for app control and archive access.
 
 The WebSocket client does not follow redirects or use environment proxies, so configure its direct private target rather than relying on either mechanism. Of the daemon's listeners, publish only the notification listener through an HTTPS reverse proxy. For local HTTP upstream fixtures, use the explicit development-only `--allow-loopback-upstreams` flag, not a production configuration.
 

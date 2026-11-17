@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/bluesky-social/space-sync/internal/appwire"
-	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
@@ -340,12 +339,12 @@ func TestAppBrokerCloseCancelsActiveHandlersAndPendingCalls(t *testing.T) {
 func TestAppBrokerRunRejectsUnsafeURLsAndDoesNotFollowRedirects(t *testing.T) {
 	t.Parallel()
 
-	for _, root := range []string{"http://example.com", "http://8.8.8.8", "ws://127.0.0.1:3003", "http://127.0.0.1/path", "http://user:password@127.0.0.1", "http://127.0.0.1?", "http://127.0.0.1#fragment"} {
+	for _, root := range []string{"ws://127.0.0.1:3003", "http://127.0.0.1/path", "http://user:password@127.0.0.1", "http://127.0.0.1?", "http://127.0.0.1#fragment", "http://127.0.0.1:0"} {
 		require.Error(t, appwire.Run(t.Context(), root, appBrokerTestSecret, nil, nil), "unsafe URL accepted: %s", root)
 	}
-	for _, root := range []string{"http://127.0.0.1", "http://localhost", "http://10.1.2.3", "http://172.20.0.5", "http://192.168.1.2", "http://[::1]", "http://[fd00::1]"} {
-		if _, err := localnet.LocalRootURL(root); err != nil {
-			t.Fatalf("private URL %s: %v", root, err)
+	for _, root := range []string{"http://127.0.0.1", "http://localhost", "http://space-sync:3002", "http://10.1.2.3", "http://172.20.0.5", "http://192.168.1.2", "http://[::1]", "http://[fd00::1]"} {
+		if _, err := appwire.RootURL(root); err != nil {
+			t.Fatalf("root URL %s: %v", root, err)
 		}
 	}
 	var redirected atomic.Int32

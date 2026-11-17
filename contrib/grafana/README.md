@@ -35,7 +35,7 @@ Use the default HTTPS port, 443.
 The daemon registers this URL as its notification endpoint with each authority.
 Route `/xrpc/com.atproto.space.confirmRegistration` and
 `/xrpc/com.atproto.space.notifySpaceUpdate` to port 3004 through your HTTPS proxy.
-Callbacks use per-space tokens in their JSON bodies. See the [suggested deployment](../../README.md#suggested-deployment).
+Callbacks use per-space tokens in their JSON bodies. See [suggested deployment](../../docs/SECURITY_BOUNDARY.md#suggested-deployment).
 Keep the shared app control and archive listener private, along with the debug listener.
 
 Example scrape config:

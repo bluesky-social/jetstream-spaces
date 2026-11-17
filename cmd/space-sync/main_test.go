@@ -305,13 +305,21 @@ func TestCLIBrokerSecretRequired(t *testing.T) {
 	}
 }
 
-func TestCLIRejectsPublicPrivateListener(t *testing.T) {
+func TestCLIPrivateListenerValidationAndWarning(t *testing.T) {
 	t.Parallel()
 
-	for _, address := range []string{"0.0.0.0:3002", ":3002", "8.8.8.8:3002"} {
+	for _, address := range []string{"invalid", "127.0.0.1:99999", "127.0.0.1:notaport"} {
 		err := newApp().Run(context.Background(), []string{"space-sync", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --listen"), "public private listener accepted: %s: %v", address, err)
+		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --listen"), "malformed listener accepted: %s: %v", address, err)
 	}
+
+	var stderr bytes.Buffer
+	app := newApp()
+	app.ErrWriter = &stderr
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = app.Run(ctx, []string{"space-sync", "--listen", "0.0.0.0:0", "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret"), "--data-dir", t.TempDir()})
+	require.Contains(t, stderr.String(), "private listener is not bound to a loopback or private address")
 }
 
 //nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
