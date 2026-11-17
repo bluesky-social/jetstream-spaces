@@ -25,16 +25,14 @@ const board = l.space('any', 'com.example.board', ['com.example.note'], {
 ## Controller
 
 ```ts
-import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { SpaceSyncController } from '@bsky/space-sync'
 
-await using controller = await SpaceSyncController.start({
+const controller = await SpaceSyncController.start({
   // The daemon's private --listen address.
   service: 'http://127.0.0.1:3002',
   // The contents of the daemon's --broker-token-file, trimmed.
-  brokerSecret: (
-    await readFile('/run/secrets/space-sync-broker', 'utf8')
-  ).trim(),
+  brokerSecret: readFileSync('/run/secrets/space-sync-broker', 'utf8').trim(),
   // The app's NodeOAuthClient: the controller restores users' sessions from it.
   oauthClient,
   // Every space the daemon should sync: here, every board the app stores.
@@ -52,7 +50,7 @@ await using controller = await SpaceSyncController.start({
       ORDER BY last_seen DESC LIMIT 20`
     return [owner.owner_did, ...readers.map((row) => row.did)]
   },
-  // Stops the controller on shutdown (as does leaving the `await using` scope).
+  // Stops the controller on shutdown (the controller can also be used with an `await using` scope).
   signal: shutdown.signal,
 })
 ```
