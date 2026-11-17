@@ -98,7 +98,7 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	manager := &Manager{opts: Options{PublicOrigin: "https://app.example", Directory: dir, Client: client, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), MaxConcurrentSpaces: 256, MaxConcurrentPerHost: 16, FullInventoryInterval: 24 * time.Hour, AllowLoopback: true}, workers: make(map[syntax.SpaceRef]*worker), errors: make(map[string]string), deletedSpaces: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool)}
-	manager.notification, err = newNotificationIdentity(manager.opts.PublicOrigin, manager.opts.AllowLoopback)
+	manager.notification, err = newNotificationConfig(manager.opts.PublicOrigin, manager.opts.AllowLoopback)
 	require.NoError(t, err)
 	w := &worker{manager: manager, ref: ref, ctx: ctx, cancel: cancel, registered: registeredCredential{client.Space(ref, credential), time.Now().Add(time.Hour), time.Now().Add(time.Hour / 2), time.Now().Add(time.Hour)}}
 	manager.workers[ref] = w

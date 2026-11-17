@@ -1,12 +1,10 @@
 package spacesync
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,28 +16,13 @@ func TestPublicOriginNormalization(t *testing.T) {
 			m, err := New(Options{PublicOrigin: origin, PublicJetstreamURL: "https://jetstream.example", App: testAppCaller{root: "http://127.0.0.1:1"}, Authorization: fixtureAuthorization(), DataDir: t.TempDir()})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = m.Close() })
-			mux := http.NewServeMux()
-			for _, route := range m.PublicRoutes() {
-				mux.Handle(route.Pattern, route.Handler)
-			}
-			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
-			if response.Code != http.StatusOK {
-				t.Fatalf("document status = %d: %s", response.Code, response.Body.String())
-			}
-			var document identity.DIDDocument
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &document))
-			resolved := identity.ParseIdentity(&document)
-			endpoint, ok := resolved.Services["space-sync"]
-			require.False(t, document.DID.String() != "did:web:sync.example.com" || !ok || endpoint.Type != "AtprotoSpaceService" || endpoint.URL != "https://sync.example.com", "unexpected resolved identity: %+v", resolved)
-			if len(document.Service) != 1 || document.Service[0].ID != "did:web:sync.example.com#space-sync" {
-				t.Fatalf("unexpected service identity: %+v", document.Service)
-			}
+			require.Equal(t, "https://sync.example.com", m.notification.origin)
+			require.Equal(t, m.notification.origin, m.opts.PublicOrigin)
 		})
 	}
 }
 
-func TestPublicOriginRejectsUnresolvableOrigins(t *testing.T) {
+func TestPublicOriginRejectsInvalidOrigins(t *testing.T) {
 	t.Parallel()
 
 	for _, origin := range []string{"", "http://sync.example.com", "https://sync.example.com:8443", "https://sync.example.com:80", "https://user@sync.example.com", "https://sync.example.com/path", "https://sync.example.com/?query=value", "https://sync.example.com/#fragment", "https://127.0.0.1", "https://[::1]", "https://localhost", "https://bad_host.example", "https://-bad.example", "https://sync..example", "sync.example.com"} {
@@ -53,7 +36,7 @@ func TestPublicOriginRejectsUnresolvableOrigins(t *testing.T) {
 	}
 }
 
-func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
+func TestPublicRoutesBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 	t.Parallel()
 
 	m, err := New(Options{PublicOrigin: "https://sync.example.com", PublicJetstreamURL: "https://jetstream.example", BrokerSecret: appBrokerTestSecret, Authorization: fixtureAuthorization(), DataDir: t.TempDir()})
@@ -63,28 +46,15 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 	for _, route := range m.PublicRoutes() {
 		public.Handle(route.Pattern, route.Handler)
 	}
-	server := httptest.NewServer(public)
-	defer server.Close()
-	for _, host := range []string{"sync.example.com", "attacker.example"} {
-		request, err := http.NewRequest(http.MethodGet, server.URL+"/.well-known/did.json", nil)
-		require.NoError(t, err)
-		request.Host = host
-		request.Header.Set("Forwarded", "host=attacker.example;proto=http")
-		request.Header.Set("X-Forwarded-Host", "attacker.example")
-		response, err := server.Client().Do(request)
-		require.NoError(t, err)
-		var document identity.DIDDocument
-		err = json.NewDecoder(response.Body).Decode(&document)
-		_ = response.Body.Close()
-		if err != nil || response.StatusCode != http.StatusOK || document.DID.String() != "did:web:sync.example.com" || len(document.Service) != 1 || document.Service[0].ServiceEndpoint != "https://sync.example.com" {
-			t.Fatalf("unstarted identity depends on request host: status=%d document=%+v err=%v", response.StatusCode, document, err)
-		}
-	}
 	for _, scenario := range []struct {
 		method, path string
 		status       int
 	}{
-		{http.MethodPost, "/.well-known/did.json", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/.well-known/did.json", http.StatusNotFound},
+		{http.MethodHead, "/.well-known/did.json", http.StatusNotFound},
+		{http.MethodPost, "/.well-known/did.json", http.StatusNotFound},
+		{http.MethodPost, "/xrpc/com.atproto.space.confirmRegistration", http.StatusUnsupportedMediaType},
+		{http.MethodPost, "/xrpc/com.atproto.space.notifySpaceUpdate", http.StatusUnsupportedMediaType},
 		{http.MethodGet, "/unknown", http.StatusNotFound},
 		{http.MethodGet, "/xrpc/network.bsky.jetstream.spaces.getStatus", http.StatusNotFound},
 		{http.MethodGet, "/xrpc/network.bsky.jetstream.subscribeEvents", http.StatusNotFound},
@@ -113,7 +83,7 @@ func TestPublicIdentityBeforeAppConnectionAndListenerIsolation(t *testing.T) {
 	response = httptest.NewRecorder()
 	private.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
 	if response.Code != http.StatusNotFound {
-		t.Errorf("private listener exposes identity: %d", response.Code)
+		t.Errorf("private listener serves a DID document: %d", response.Code)
 	}
 }
 
@@ -122,29 +92,18 @@ func TestLoopbackPublicOriginRequiresLoopbackOptIn(t *testing.T) {
 
 	for _, origin := range []string{"http://localhost:4300", "http://LocalHost:04300/"} {
 		t.Run(origin, func(t *testing.T) {
-			if _, err := newNotificationIdentity(origin, false); err == nil {
+			if _, err := newNotificationConfig(origin, false); err == nil {
 				t.Fatal("loopback public origin accepted without opt-in")
 			}
 			m, err := New(Options{PublicOrigin: origin, PublicJetstreamURL: "https://jetstream.example", App: testAppCaller{root: "http://127.0.0.1:1"}, Authorization: fixtureAuthorization(), DataDir: t.TempDir(), AllowLoopback: true})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = m.Close() })
-			mux := http.NewServeMux()
-			for _, route := range m.PublicRoutes() {
-				mux.Handle(route.Pattern, route.Handler)
-			}
-			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/did.json", nil))
-			var document identity.DIDDocument
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &document))
-			endpoint, ok := identity.ParseIdentity(&document).Services["space-sync"]
-			if document.DID.String() != "did:web:localhost%3A4300" || !ok || endpoint.URL != "http://localhost:4300" ||
-				len(document.Service) != 1 || document.Service[0].ID != "did:web:localhost%3A4300#space-sync" {
-				t.Fatalf("unexpected loopback identity: %s", response.Body.String())
-			}
+			require.Equal(t, "http://localhost:4300", m.notification.origin)
+			require.Equal(t, m.notification.origin, m.opts.PublicOrigin)
 		})
 	}
 	for _, origin := range []string{"http://localhost", "http://localhost:", "http://localhost:0", "http://localhost:70000", "http://localhost:4300/path", "http://localhost:4300?query", "http://localhost:4300#fragment", "http://user@localhost:4300", "http://127.0.0.1:4300", "http://[::1]:4300", "http://sync.example.com:4300"} {
-		if _, err := newNotificationIdentity(origin, true); err == nil {
+		if _, err := newNotificationConfig(origin, true); err == nil {
 			t.Errorf("%s accepted as a loopback public origin", origin)
 		}
 	}

@@ -68,7 +68,7 @@ The public proxy must expose these routes without an extra proxy login challenge
 - `POST /xrpc/com.atproto.space.confirmRegistration` confirms registration by echoing the authority challenge.
 - `POST /xrpc/com.atproto.space.notifySpaceUpdate` receives token-authenticated write, removal, deletion, and expiry hints.
 
-Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. The daemon also serves `GET /.well-known/did.json` for compatibility. Forwarding that route through the proxy is optional because registration does not depend on it. See the [recommended deployment layout](../../README.md#suggested-deployment).
+Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. See the [recommended deployment layout](../../README.md#suggested-deployment).
 
 Do not expose the daemon's private listener on port 3002. It serves app control, the event stream, and archived records from all managed spaces.
 

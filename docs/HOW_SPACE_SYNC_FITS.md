@@ -75,7 +75,7 @@ The control connection uses a shared broker secret and the `spacesync.app.v1` We
 
 The private listener combines records from all managed spaces. Keep it reachable only by trusted backend services. Event filters select which events a consumer receives, but they do not enforce viewer access or restrict archive downloads.
 
-Separately, space-sync exposes a public HTTP listener for authority callbacks. It receives registration challenges and space-update hints with per-space secret tokens. It also serves a DID document for compatibility. These callbacks go directly to space-sync. Configure its public HTTPS origin and proxy as described in the [startup guide](SPACE_SYNC_APP_GUIDE.md#10-start-the-app-and-daemon).
+Separately, space-sync exposes a public HTTP listener for authority callbacks. It receives registration challenges and space-update hints with per-space secret tokens. These callbacks go directly to space-sync. Configure its public HTTPS origin and proxy as described in the [startup guide](SPACE_SYNC_APP_GUIDE.md#10-start-the-app-and-daemon).
 
 ## Go and TypeScript SDKs
 

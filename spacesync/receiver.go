@@ -63,11 +63,10 @@ func (m *Manager) Routes() []archive.Route {
 	return routes
 }
 
-// PublicRoutes serves token callbacks and the compatibility DID document.
+// PublicRoutes serves token-authenticated callbacks from space authorities.
 // Callback tokens authorize a durable prompt, not a write or deletion.
 func (m *Manager) PublicRoutes() []archive.Route {
 	routes := []archive.Route{
-		{Pattern: "GET /.well-known/did.json", Handler: http.HandlerFunc(m.notification.serveDIDDocument)},
 		{Pattern: "/xrpc/com.atproto.space.confirmRegistration", Handler: http.HandlerFunc(m.confirmRegistration)},
 		{Pattern: "/xrpc/com.atproto.space.notifySpaceUpdate", Handler: http.HandlerFunc(m.notifySpaceUpdate)},
 	}
