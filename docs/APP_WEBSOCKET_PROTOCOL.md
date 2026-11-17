@@ -6,7 +6,7 @@ This wire contract is independent of any Go implementation. Go integrations can 
 
 The app opens one authenticated WebSocket to the daemon. Both ends send requests on that connection. The daemon requests the catalogue and fresh authorization. The app sends new-space hints. Authority notifications do not use this connection. Authorities send HTTP callbacks with per-space body tokens directly to the daemon's public notification listener.
 
-The daemon's public notification routes are `POST /xrpc/com.atproto.space.confirmRegistration` and `POST /xrpc/com.atproto.space.notifySpaceUpdate`. Each callback carries a separate secret token for its space in the JSON body. Configure `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` with the public HTTPS origin. Authorization passes this endpoint directly to the authority. The compatibility DID-document route does not participate in registration. The private app WebSocket still uses the broker secret and its existing framing.
+The daemon's public notification routes are `POST /xrpc/com.atproto.space.confirmRegistration` and `POST /xrpc/com.atproto.space.notifySpaceUpdate`. Each callback carries a separate secret token for its space in the JSON body. Configure `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` with the public HTTPS origin. Authorization passes this endpoint directly to the authority. The private app WebSocket still uses the broker secret and its existing framing.
 
 ## Connection and authentication
 

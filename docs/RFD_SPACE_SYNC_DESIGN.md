@@ -224,7 +224,7 @@ The app therefore needs an explicit recovery policy and, when required, a visibi
 
 The app, daemon, PDS, and authority are trusted with the data they handle. Access control limits who can request that data. It does not provide end-to-end encryption against these operators. Archive files, OAuth storage, keys, and backups must therefore be protected as private data.
 
-The app control, archive, status, and optional debug listeners must remain reachable only by trusted backends. Deployment network controls must preserve that boundary across hosts, containers, or a service mesh. Only the two callback paths need public routing. The daemon also serves a compatibility DID document. The [deployment reference](https://github.com/bluesky-social/space-sync/blob/main/README.md#run) and [`localnet`](https://github.com/bluesky-social/space-sync/tree/main/localnet) describe the current listener and Go control-client address restrictions.
+The app control, archive, status, and optional debug listeners must remain reachable only by trusted backends. Deployment network controls must preserve that boundary across hosts, containers, or a service mesh. Only the two callback paths need public routing. The [deployment reference](https://github.com/bluesky-social/space-sync/blob/main/README.md#run) and [`localnet`](https://github.com/bluesky-social/space-sync/tree/main/localnet) describe the current listener and Go control-client address restrictions.
 
 Operators and apps also need to distinguish what each operational signal establishes:
 

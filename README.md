@@ -49,7 +49,7 @@ Do not expose port 3002 to the public internet. It serves records from all confi
 
 Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS origin, such as `https://sync.boards.example`. The daemon passes this URL to `com.atproto.space.authorizeSpaceSync` as its notification endpoint.
 
-Route `POST /xrpc/com.atproto.space.confirmRegistration` and `POST /xrpc/com.atproto.space.notifySpaceUpdate` to port 3004 through an HTTPS reverse proxy. Keep these routes reachable without a proxy login challenge. The authority confirms registration with a challenge and includes a separate secret token for each space in callback bodies. The daemon also serves `GET /.well-known/did.json` for compatibility. Notification registration does not require that document.
+Route `POST /xrpc/com.atproto.space.confirmRegistration` and `POST /xrpc/com.atproto.space.notifySpaceUpdate` to port 3004 through an HTTPS reverse proxy. Keep these routes reachable without a proxy login challenge. The authority confirms registration with a challenge and includes a separate secret token for each space in callback bodies.
 
 The app connects directly to the private listener for control and archive events. It does not relay callbacks. Keep the public origin and data directory stable across restarts. The data directory contains the secret used to derive notification tokens.
 

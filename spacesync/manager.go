@@ -72,7 +72,7 @@ type Options struct {
 
 type Manager struct {
 	broker       *appBroker
-	notification notificationIdentity
+	notification notificationConfig
 	opts         Options
 	mu           sync.Mutex
 	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
@@ -138,7 +138,7 @@ type Manager struct {
 
 // New is network-free. Listeners are installed by the archive before Start.
 func New(opts Options) (*Manager, error) {
-	notification, err := newNotificationIdentity(opts.PublicOrigin, opts.AllowLoopback)
+	notification, err := newNotificationConfig(opts.PublicOrigin, opts.AllowLoopback)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +292,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	m.log.Info("source starting",
 		"data_dir", m.opts.DataDir,
 		"relay_only", m.opts.RelayOnly,
-		"service", m.notification.service,
+		"notification_endpoint", m.notification.origin,
 		"reconcile_interval", m.opts.ReconcileInterval,
 	)
 	if err := m.migrateRepoHeads(m.ctx); err != nil {
@@ -420,7 +420,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 	if err != nil {
 		return err
 	}
-	m.log.Info("catalogue loaded", "revision", cat.revision, "spaces", len(cat.spaces), "service", m.notification.service)
+	m.log.Info("catalogue loaded", "revision", cat.revision, "spaces", len(cat.spaces), "notification_endpoint", m.notification.origin)
 	m.mu.Lock()
 	m.catalogue = cat
 	m.statusSpaces = nil

@@ -51,7 +51,7 @@ Authorize(context.Context, appclient.AuthorizationRequest, func(appclient.Author
 
 `ListManagedSpaces` returns a consistent snapshot of the catalogue. The package calls the backend once per traversal, sorts a copy, validates the space references, and creates a revision and page cursors. It serves all pages from that retained snapshot, even if catalogue membership changes during the traversal. The next traversal reads current membership.
 
-The Go client retains at most one catalogue snapshot per connection. Completion, a new traversal, disconnect, or one minute without valid page requests releases that snapshot. Rejected requests do not extend its lifetime. A retired cursor returns `InvalidRequest`, so the daemon can restart pagination. Authorization requests still check current membership and grants under the app's policy guard. The backend does not supply a notification identity because the daemon derives and owns that identity.
+The Go client retains at most one catalogue snapshot per connection. Completion, a new traversal, disconnect, or one minute without valid page requests releases that snapshot. Rejected requests do not extend its lifetime. A retired cursor returns `InvalidRequest`, so the daemon can restart pagination. Authorization requests still check current membership and grants under the app's policy guard. The daemon owns the notification endpoint and the tokens for each space. The backend does not supply them.
 
 `Authorize` selects a saved grant for the requested managed space and honors `ExcludeGrantIDs` for the current credential-acquisition attempt only. Before obtaining a fresh delegation, check that the actual granted scope covers whole-space reads. A confidential OAuth client must also supply a fresh `ClientAttestation`.
 
@@ -139,7 +139,7 @@ The app's OAuth client ID identifies the app that receives user consent. A manag
 
 Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to that URL. Route `com.atproto.space.confirmRegistration` and `com.atproto.space.notifySpaceUpdate` to the public listener. The daemon includes this endpoint and a separate secret token for each space when it calls `authorizeSpaceSync`. Keep this origin stable across restarts.
 
-The daemon serves a DID document for compatibility, but authorities do not discover notification endpoints through it. They receive the endpoint directly during authorization. A shared app origin needs only the two callback routes forwarded to the daemon. A dedicated callback origin can use the proxy example in the README's [suggested deployment](../README.md#suggested-deployment).
+Authorities receive the notification endpoint directly during authorization. A shared app origin needs only the two callback routes forwarded to the daemon. A dedicated callback origin can use the proxy example in the README's [suggested deployment](../README.md#suggested-deployment).
 
 Use public HTTPS for callback registration, including development against a remote authority. `--allow-loopback-upstreams` permits local fixture traffic. It does not make plain HTTP a valid production callback endpoint. Keep app control, archive access, and metrics on private listeners.
 
@@ -193,7 +193,7 @@ Handle the daemon's `listManagedSpaces` request over the authenticated control W
 {"id":"1","result":{"spaces":["at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"],"revision":"catalogue-42"}}
 ```
 
-The result has no `service` field because the daemon owns the fixed notification identity.
+The result has no `service` field because the daemon owns the notification endpoint.
 
 Support limits from 1 through 1000, with a default of 100. Return an opaque `cursor` only when another page exists, and keep one revision across all pages of the snapshot. Space references must be strictly sorted across the entire result, with no duplicates, not merely sorted within each page.
 
