@@ -9,7 +9,6 @@ import (
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth"
-	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/appclient"
 )
@@ -48,13 +47,12 @@ func (s *Store) ListManagedSpaces(ctx context.Context) ([]syntax.SpaceRef, error
 }
 
 func syncGrantError(err error) error {
-	if errors.Is(err, ErrNoGrant) || errors.Is(err, ErrNotSignedIn) || errors.Is(err, oauth.ErrGrantRevoked) {
+	if errors.Is(err, ErrNoGrant) || errors.Is(err, ErrNotSignedIn) {
 		return appclient.ErrNoEligibleGrant
 	}
 	var networkError net.Error
-	var endpointError *oauth.TokenEndpointError
 	var apiError *atclient.APIError
-	if errors.As(err, &networkError) || errors.As(err, &endpointError) || errors.As(err, &apiError) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.As(err, &networkError) || errors.As(err, &apiError) || errors.Is(err, context.DeadlineExceeded) {
 		return appclient.ErrUnavailable
 	}
 	return err
@@ -90,7 +88,7 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	delegation, err := atproto.SpaceGetDelegationToken(ctx, session.APIClient(), input.Space.String())
 	if err != nil {
 		var apiError *atclient.APIError
-		if errors.Is(err, oauth.ErrGrantRevoked) || errors.Is(err, ErrNoGrant) {
+		if errors.Is(err, ErrNoGrant) {
 			return appclient.ErrNoEligibleGrant
 		}
 		if errors.As(err, &apiError) && apiError.Name == "InsufficientScope" {

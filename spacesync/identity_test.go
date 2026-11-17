@@ -31,7 +31,7 @@ func TestOldAuthorityDeletedResponseRechecksCurrentEndpoint(t *testing.T) {
 	var currentCalls, oldCalls atomic.Int32
 	current := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		currentCalls.Add(1)
-		assert.False(t, r.URL.Path != "/xrpc/com.atproto.space.listRepos" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String(), "current authority request lost protocol audience")
+		assert.False(t, r.URL.Path != "/xrpc/com.atproto.space.listWriters" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String(), "current authority request lost protocol audience")
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"repos": []any{}}))
 	}))
 	defer current.Close()
@@ -160,7 +160,7 @@ func TestOldAuthorityRetryFencesPrePurgeLookup(t *testing.T) {
 	var oldCalls, currentCalls atomic.Int32
 	current := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		currentCalls.Add(1)
-		assert.False(t, r.URL.Path != "/xrpc/com.atproto.space.listRepos" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String(), "current authority retry lost original space audience")
+		assert.False(t, r.URL.Path != "/xrpc/com.atproto.space.listWriters" || r.Header.Get("Atproto-Space-Audience") != ref.SpaceAuthority().String(), "current authority retry lost original space audience")
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"repos": []any{}}))
 	}))
 	defer current.Close()

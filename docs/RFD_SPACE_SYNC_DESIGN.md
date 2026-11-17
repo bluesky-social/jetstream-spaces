@@ -37,11 +37,11 @@ The following mechanisms support that division of responsibility:
 | Goal | Design mechanism |
 | --- | --- |
 | Use the app's existing user consent | The app obtains fresh delegations through its saved OAuth sessions. |
-| Support existing state and later changes | The default initial import, signed notifications, and periodic reconciliation feed the same archive. |
+| Support existing state and later changes | The default initial import, token-authenticated callbacks, and periodic reconciliation feed the same archive. |
 | Support local queries across spaces | The private, Jetstream-shaped stream carries scoped records from which the app can build a projection. |
 | Recover after app interruption | Archive replay lets the app resume, with projection changes and progress committed together. |
 | Keep product rules in the app | The app selects the catalogue and eligible grants, performs writes, manages membership, and authorizes serving. |
-| Keep protected data off public integration endpoints | Control and archive routes share a private listener; only DID discovery and signed callbacks are public. |
+| Keep protected data off public integration endpoints | Control and archive routes share a private listener; only token callback routes are public. |
 
 The long-term goal is to merge space-sync with Jetstream and unify their client libraries. The current implementation is a separate daemon with its own private archive.
 
@@ -66,7 +66,7 @@ Initial backfill imports the records that exist at enrollment, not a complete hi
 
 The app uses separate control and event clients to connect to the daemon. The `/app` control WebSocket carries daemon requests for catalogue pages and authorization proofs, plus app enrollment hints. The event client downloads archive data over HTTP and consumes live events over a separate WebSocket. Both clients use the same private `--listen` root, which defaults to `127.0.0.1:3002`. The diagram shows an app that uses the events to maintain a local projection.
 
-A space authority, the service that controls access to a space, sends signed callbacks directly to the daemon. These callbacks and public DID discovery use `--notification-listen`, which defaults to `:3004`, rather than the private listener. The daemon separately consumes public account events to track lifecycle state; that account stream does not supply protected record contents.
+A space authority, the service that controls access to a space, sends callbacks directly to the daemon. They use separate per-space body tokens and `--notification-listen`, which defaults to `:3004`. The daemon separately consumes public account events to track lifecycle state; that account stream does not supply protected record contents.
 
 ```mermaid
 flowchart TB
@@ -79,7 +79,7 @@ flowchart TB
         Control[Private app control]
         Source[Credential and synchronization workers]
         Archive[Private event archive]
-        Notify[Public signed callback receiver]
+        Notify[Public token callback receiver]
     end
     PDS[PDSes]
     Authority[Space authorities]
@@ -90,7 +90,7 @@ flowchart TB
     Control <--> Source
     Source <-->|Credential exchange and writer discovery| Authority
     Source <-->|Authenticated record reads| PDS
-    Authority -->|Signed change notifications| Notify
+    Authority -->|Callbacks with per-space tokens| Notify
     Notify --> Source
     Accounts -->|Account lifecycle events| Source
     Source --> Archive
@@ -132,19 +132,17 @@ The tradeoff is a stateful transport. Clients must route responses to concurrent
 
 The daemon currently accepts one active app connection, so this is a pairing between an app and a daemon, not a shared multi-tenant control service. The [control protocol](https://github.com/bluesky-social/space-sync/blob/main/docs/APP_WEBSOCKET_PROTOCOL.md) specifies these rules, and [`spacesync/app_broker.go`](https://github.com/bluesky-social/space-sync/blob/main/spacesync/app_broker.go) implements the daemon side.
 
-### 6.4. Give the daemon its own notification identity
+### 6.4. Register the daemon's notification endpoint
 
-The daemon derives a fixed `did:web` service identity from its configured public HTTPS origin. It serves that identity's DID document and receives `notifyWrite` and `notifySpaceDeleted` callbacks directly from authorities. The app neither authenticates nor relays those callbacks.
+The daemon includes a base HTTPS endpoint and a separate secret token for each space in `authorizeSpaceSync`. The authority confirms registration through `confirmRegistration` and sends updates through `notifySpaceUpdate`. The app does not relay these callbacks. Registration lasts until the issued credential expires and renews with each authorization.
 
-The receiver verifies the sending authority, the audience identifying this daemon, and the callback method covered by the signature. It then journals an accepted receipt before returning success. Success means that the daemon accepted the notification, not that it already fetched the affected records or that an app consumer applied them.
+The receiver checks the body token and space, then journals an accepted receipt before returning success. Notifications are hints. The daemon confirms new writer membership with `listWriters` and authenticates records through their repo hosts. A deletion hint requires an explicit `SpaceDeleted` answer from `authorizeSpaceSync` before the daemon purges data. Body tokens replace authority service JWTs on the syncer callbacks.
 
-Keeping the receiver beside synchronization state avoids making the app an authenticated forwarding service. In exchange, deployment must provide stable public HTTPS routing for the DID document and two callback routes. The private broker secret cannot substitute for authority signatures on those public routes.
-
-See [`spacesync/notification_identity.go`](https://github.com/bluesky-social/space-sync/blob/main/spacesync/notification_identity.go), [`spacesync/receiver.go`](https://github.com/bluesky-social/space-sync/blob/main/spacesync/receiver.go), and [`cmd/space-sync/main.go`](https://github.com/bluesky-social/space-sync/blob/main/cmd/space-sync/main.go) for identity, receipt handling, and listener setup.
+The archive stores the notification secret seed alongside its source checkpoints. This keeps tokens stable across restarts. Deployment needs stable HTTPS routing for both callback methods. The broker secret remains specific to private app control. See the [suggested deployment](../README.md#suggested-deployment).
 
 ### 6.5. Combine imported state and live changes in the archive
 
-In the default synchronization mode, the daemon discovers writers and imports their existing records. Signed notifications prompt further synchronization, and periodic inventories reconcile upstream state to recover missed changes.
+In the default synchronization mode, the daemon discovers writers and imports their existing records. Token-authenticated callbacks prompt further synchronization, and periodic inventories reconcile upstream state to recover missed changes.
 
 The Spaces source verifies protected reads and records before adding events to space-sync's private archive. Each scoped event retains both its space and its author, so a consumer can distinguish records by the same author in different spaces. Record events and lifecycle events then reach consumers through the same archive and live-delivery path.
 
@@ -188,7 +186,7 @@ sequenceDiagram
 
     App->>PDS: Write a product record through user OAuth
     PDS-->>App: Accept the write
-    Authority->>Sync: Signed notification
+    Authority->>Sync: Callback with a per-space token
     Sync->>App: Request fresh authorization when needed
     App-->>Sync: Fresh delegation and grant identity
     Sync->>Authority: Obtain or renew a bound credential
@@ -226,7 +224,7 @@ The app therefore needs an explicit recovery policy and, when required, a visibi
 
 The app, daemon, PDS, and authority are trusted with the data they handle. Access control limits who can request that data. It does not provide end-to-end encryption against these operators. Archive files, OAuth storage, keys, and backups must therefore be protected as private data.
 
-The app control, archive, status, and optional debug listeners must remain reachable only by trusted backends. Deployment network controls must preserve that boundary across hosts, containers, or a service mesh. Only the DID document and the two callback paths belong on the daemon's public interface. The [deployment reference](https://github.com/bluesky-social/space-sync/blob/main/README.md#run) and [`localnet`](https://github.com/bluesky-social/space-sync/tree/main/localnet) describe the current listener and Go control-client address restrictions.
+The app control, archive, status, and optional debug listeners must remain reachable only by trusted backends. Deployment network controls must preserve that boundary across hosts, containers, or a service mesh. Only the two callback paths need public routing. The daemon also serves a compatibility DID document. The [deployment reference](https://github.com/bluesky-social/space-sync/blob/main/README.md#run) and [`localnet`](https://github.com/bluesky-social/space-sync/tree/main/localnet) describe the current listener and Go control-client address restrictions.
 
 Operators and apps also need to distinguish what each operational signal establishes:
 

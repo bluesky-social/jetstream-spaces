@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
@@ -77,6 +78,18 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 	t.Cleanup(server.Close)
 	dir := identity.NewMockDirectory()
 	dir.Insert(host.identity(did, server.URL, signer))
+	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/com.atproto.space.listWriters" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(atproto.SpaceListWriters_Output{Repos: []atproto.SpaceListWriters_Output_Repos_Elem{{SpaceDefs_RepoWrite: &atproto.SpaceDefs_RepoWrite{Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1).String(), SpaceRev: syntax.NewTIDNow(0).String(), Data: make([]byte, 32)}}}})
+	}))
+	t.Cleanup(authority.Close)
+	if ref.SpaceAuthority() != did {
+		dir.Insert(identity.Identity{DID: ref.SpaceAuthority(), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: authority.URL}}})
+	}
+
 	credentialKey, err := atcrypto.GeneratePrivateKeyP256()
 	require.NoError(t, err)
 	credential, err := spaces.NewCredential("fixture-credential", credentialKey)

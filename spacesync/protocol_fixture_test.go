@@ -13,13 +13,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	lexutil "github.com/bluesky-social/indigo/lex/util"
 	"github.com/dunglas/httpsfv"
 	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/assert"
@@ -57,19 +60,10 @@ func (h *fixtureHost) identity(did syntax.DID, host string, signer atcrypto.Priv
 }
 
 func fixtureCommitContext(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, data [32]byte) []byte {
-	message := []byte("atproto-space-repo-v1")
-	for _, field := range []string{ref.String(), did.String(), rev.String()} {
-		message = binary.BigEndian.AppendUint16(message, uint16(len(field)))
-		message = append(message, field...)
-	}
-	return append(message, data[:]...)
+	return []byte(fmt.Sprintf(`ver=1, repo=%q, space=%q, rev=%q, data=:%s:`, did, ref, rev, base64.StdEncoding.EncodeToString(data[:])))
 }
-
 func fixtureRecordContext(uri syntax.SpaceURI, recordCID cid.Cid) []byte {
-	message := []byte("atproto-space-record-v1")
-	message = binary.BigEndian.AppendUint16(message, uint16(len(uri)))
-	message = append(message, uri...)
-	return append(message, recordCID.Bytes()...)
+	return []byte(fmt.Sprintf(`uri=%q, cid=%q`, uri, recordCID))
 }
 
 const fixtureMACFaultHeader = "Fixture-Mac-Fault"
@@ -87,60 +81,64 @@ func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind stri
 	fault := w.Header().Get(fixtureMACFaultHeader)
 	w.Header().Del(fixtureMACFaultHeader)
 	if fault == "missing" {
-		w.Header().Del("Atproto-Space-Mac")
+		w.Header().Del("Signature")
 		return
 	}
-	dictionary, err := httpsfv.UnmarshalDictionary(req.Header.Values("Atproto-Space-Want-Mac"))
-	if !assert.NoError(h.t, err, "parse MAC request") {
+	dictionary, err := httpsfv.UnmarshalDictionary(req.Header.Values("Accept-Signature"))
+	if !assert.NoError(h.t, err) {
 		return
 	}
-	item := func(name string) any {
-		member, ok := dictionary.Get(name)
-		if !assert.True(h.t, ok, "missing MAC request %s", name) {
-			return nil
-		}
-		value, ok := member.(httpsfv.Item)
-		if !assert.True(h.t, ok, "invalid MAC request %s", name) {
-			return nil
-		}
-		return value.Value
-	}
-	if !assert.Equal(h.t, kind, item("type"), "wrong MAC request type") {
+	member, ok := dictionary.Get("mac")
+	if !assert.True(h.t, ok) {
 		return
 	}
-	if !assert.Equal(h.t, int64(1), item("ver"), "wrong MAC request version") {
-		return
-	}
-	share, ok := item("key_share").(string)
-	if !ok {
-		return
-	}
-	key, err := atcrypto.ParsePublicDIDKey(share)
-	if !assert.NoError(h.t, err, "parse MAC key share") {
-		return
-	}
+	params := member.(httpsfv.InnerList)
+	tag, _ := params.Params.Get("tag")
+	require.Equal(h.t, kind, tag)
+	keyID, _ := params.Params.Get("keyid")
+	key, err := atcrypto.ParsePublicDIDKey(keyID.(string))
+	require.NoError(h.t, err)
 	public, err := ecdh.P256().NewPublicKey(key.UncompressedBytes())
-	if !assert.NoError(h.t, err, "parse P-256 MAC key share") {
-		return
-	}
+	require.NoError(h.t, err)
 	dh, err := h.kem.ECDH(public)
-	if !assert.NoError(h.t, err, "fixture ECDH") {
-		return
-	}
-	extract := hmac.New(sha256.New, make([]byte, 32))
-	extract.Write(append([]byte("HPKE-v1KEM\x00\x10eae_prk"), dh...))
-	info := append([]byte("\x00\x20HPKE-v1KEM\x00\x10shared_secret"), public.Bytes()...)
-	info = append(info, h.kem.PublicKey().Bytes()...)
-	expand := hmac.New(sha256.New, extract.Sum(nil))
-	expand.Write(append(info, 1))
-	mac := hmac.New(sha256.New, expand.Sum(nil))
-	mac.Write(message)
+	require.NoError(h.t, err)
+	secret := fixtureHPKEExport(dh, public.Bytes(), h.kem.PublicKey().Bytes())
+	signatureParams := strings.TrimPrefix(req.Header.Get("Accept-Signature"), "mac=")
+	base := `"` + kind + `";sf: ` + string(message) + "\n\"@signature-params\": " + signatureParams
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(base))
 	value := mac.Sum(nil)
 	if fault == "bad" {
 		value[0] ^= 1
 	}
-	w.Header().Set("Atproto-Space-Mac", `mac=:`+base64.StdEncoding.EncodeToString(value)+`: , ver=1, type="`+kind+`"`)
-	w.Header().Set("Vary", "Atproto-Space-Want-Mac")
+	w.Header().Set(kind, string(message))
+	w.Header().Set("Signature-Input", "fixture-mac="+signatureParams)
+	w.Header().Set("Signature", "fixture-mac=:"+base64.StdEncoding.EncodeToString(value)+":")
+	w.Header().Set("Vary", "Accept-Signature")
+}
+
+func fixtureHPKEExport(dh, enc, author []byte) []byte {
+	extract := func(id string, salt []byte, label string, value []byte) []byte {
+		mac := hmac.New(sha256.New, salt)
+		mac.Write([]byte("HPKE-v1" + id + label))
+		mac.Write(value)
+		return mac.Sum(nil)
+	}
+	expand := func(id string, key []byte, label string, info []byte) []byte {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte{0, 32})
+		mac.Write([]byte("HPKE-v1" + id + label))
+		mac.Write(info)
+		mac.Write([]byte{1})
+		return mac.Sum(nil)
+	}
+	const kem = "KEM\x00\x10"
+	const suite = "HPKE\x00\x10\x00\x01\xff\xff"
+	kemSecret := expand(kem, extract(kem, nil, "eae_prk", dh), "shared_secret", append(append([]byte(nil), enc...), author...))
+	context := append([]byte{0}, extract(suite, nil, "psk_id_hash", nil)...)
+	context = append(context, extract(suite, nil, "info_hash", []byte("atproto-mac"))...)
+	exporter := expand(suite, extract(suite, kemSecret, "secret", nil), "exp", context)
+	return expand(suite, exporter, "sec", nil)
 }
 
 func fixtureSTARSnapshot(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, digest [32]byte, records []fixtureRecord) ([]byte, error) {
@@ -159,13 +157,14 @@ func fixtureSTARSnapshot(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, di
 	out = binary.AppendUvarint(out, uint64(len(metadata)))
 	out = append(out, metadata...)
 	for _, record := range ordered {
+		out = append(out, 1)
 		path := record.collection.String() + "/" + record.rkey.String()
 		out = binary.AppendUvarint(out, uint64(len(path)))
 		out = append(out, path...)
 		out = binary.AppendUvarint(out, uint64(len(record.data)))
 		out = append(out, record.data...)
 	}
-	return out, nil
+	return append(out, 0), nil
 }
 
 func fixtureSTARCommit(body []byte) (*spaces.Commit, error) {
@@ -213,9 +212,9 @@ func (w *fixtureSTARWriter) Write(p []byte) (int, error) {
 		if w.status == 0 {
 			w.status = http.StatusOK
 		}
-		if w.Header().Get("Atproto-Space-Mac") == "" {
+		if w.Header().Get("Signature") == "" {
 			if commit, err := fixtureSTARCommit(p); err == nil {
-				w.host.setMAC(w, w.req, "atproto-space-repo", fixtureCommitContext(commit.Space, commit.Repo, commit.Revision, commit.Data))
+				w.host.setMAC(w, w.req, "atproto-space-commit", fixtureCommitContext(commit.Space, commit.Repo, commit.Revision, commit.Data))
 			}
 		}
 		w.Header().Del(fixtureMACFaultHeader)
@@ -249,7 +248,7 @@ func (h *fixtureHost) handler(next http.Handler) http.Handler {
 		}
 		response := httptest.NewRecorder()
 		next.ServeHTTP(response, req)
-		if response.Code >= 200 && response.Code < 300 && req.Header.Get("Atproto-Space-Want-Mac") != "" && response.Header().Get("Atproto-Space-Mac") == "" {
+		if response.Code >= 200 && response.Code < 300 && req.Header.Get("Accept-Signature") != "" && response.Header().Get("Signature") == "" {
 			var commit *spaces.Commit
 			var err error
 			switch req.URL.Path {
@@ -274,7 +273,7 @@ func (h *fixtureHost) handler(next http.Handler) http.Handler {
 				}
 			}
 			if err == nil && commit != nil {
-				h.setMAC(response, req, "atproto-space-repo", fixtureCommitContext(commit.Space, commit.Repo, commit.Revision, commit.Data))
+				h.setMAC(response, req, "atproto-space-commit", fixtureCommitContext(commit.Space, commit.Repo, commit.Revision, commit.Data))
 			}
 		}
 		response.Header().Del(fixtureMACFaultHeader)
@@ -284,4 +283,41 @@ func (h *fixtureHost) handler(next http.Handler) http.Handler {
 		w.WriteHeader(response.Code)
 		_, _ = w.Write(response.Body.Bytes())
 	})
+}
+
+type fixtureWriter struct {
+	Did, RepoRev, SpaceRev string
+	Data                   lexutil.LexBytes
+	Removed                bool
+}
+type fixtureWriterPage struct {
+	Repos  []fixtureWriter
+	Cursor *string
+}
+
+func (p fixtureWriterPage) MarshalJSON() ([]byte, error) {
+	out := atproto.SpaceListWriters_Output{Repos: make([]atproto.SpaceListWriters_Output_Repos_Elem, 0, len(p.Repos)), Cursor: p.Cursor}
+	for _, entry := range p.Repos {
+		var update atproto.SpaceListWriters_Output_Repos_Elem
+		if entry.Removed {
+			update.SpaceDefs_RepoRemoved = &atproto.SpaceDefs_RepoRemoved{Repo: entry.Did, SpaceRev: entry.SpaceRev}
+		} else {
+			update.SpaceDefs_RepoWrite = &atproto.SpaceDefs_RepoWrite{Repo: entry.Did, RepoRev: entry.RepoRev, SpaceRev: entry.SpaceRev, Data: entry.Data}
+		}
+		out.Repos = append(out.Repos, update)
+	}
+	return json.Marshal(out)
+}
+
+func fixtureNotificationBody(t *testing.T, m *Manager, input repoNotification) []byte {
+	t.Helper()
+	revision := input.RepoRev
+	if input.SpaceRev != nil {
+		revision = *input.SpaceRev
+	}
+	body, err := json.Marshal(map[string]any{"space": input.Space, "token": m.notificationToken(syntax.SpaceRef(input.Space)), "update": map[string]any{
+		"$type": "com.atproto.space.defs#repoWrite", "repo": input.Repo, "repoRev": input.RepoRev, "data": input.Data, "spaceRev": revision, "prevSpaceRev": input.PrevSpaceRev,
+	}})
+	require.NoError(t, err)
+	return body
 }

@@ -1,8 +1,13 @@
 package spacesync
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +23,7 @@ type notificationIdentity struct {
 	did      syntax.DID
 	service  string
 	document []byte
+	secret   []byte
 }
 
 // newNotificationIdentity derives a stable service identity from configuration,
@@ -64,7 +70,11 @@ func buildNotificationIdentity(origin, rawDID string, invalid error) (notificati
 	if err != nil {
 		return notificationIdentity{}, invalid
 	}
-	result := notificationIdentity{origin: origin, did: did, service: did.String() + "#space-sync"}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return notificationIdentity{}, err
+	}
+	result := notificationIdentity{origin: origin, did: did, service: did.String() + "#space-sync", secret: secret}
 	result.document, err = json.Marshal(struct {
 		Context []string `json:"@context"`
 		identity.DIDDocument
@@ -87,4 +97,47 @@ func (n *notificationIdentity) serveDIDDocument(w http.ResponseWriter, _ *http.R
 	w.Header().Set("Content-Type", "application/did+ld+json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(n.document)
+}
+
+// Notification secrets survive restarts. Each space gets a different stable
+// opaque token, even if credentials rotate or the authority changes hosts.
+func (m *Manager) restoreNotificationSecret(state *archive.State) error {
+	key := []byte("source/notificationSecret")
+	secret, exists, err := state.GetDurable(key)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		m.mu.Lock()
+		secret = m.notification.secret
+		m.mu.Unlock()
+		if len(secret) != 32 {
+			secret = make([]byte, 32)
+			if _, err := rand.Read(secret); err != nil {
+				return err
+			}
+		}
+		if err := state.Journal([]archive.Mutation{{Key: key, Value: secret}}); err != nil {
+			return err
+		}
+	}
+	if len(secret) != 32 {
+		return errors.New("invalid durable notification secret")
+	}
+	m.mu.Lock()
+	m.notification.secret = secret
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) notificationToken(ref syntax.SpaceRef) string {
+	m.mu.Lock()
+	secret := m.notification.secret
+	m.mu.Unlock()
+	if len(secret) != 32 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(ref.String()))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

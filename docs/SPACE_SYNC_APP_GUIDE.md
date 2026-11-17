@@ -6,7 +6,9 @@ The app tells the daemon which spaces to follow and supplies authorization to re
 
 For an introductory walkthrough, read [how space-sync fits into your app](HOW_SPACE_SYNC_FITS.md). It follows trailfeed through activities, cross-space cheers, and viewer permissions, with sequence diagrams. This guide is the developer reference for the broader integration contract, including authorization races, recovery, deployment, and readiness.
 
-This checkout uses STAR-lite repository snapshots and authenticates responses with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. These requirements depend on the protocol version, so use PDS and authority services that support it.
+This checkout follows the [November 12 Spaces proposal](https://github.com/bluesky-social/proposals/blob/2755e73a31511c54729921b50340944ba8b02c93/0016-permissioned-data/README.md). It uses STAR repository snapshots and HTTP Message Signatures for response authentication. Each request derives a shared secret with HPKE export-only P-256.
+
+Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. Each operation-log page carries an authenticated commit. These requirements depend on the protocol version, so use PDS and authority services that support it.
 
 The generic examples below use an app that hosts boards with the space type `com.example.board` and stores `com.example.note` records. The app maintains its UI database from the daemon's verified records. These identifiers illustrate the integration contract; they are not trailfeed's schemas.
 
@@ -93,7 +95,7 @@ The daemon owns:
 - Authority discovery, writer inventories, backfill, and notification registration.
 - Signed reads, record verification, retained archive data, and account lifecycle handling.
 - A private, Jetstream-shaped endpoint for archive replay and live updates.
-- Direct signed authority callbacks on a separate public notification listener.
+- Direct callbacks with per-space tokens on a separate public notification listener.
 
 ```text
 User <---- OAuth ----> App <---- OAuth ----> User's PDS
@@ -106,7 +108,7 @@ User <---- OAuth ----> App <---- OAuth ----> User's PDS
                        v
                 App projection ----> Viewer-authorized UI
 
-Space authority -- signed notification ----------------> space-sync
+Space authority -- per-space token callback ----------------> space-sync
 Public account Jetstream ------------------------------> space-sync
 ```
 
@@ -133,27 +135,15 @@ Database key:
 
 Do not key records by their author and record path alone: an author can use the same path in multiple spaces. Keep the authority and author distinct as well. The authority controls the space, but is not necessarily the author of a record in it.
 
-The app and daemon use several identities for different purposes:
+The app's OAuth client ID identifies the app that receives user consent. A managed space can also name an external policy service with a DID and service fragment. The daemon's notification endpoint is a base HTTPS URL.
 
-| Identity | Example | Role |
-| --- | --- | --- |
-| OAuth client ID | `https://boards.example/oauth-client-metadata.json` | Identifies the app that receives user consent |
-| Managing-app service | `did:web:boards.example#board-policy` | Receives access-policy requests when the space uses a managing-app policy |
-| Notification service | `did:web:sync-notify.boards.example#space-sync` | Derived from the daemon's public origin for callbacks |
+Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to that URL. Route `com.atproto.space.confirmRegistration` and `com.atproto.space.notifySpaceUpdate` to the public listener. The daemon includes this endpoint and a separate secret token for each space when it calls `authorizeSpaceSync`. Keep this origin stable across restarts.
 
-Set `--public-origin https://sync-notify.boards.example` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's advertised HTTPS origin. Use a DNS hostname, not an IP address, and omit credentials, paths, queries, and fragments. Port 443 and a trailing root slash are accepted. Nondefault ports are not supported by the current DID resolver.
+The daemon serves a DID document for compatibility, but authorities do not discover notification endpoints through it. They receive the endpoint directly during authorization. A shared app origin needs only the two callback routes forwarded to the daemon. A dedicated callback origin can use the proxy example in the README's [suggested deployment](../README.md#suggested-deployment).
 
-From that origin, the daemon derives `did:web:sync-notify.boards.example#space-sync` and serves its DID document at `https://sync-notify.boards.example/.well-known/did.json`. The document advertises the same public origin as its `AtprotoSpaceService` endpoint. You do not need a static DID document or separate notification service configuration.
+Use public HTTPS for callback registration, including development against a remote authority. `--allow-loopback-upstreams` permits local fixture traffic. It does not make plain HTTP a valid production callback endpoint. Keep app control, archive access, and metrics on private listeners.
 
-For local development against loopback fixtures, `--allow-loopback-upstreams` also accepts `--public-origin http://localhost:<port>`. The daemon then derives `did:web:localhost%3A<port>#space-sync`, which atproto resolvers fetch over HTTP from `http://localhost:<port>/.well-known/did.json`. Point the port at the notification listener. Never use this in production.
-
-If the daemon has its own public origin, route that origin's root to `--notification-listen` through an HTTPS reverse proxy. The app can keep its existing public URL. If they share an origin, set the daemon's public origin to the app's URL and route `/.well-known/did.json` and both notification paths to the daemon, with UI paths going to the app. Because the daemon serves its own DID document, do not choose a hostname whose DID document also needs to advertise other app services.
-
-Only DID discovery and signed callbacks belong on this public route. Do not expose the shared private listener for app control and archive access. The authority must be able to read the DID document and send signed callbacks without an interactive login.
-
-When using a public OAuth client with a service that supports Simplespace policies, use a compatible space with `appAccess` set to `com.atproto.simplespace.defs#open`. This permits the client profile; it does not make the space's data public. The space's user read and write policies still apply.
-
-If the space uses a Simplespace managing-app policy, implement `com.atproto.simplespace.checkUserAccess`. Authenticate the authority's service request before evaluating user access. Keep the normal owner, membership, follower, or write rules independent of synchronization. These conditional Simplespace examples are not trailfeed's policy: trailfeed uses private memberspaces, and the current alpha AppView does not implement the older `com.atproto.simplespace.*` endpoints. See its [OAuth and space policy notes](../demo/trailfeed/README.md#oauth-client-modes) for that compatibility boundary.
+Personal spaces authorize the owner. Memberspaces use a member list and can restrict apps through `allowedApps`. Managed spaces delegate decisions to `com.atproto.managedspace.checkAccess`, which returns independent `read` and `write` values for an account. Keep the app's viewer rules independent from permission to synchronize. Trailfeed uses private memberspaces.
 
 ## 3. Keep durable OAuth grants
 
@@ -231,13 +221,13 @@ The daemon applies withdrawal during a full catalogue reconciliation. This runs 
 
 When the daemon observes the removal, it cancels synchronization and retires the space's source state. It emits one scope `repoRemoved` event with `cause: "catalogueWithdrawn"` for each author with an imported repository. There is no space-level withdrawal event. A space with no imported authors produces no event. Your app must remove its own metadata for the withdrawn space without waiting for a stream event. The space also leaves the daemon's `getStatus` catalogue.
 
-Withdrawal retains previously accepted write notifications and the marker that identifies a previously known space. The daemon defers those writes while the space is outside the catalogue and refuses new write notifications for it. An authenticated `notifySpaceDeleted` can still apply after withdrawal. Catalogue removal does not delete the space at its authority.
+Withdrawal retains previously accepted write notifications and the marker that identifies a previously known space. The daemon defers those writes while the space is outside the catalogue and refuses new write notifications for it. A `notifySpaceUpdate` deletion hint can still trigger an authority check after withdrawal. The daemon deletes retained data only after `authorizeSpaceSync` returns `SpaceDeleted`. Catalogue removal does not delete the space at its authority.
 
 With default backfill enabled, re-adding a withdrawn space starts a full inventory and fresh author snapshots. Each snapshot emits a scoped `sync` followed by replacement records. `--relay-only` still omits historical backfill. The daemon also processes retained write notifications. If removal and re-addition both occur between catalogue reconciliations, the daemon can miss the removal and continue without withdrawal or re-import.
 
 ## 5. Implement the authorization provider
 
-Handle `getAuthorization` over the same authenticated control WebSocket. Its handshake uses the broker secret, which authenticates the app-daemon connection. User OAuth tokens authorize work at a user's PDS, and authority signatures authenticate public callbacks; neither replaces the broker secret.
+Handle `getAuthorization` over the same authenticated control WebSocket. Its handshake uses the broker secret, which authenticates the app-daemon connection. User OAuth tokens authorize work at a user's PDS, and per-space body tokens authenticate public callbacks; neither replaces the broker secret.
 
 ```json
 {"id":"2","method":"getAuthorization","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","excludeGrantIds":["previously-tried-grant"]}}
@@ -275,7 +265,7 @@ Keep the guard until serialization and the response write finish. A WebSocket li
 
 Delegations are single-use proofs, so generate a fresh one on every attempt, including retries after a timeout or uncertain delivery. Never cache or replay an authorization response: the previous proof might already have been exchanged. Delegation tokens must be nonempty UTF-8 with at most 8192 bytes. Grant IDs must be nonempty UTF-8 with at most 256 Unicode code points. Optional client attestations must be UTF-8 with at most 8192 bytes.
 
-Do not exchange the delegation inside this provider. The daemon generates its own bound key and calls `com.atproto.space.getSpaceCredential`, then handles credential replacement and signed protected reads. The provider supplies the proof for that exchange, not the resulting credential.
+Do not exchange the delegation inside this provider. The daemon generates its own bound key and calls `com.atproto.space.authorizeSpaceSync`, then handles credential replacement and signed protected reads. The provider supplies the proof for that exchange, not the resulting credential.
 
 Keep total provider work below the 12-second transport deadline, which includes the response write. Propagate cancellation to upstream work so a cancelled request does not continue OAuth or network operations unnecessarily. Authorization parameters cannot exceed 16 KiB, results cannot exceed 64 KiB, and the whole WebSocket message cannot exceed 4 MiB.
 
@@ -295,16 +285,17 @@ Choose the OAuth profile that fits the app rather than switching profiles just t
 
 ## 6. Receive authority notifications directly
 
-The daemon exposes `com.atproto.space.notifyWrite` and `com.atproto.space.notifySpaceDeleted` on its separate public listener. Authorities discover its public HTTPS root through the notification DID service derived from the public origin. The app does not receive, authenticate, or forward these callbacks.
+The daemon exposes `com.atproto.space.confirmRegistration` and `com.atproto.space.notifySpaceUpdate` on its public listener. The app does not forward these callbacks. Configure public HTTPS routing before authorization so that the authority can confirm registration.
 
-Configure an HTTPS reverse proxy from that origin to `--notification-listen`. Expose `GET /.well-known/did.json` and the two POST callback routes, while keeping archive, status, and `/app` on the shared private listener.
+Each `authorizeSpaceSync` call sends a `notify` object with the endpoint and token. The authority calls `confirmRegistration` with that token, the space, and a challenge. The daemon returns the challenge only when it recognizes the space and token. The same endpoint/token pair renews the registration until the new credential expires.
 
-For each notification, the daemon bounds and parses the input, verifies the service JWT signature, and checks that its issuer is the space authority. It checks `aud` against `did:web:<hostname>#space-sync`, derived from `--public-origin`, and `lxm` against the called method. It also verifies the token's validity times. These checks bind the callback to the sending authority, this daemon, and the requested operation.
+`notifySpaceUpdate` carries a write, writer removal, space deletion hint, or registration-expiry notice. Each body includes the secret token for that space. These callbacks use body tokens rather than authority service JWTs. The daemon stores the token seed in its data directory and keeps tokens stable across restarts. Keep callback bodies and tokens out of proxy logs.
 
-Signature validation does not bypass space admission or deletion safeguards. Write notifications require a currently catalogued, non-deleted space. Deletion notifications can also apply to a previously known space after catalogue withdrawal, and the daemon refreshes the authority's DID before accepting them. A successful callback acknowledges acceptance of the notification, not completion of the resulting import or app projection update.
+Notifications prompt checks against repo hosts or the authority. New writers must appear in `listWriters` before import. Removal hints trigger writer-set reconciliation. A deletion hint triggers `authorizeSpaceSync`, even if no user grant remains. Only an explicit `SpaceDeleted` response confirms deletion. Other authorization failures retain the data.
 
-Do not replace authority signatures with the broker secret. Keep Lexicon byte encoding intact: for example, `notifyWrite` encodes `data` as `{"$bytes":"..."}`, not a plain base64 string. An app enrollment hint is neither an authority notification nor proof of reader membership.
+The authority sends `spaceRev` and `prevSpaceRev` with updates. Authorization also returns the current revision. The daemon uses writer-set reconciliation to catch up, and lists the full set when its saved revision is older than 72 hours. A registration-expiry notice prompts reauthorization. An authority host change also requires reauthorization.
 
+A successful callback means that the daemon retained the notification for processing. It does not mean that record import or the app's projection already finished. Keep Lexicon byte encoding intact: a write update encodes `data` as `{"$bytes":"..."}`. The broker secret authenticates the private app connection and does not replace callback tokens.
 
 ## 7. Consume the private archive into a projection
 
@@ -451,7 +442,7 @@ export SPACE_SYNC_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.network/
 
 Configure the app control client with the same trimmed secret bytes and `SyncURL: "http://127.0.0.1:3002"`. Configure the separate archive client to use that same private root. The broker secret must be a nonempty ASCII token whose bytes range from 33 through 126 inclusive. The daemon reads its secret file once at startup and rejects invalid secrets.
 
-Start the daemon with its public origin. Configure the HTTPS proxy for its DID document and callbacks before registering notifications, so authorities can discover and reach the advertised service:
+Start the daemon with its public origin. Configure the HTTPS proxy for both callback routes before authorization, so authorities can confirm registration:
 
 ```sh
 go run ./cmd/space-sync \
@@ -505,13 +496,13 @@ Before deployment, exercise the following cases to test the boundaries that norm
 4. Exercise refresh, replacement consent, scope narrowing, logout, and stale save/delete races.
 5. If your policy permits reader grants, end the owner's grant and continue through an eligible known reader.
 6. End all eligible grants and retain data while authorization becomes unavailable.
-7. Backfill an existing record and project a signed live callback sent directly to the daemon.
+7. Backfill an existing record and project a live update from a token-authenticated callback.
 8. Restart the app and daemon without losing grants, data, or cursor progress.
 9. Replay duplicate writes/deletes and interrupted reset replacements without cross-space damage.
 10. Deactivate an author and verify that all contribution and blob effects are hidden from viewers without deleting state needed for recovery.
 11. Start a fresh projection while inactive, then reactivate without another authored write.
 12. Exercise deactivation during paused recovery without losing canonical state or cached bytes.
-13. Apply confirmed account deletion and signed space deletion without confusing them with authorization failure.
+13. Apply confirmed account deletion and authority-confirmed space deletion without confusing them with authorization failure.
 
 Use controlled OAuth, PDS, and authority fixtures with the real archive for repeatable integration tests. Exercise the actual WebSocket and callback listeners, not only mocks that replay copied messages, so the tests cover authentication and delivery as well as projection logic. Keep performance tests separate from correctness scenarios.
 

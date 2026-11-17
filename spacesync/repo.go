@@ -127,22 +127,16 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 		if _, err := syntax.ParseTID(string(revision)); err != nil {
 			return localFailureOf(errors.New("invalid authority withdrawal revision"))
 		}
-		advanced, err := w.advancingWriterReceipt(did, string(revision), consume)
+		inventory, err := w.inventory(parent)
 		if err != nil {
 			return err
 		}
-		if !advanced {
-			inventory, err := w.inventory(parent)
-			if err != nil {
-				return err
+		if info, present := inventory[did]; !present || info.Removed {
+			if len(consume) == 0 {
+				return nil
 			}
-			if _, present := inventory[did]; !present {
-				if len(consume) == 0 {
-					return nil
-				}
-				_, err := sink.Apply(parent, events(), consume)
-				return err
-			}
+			_, err := sink.Apply(parent, events(), consume)
+			return err
 		}
 		// The fence is retired together with the verified replacement head,
 		// never before a download that might still fail.
@@ -152,6 +146,18 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 	previous, err := w.head(did)
 	if err != nil {
 		return err
+	}
+	// A callback token only requests a check. Confirm discovery at the authority
+	// before accepting a new writer's repository.
+	if previous == nil && len(consume) > 0 {
+		inventory, err := w.inventory(parent)
+		if err != nil {
+			return err
+		}
+		if info, present := inventory[did]; !present || info.Removed {
+			_, err := sink.Apply(parent, events(), consume)
+			return err
+		}
 	}
 	var stage *stagedRepo
 	if previous != nil {
@@ -175,6 +181,21 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 		kind = "snapshot"
 		w.manager.metrics.repoSnapshot(reason)
 		stage, err = w.stageSnapshot(parent, did, previous)
+	}
+	if apiErrorName(err) == "RepoNotFound" {
+		// Empty and absent space repos are equivalent. Confirm at the current
+		// DID endpoint before clearing any previously materialized records.
+		if refreshErr := w.manager.refreshDID(parent, did); refreshErr != nil {
+			return errors.Join(err, refreshErr)
+		}
+		stage, err = w.stageSnapshot(parent, did, previous)
+		if apiErrorName(err) == "RepoNotFound" {
+			if previous == nil {
+				_, err := sink.Apply(parent, events(), consume)
+				return err
+			}
+			return w.manager.removeRepoLocked(parent, sink, w.ref, did, "repoEmpty", previous.Rev, consume)
+		}
 	}
 	if err != nil {
 		if retryableSourceFailure(err) {
@@ -435,9 +456,6 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		if page.Cursor == nil {
 			terminal = page.Head
 			break
-		}
-		if page.Head != nil {
-			return nil, errors.New("oplog supplied terminal head on nonterminal page")
 		}
 		if seen[*page.Cursor] {
 			return nil, errors.New("oplog repeated opaque pagination cursor")

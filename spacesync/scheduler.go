@@ -83,7 +83,7 @@ func (m *Manager) startScheduler() {
 							w.authorization = "idle"
 						}
 					}
-					renew, retry, expiry := w.notifyRenew, w.retry, w.registered.expiresAt
+					renew, retry, expiry := w.registered.renewAt, w.retry, w.registered.expiresAt
 					w.mu.Unlock()
 					if now.Before(retry) {
 						m.schedule(ref, minTime(retry, expiry))

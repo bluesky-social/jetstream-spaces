@@ -98,7 +98,7 @@ type authorizationFixture struct {
 	exclusions                                         [][]string
 	relayOnly                                          bool
 	listCalls                                          map[syntax.SpaceRef]int
-	extraRepos                                         map[syntax.SpaceRef][]atproto.SpaceListRepos_Repo
+	extraRepos                                         map[syntax.SpaceRef][]fixtureWriter
 	repoOps                                            map[syntax.SpaceRef]any
 }
 
@@ -115,7 +115,7 @@ func newAuthorizationFixture(t *testing.T, types ...string) *authorizationFixtur
 		confidential: true, repos: make(map[syntax.SpaceRef]*authorizationFixtureRepo), grants: []string{"grant-one", "grant-two"},
 		maxAcquisitionsPerSecond: 1000,
 		credentialLifetime:       time.Hour, delegations: make(map[string]bool), credentialKeys: make(map[string]atcrypto.PublicKey), exchangeKeys: make(map[string]bool), attestations: make(map[string]bool),
-		listCalls: make(map[syntax.SpaceRef]int), extraRepos: make(map[syntax.SpaceRef][]atproto.SpaceListRepos_Repo), repoOps: make(map[syntax.SpaceRef]any)}
+		listCalls: make(map[syntax.SpaceRef]int), extraRepos: make(map[syntax.SpaceRef][]fixtureWriter), repoOps: make(map[syntax.SpaceRef]any)}
 	f.server = httptest.NewServer(f.host.handler(http.HandlerFunc(f.serveHTTP)))
 	t.Cleanup(f.server.Close)
 	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}})
@@ -243,18 +243,24 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			f.secrets = append(f.secrets, attestation)
 		}
 		_ = json.NewEncoder(w).Encode(out)
-	case "/xrpc/com.atproto.space.getSpaceCredential":
+	case "/xrpc/com.atproto.space.authorizeSpaceSync":
 		f.exchanges++
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Signature-Input") != "" || r.Header.Get("Signature") != "" {
 			f.t.Error("credential issuance used HTTP authentication")
 			authorizationFixtureError(w, 400, "InvalidRequest")
 			return
 		}
-		var input atproto.SpaceGetSpaceCredential_Input
+		var input atproto.SpaceAuthorizeSpaceSync_Input
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.DelegationToken == nil {
 			f.t.Error("credential issuance omitted delegation body")
 			authorizationFixtureError(w, 400, "InvalidRequest")
 			return
+		}
+		if input.Notify == nil || input.Notify.Token == "" || input.Notify.Endpoint != "https://host.example" {
+			f.t.Error("missing notification registration")
+		} else {
+			f.registrations++
+			f.secrets = append(f.secrets, input.Notify.Token)
 		}
 		token := *input.DelegationToken
 		public, _ := f.userKey.PublicKey()
@@ -270,7 +276,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		f.delegations[token] = true
-		keyID := input.CredentialKid
+		keyID := input.CredentialKey
 		boundKey, err := atcrypto.ParsePublicDIDKey(keyID)
 		if err != nil {
 			f.t.Error("credential issuance did not bind a valid holder key")
@@ -322,13 +328,13 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		if f.credentialOverride != nil {
 			f.secrets = append(f.secrets, *f.credentialOverride)
-			_ = json.NewEncoder(w).Encode(atproto.SpaceGetSpaceCredential_Output{Credential: *f.credentialOverride})
+			_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: *f.credentialOverride})
 			return
 		}
 		credential := f.signedToken(f.authorityKey, jwt.MapClaims{"exp": time.Now().Add(f.credentialLifetime).Unix(), "jti": fmt.Sprint(f.exchanges), "space": input.Space})
 		f.credentialKeys[credential] = boundKey
-		_ = json.NewEncoder(w).Encode(atproto.SpaceGetSpaceCredential_Output{Credential: credential})
-	case "/xrpc/com.atproto.space.registerNotify", "/xrpc/com.atproto.space.listRepos", "/xrpc/com.atproto.space.getRepo", "/xrpc/com.atproto.space.listRepoOps":
+		_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: credential})
+	case "/xrpc/com.atproto.space.listWriters", "/xrpc/com.atproto.space.getRepo", "/xrpc/com.atproto.space.listRepoOps":
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Atproto-Space-Credential ") {
 			f.t.Error("wrong credential authorization scheme")
 			authorizationFixtureError(w, 401, "AuthenticationRequired")
@@ -349,17 +355,6 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		ref := syntax.SpaceRef(r.URL.Query().Get("space"))
-		if r.URL.Path == "/xrpc/com.atproto.space.registerNotify" {
-			var registration struct {
-				Space string `json:"space"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&registration); err != nil {
-				f.t.Error(err)
-				authorizationFixtureError(w, 400, "InvalidRequest")
-				return
-			}
-			ref = syntax.SpaceRef(registration.Space)
-		}
 		if _, err := syntax.ParseSpaceRef(ref.String()); err != nil || claims["space"] != ref.String() {
 			f.t.Error("credential read crossed space boundary")
 			authorizationFixtureError(w, 401, "AuthenticationRequired")
@@ -385,18 +380,15 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		switch r.URL.Path {
-		case "/xrpc/com.atproto.space.registerNotify":
-			f.registrations++
-			_ = json.NewEncoder(w).Encode(map[string]string{"expiresAt": time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339Nano)})
-		case "/xrpc/com.atproto.space.listRepos":
+		case "/xrpc/com.atproto.space.listWriters":
 			ref := syntax.SpaceRef(r.URL.Query().Get("space"))
 			f.listCalls[ref]++
-			entries := []atproto.SpaceListRepos_Repo{}
+			entries := []fixtureWriter{}
 			if repo := f.repos[ref]; repo != nil && repo.present {
-				entries = append(entries, atproto.SpaceListRepos_Repo{Did: repo.did.String(), RepoRev: repo.rev, SpaceRev: repo.rev, Data: repo.hash[:]})
+				entries = append(entries, fixtureWriter{Did: repo.did.String(), RepoRev: repo.rev, SpaceRev: repo.rev, Data: repo.hash[:]})
 			}
 			entries = append(entries, f.extraRepos[ref]...)
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepos_Output{Repos: entries})
+			_ = json.NewEncoder(w).Encode(fixtureWriterPage{Repos: entries})
 		case "/xrpc/com.atproto.space.getRepo":
 			f.repoCalls++
 			repo := f.repos[syntax.SpaceRef(r.URL.Query().Get("space"))]
@@ -589,7 +581,7 @@ func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
 		attempts int
 		excluded bool
 	}{
-		{"user-retry", []string{"UserNotAuthorized"}, 403, "authorized", 2, true},
+		{"user-retry", []string{"AccountNotAuthorized"}, 403, "authorized", 2, true},
 		{"app-stop", []string{"AppNotAuthorized"}, 403, "appNotAuthorized", 1, false},
 		{"legacy-once", []string{"NotAuthorized"}, 403, "authorized", 2, true},
 		{"legacy-stop", []string{"NotAuthorized", "NotAuthorized"}, 403, "notAuthorized", 2, true},
@@ -601,7 +593,7 @@ func TestAuthorizationAcceptanceAuthorityErrors(t *testing.T) {
 		{"server", []string{"InternalError"}, 500, "authorityUnavailable", 1, false},
 		{"unknown", []string{"FutureAuthorityError"}, 403, "authorityRefused", 1, false},
 		{"deletion-refresh", []string{"SpaceDeleted"}, 400, "authorized", 2, false},
-		{"user-limit", []string{"UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized"}, 403, "userNotAuthorized", 5, true},
+		{"user-limit", []string{"AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized"}, 403, "userNotAuthorized", 5, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -886,7 +878,7 @@ func TestAuthorizationAcceptanceGrantExclusionsResetAfterStop(t *testing.T) {
 	defer cancel()
 	f := newAuthorizationFixture(t, "com.example.board")
 	f.grants = []string{"one", "two", "three", "four", "five"}
-	f.authorityErrors = []string{"UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized", "UserNotAuthorized"}
+	f.authorityErrors = []string{"AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized", "AccountNotAuthorized"}
 	_, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
 	waitAuthorizationState(t, ctx, runtime, "userNotAuthorized")
 	waitAuthorizationState(t, ctx, runtime, "authorized")

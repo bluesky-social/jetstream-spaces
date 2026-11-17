@@ -30,7 +30,7 @@ flowchart LR
     App <-->|Private app control| Sync[space-sync and archive]
     Sync -->|Private record and lifecycle events| App
     Sync -->|Credential exchange and writer inventory| Authority[Space authority]
-    Authority -->|Signed public callbacks| Sync
+    Authority -->|Public callbacks with per-space tokens| Sync
     Sync -->|Fetch and verify records| PDS
     Accounts[Public account Jetstream] -->|Account lifecycle events| Sync
 ```
@@ -75,7 +75,7 @@ The control connection uses a shared broker secret and the `spacesync.app.v1` We
 
 The private listener combines records from all managed spaces. Keep it reachable only by trusted backend services. Event filters select which events a consumer receives, but they do not enforce viewer access or restrict archive downloads.
 
-Separately, space-sync exposes a public HTTP listener for authority callbacks. It serves its DID document and receives signed write and space-deletion notifications. These notifications go directly to space-sync. Configure its public HTTPS origin and proxy as described in the [startup guide](SPACE_SYNC_APP_GUIDE.md#10-start-the-app-and-daemon).
+Separately, space-sync exposes a public HTTP listener for authority callbacks. It receives registration challenges and space-update hints with per-space secret tokens. It also serves a DID document for compatibility. These callbacks go directly to space-sync. Configure its public HTTPS origin and proxy as described in the [startup guide](SPACE_SYNC_APP_GUIDE.md#10-start-the-app-and-daemon).
 
 ## Go and TypeScript SDKs
 
@@ -148,7 +148,7 @@ sequenceDiagram
     App->>PDS: Create the activity record in Alice's space
     PDS-->>App: Record accepted
     App-->>Alice: Upload accepted
-    Authority->>Sync: Signed notifyWrite notification
+    Authority->>Sync: Token-authenticated notifySpaceUpdate
     Sync->>PDS: Fetch and verify changed records
     Sync-->>App: Activity record event over the event stream
     App->>App: Update the local activity view and save stream progress
@@ -181,7 +181,7 @@ sequenceDiagram
     App->>Authority: Check Bob's current access to Alice's space
     App->>PDS: Create the cheer in Bob's space
     PDS-->>App: Cheer accepted
-    Authority->>Sync: Signed notifyWrite notification for Bob's space
+    Authority->>Sync: Token-authenticated notifySpaceUpdate for Bob's space
     Sync->>PDS: Fetch and verify Bob's changed records
     Sync-->>App: Cheer record event over the event stream
     App->>App: Update the local cheer view and save stream progress
@@ -235,12 +235,12 @@ The app removes projected records when its consumer applies the relevant event a
 | --- | --- | --- |
 | A verified record deletion from the PDS | Remove the record when the delete event is applied. | Remove its older record values during background compaction. |
 | Catalogue reconciliation withdraws a space, or the authority's inventory withdraws an author | Apply each `repoRemoved` to that author in that space. | Remove the older scoped records during background compaction. The PDS records remain. |
-| An authenticated authority notification deletes a space | Remove the space's records when `spaceDeleted` is applied. | Purge that space's record data while applying the deletion. |
+| The current authority returns `SpaceDeleted` after a deletion hint | Remove the space's records when `spaceDeleted` is applied. | Purge that space's record data while applying the confirmed deletion. |
 | The daemon confirms an account deletion | Remove that author's records across spaces when the deleted-account event is applied. | Purge that author's record data across spaces while applying the deletion. |
 
 When withdrawing a space, remove its app-owned metadata without waiting for stream events. A space with no imported authors emits no withdrawal event.
 
-Compaction rewrites archive files to remove older record data. Its default interval is one hour, and a slow or failed pass can delay cleanup. Confirmed account and authenticated space deletions trigger a purge without waiting for that interval. The daemon blocks archive serving until that purge completes successfully.
+Compaction rewrites archive files to remove older record data. Its default interval is one hour, and a slow or failed pass can delay cleanup. Confirmed account and space deletions trigger a purge without waiting for that interval. The daemon blocks archive serving until that purge completes successfully.
 
 Revoking a reader's access, losing an OAuth grant, or deactivating an account does not delete the daemon's retained record data. The app must still stop serving data when viewer access or author visibility no longer permits it. Copies that a viewer already received remain outside these controls.
 

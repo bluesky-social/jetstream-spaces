@@ -15,10 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -44,7 +42,6 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "withdrawn")
 			other := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "unrelated")
 			did := syntax.DID("did:web:writer.example")
-			service := "did:web:app.example#space-sync"
 			signer, err := atcrypto.GeneratePrivateKeyP256()
 			require.NoError(t, err)
 			data, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "private": "original payload"})
@@ -87,26 +84,7 @@ func TestWithdrawalPreservesAuthenticatedDeletionAcrossRestart(t *testing.T) {
 			require.NoError(t, runtime.WaitReady(ctx))
 			notify := func() {
 				t.Helper()
-				method := syntax.NSID("com.atproto.space.notifySpaceDeleted")
-				token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, authorityKey)
-				require.NoError(t, err)
-				body, err := json.Marshal(map[string]string{"space": ref.String()})
-				require.NoError(t, err)
-				// The callback must complete while withdrawal owns both work and the
-				// paused generation lock; it cannot wait for Sink.Apply to finish.
-				callbackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-				defer cancel()
-				req, err := http.NewRequestWithContext(callbackCtx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
-				require.NoError(t, err)
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer "+token)
-				response, err := DefaultHTTPClient(true).Do(req)
-				require.NoError(t, err, "authenticated deletion callback did not return before withdrawal release: %v", err)
-				defer func() { _ = response.Body.Close() }()
-				if response.StatusCode != http.StatusNoContent {
-					body, _ := io.ReadAll(response.Body)
-					t.Fatalf("authenticated deletion callback: HTTP %d %s", response.StatusCode, body)
-				}
+				require.NoError(t, m.receipt(sourceReceipt{Space: ref, Deleted: true}))
 			}
 			if scenario == "overlapping-callback" {
 				m.apply.Lock()
@@ -308,7 +286,6 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	defer cancel()
 	ref := syntax.NewSpaceRef("did:web:authority.example", "com.example.space", "reselected")
 	did := syntax.DID("did:web:writer.example")
-	service := "did:web:app.example#space-sync"
 	signer, err := atcrypto.GeneratePrivateKeyP256()
 	require.NoError(t, err)
 	initial, err := atdata.MarshalCBOR(map[string]any{"$type": "com.example.record", "version": int64(1)})
@@ -324,9 +301,6 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 	t.Cleanup(app.Close)
 	m, err := New(Options{PublicOrigin: "https://app.example", Directory: writer.manager.opts.Directory, Authorization: fixtureAuthorization(), App: testAppCaller{root: app.URL}, PublicJetstreamURL: app.URL, DataDir: writer.manager.opts.DataDir, AllowLoopback: true})
 	require.NoError(t, err)
-	publicKey, err := signer.PublicKey()
-	require.NoError(t, err)
-	m.opts.Directory.(*identity.MockDirectory).Insert(identity.Identity{DID: ref.SpaceAuthority(), Handle: syntax.HandleInvalid, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: publicKey.Multibase()}}})
 	writer.manager = m
 	m.workers[ref] = writer
 	m.catalogue = catalogue{revision: "selected", spaces: map[syntax.SpaceRef]struct{}{ref: {}}}
@@ -336,18 +310,14 @@ func TestWithdrawalKeepsNewerAuthenticatedWriteForReselection(t *testing.T) {
 		bootstrap: func(ctx context.Context, sink *archive.Sink) error { return writer.refresh(ctx, sink, did, nil) },
 	})
 	require.NoError(t, runtime.WaitReady(ctx))
-	method := syntax.NSID("com.atproto.space.notifyWrite")
-	token, err := auth.SignServiceAuth(ref.SpaceAuthority(), service, time.Minute, &method, signer)
-	require.NoError(t, err)
+	method := syntax.NSID("com.atproto.space.notifySpaceUpdate")
 	hash := lthash.New()
 	hash.Add([]byte("com.example.record/same/" + fixtureCID(t, final, cid.DagCBOR).String()))
 	digest := hash.Sum256()
-	body, err := json.Marshal(atproto.SpaceNotifyWrite_Input{Space: ref.String(), Repo: did.String(), RepoRev: finalRev, Data: digest[:]})
-	require.NoError(t, err)
+	body := fixtureNotificationBody(t, m, repoNotification{Space: ref.String(), Repo: did.String(), RepoRev: finalRev, Data: digest[:]})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+runtime.Addr()+"/xrpc/"+method.String(), bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
 	response, err := DefaultHTTPClient(true).Do(req)
 	require.NoError(t, err)
 	_ = response.Body.Close()
