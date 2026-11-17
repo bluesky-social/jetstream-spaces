@@ -213,6 +213,7 @@ describe('SpaceSyncStream.live', () => {
       rkey: rkeyOf(2),
       cid: CID,
       record: { $type: note.$type, text: 'x'.repeat(21) },
+      valid: false,
     })
     expect(errors.map((e) => e instanceof RecordValidationError)).toEqual([
       true,
@@ -232,6 +233,7 @@ describe('SpaceSyncStream.live', () => {
         rev: '3l3qo2vutsw2b',
         cid: CID,
         record: { $type: note.$type, text: 'note 1' },
+        valid: true,
       })
     } else {
       expect.fail('expected a put commit')

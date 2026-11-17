@@ -4,7 +4,6 @@ import {
   type TypedLexMap,
   isLexValue,
   isPlainObject,
-  isTypedLexMap,
 } from '@atproto/lex-data'
 import { type JsonValue, jsonToLex } from '@atproto/lex-json'
 import {
@@ -36,6 +35,15 @@ export type WireRecordCbor = Uint8Array
  * over it so each source narrows to the one it produces.
  */
 export type WireRecord = WireRecordJson | WireRecordCbor
+
+// The top-level check of a value already known to be lex data (converted
+// strictly, or checked with isLexValue): isTypedLexMap would walk the whole
+// record again.
+function isTypedLexMapShallow(lex: LexValue): lex is TypedLexMap {
+  if (!isPlainObject(lex)) return false
+  const type = lex['$type']
+  return typeof type === 'string' && type.length > 0
+}
 
 /**
  * A converted event: a put's record is atproto data, validated when its
@@ -78,7 +86,7 @@ export function parseWireRecord(record: WireRecord): TypedLexMap {
       cause: err,
     })
   }
-  if (!isTypedLexMap(lex)) {
+  if (!isTypedLexMapShallow(lex)) {
     const got =
       lex === null ? 'null' : Array.isArray(lex) ? 'array' : typeof lex
     throw new MalformedError(`record is not a $type'd object (got ${got})`)

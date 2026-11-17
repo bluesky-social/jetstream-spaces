@@ -130,7 +130,7 @@ Every read takes a space type first; events of other space types are dropped (`a
 
 Records are authored by arbitrary users, so they are always validated; this cannot be turned off:
 
-- **With a record schema** in `collections`, each record is validated against it, record key included. A valid record is typed by the schema (`ValidPutCommit`). One the schema rejects is still yielded, as an `InvalidPutCommit` carrying its `validationError` (a `LexValidationError` from `@atproto/lex-schema`): check it before trusting the record, as above.
+- **With a record schema** in `collections`, each record is validated against it, record key included. A valid record is typed by the schema (`ValidPutCommit`). One the schema rejects is still yielded, as an `InvalidPutCommit` carrying its `validationError` (a `LexValidationError` from `@atproto/lex-schema`): check it before trusting the record, as above. `commit.valid` tells the cases apart: `true`, `false`, or `undefined` for a record read without a schema.
 - **Without a schema** (an NSID, or no `collections` filter), a record is only checked to be an object with a non-empty string `$type`, and is typed loosely (`UnvalidatedCommit`).
 - **In both cases**, a record that is not valid atproto data (e.g. a float), or not a `$type`'d object, has no representation: it is skipped and reported to `onError` as a `RecordValidationError`.
 

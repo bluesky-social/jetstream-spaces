@@ -598,21 +598,28 @@ interface PutCommit<
   cid: CidString
   record: TRecord
 }
-interface ValidPutCommit<TRecordSchema extends RecordSchema> extends PutCommit<
-  InferOutput<TRecordSchema>
-> {
+// `valid` discriminates the three kinds of put: true (validated), false
+// (rejected by its schema), undefined (no schema).
+interface ValidPutCommit<
+  TRecordSchema extends RecordSchema = RecordSchema
+> extends PutCommit<InferOutput<TRecordSchema>> {
   validationError?: never
+  valid: true
 }
 interface InvalidPutCommit<
-  TRecordSchema extends RecordSchema
+  TRecordSchema extends RecordSchema = RecordSchema
 > extends PutCommit<TypedLexMap<TRecordSchema['$type']>> {
   validationError: LexValidationError // from @atproto/lex-schema
+  valid: false
 }
 
 // Records checked to be `$type`'d objects only (no schema): weakly typed.
-type UnvalidatedCommit = PutCommit | DeleteCommit
+type UnvalidatedCommit = (PutCommit | DeleteCommit) & {
+  validationError?: never
+  valid?: undefined
+}
 
-type TypedCommit<TRecordSchema extends RecordSchema> =
+type TypedCommit<TRecordSchema extends RecordSchema = RecordSchema> =
   // If TRecordSchema is a union, distributes over each member.
   TRecordSchema extends unknown
     ?
@@ -1125,7 +1132,7 @@ type CollectionFilter<S = Space> =
 - A `Uint8Array` is decoded with `@atproto/lex-cbor` `decode`, then checked with `isLexValue` (`@atproto/lex-data`): `decode` also returns values outside the atproto data model (floats, and integers past 2^53 as `BigInt`) that strict `jsonToLex` rejects.
 - Otherwise the value goes through `jsonToLex(record, { strict: true })` (`@atproto/lex-json`), which rejects non-integer numbers and malformed `$link`/`$bytes`.
 - Any failure → `MalformedError('record is not valid atproto data', { cause })`.
-- The result must be a plain object (prototype `Object.prototype` or `null`) with a non-empty string `$type`, else `MalformedError("record is not a $type'd object (got <type>)")`.
+- The result must be a plain object (`isPlainObject` from `@atproto/lex-data`: prototype `Object.prototype` or `null`) with a non-empty string `$type`, checked at the top level only, since its values were just converted or checked (`isTypedLexMap` would walk the record again), else `MalformedError("record is not a $type'd object (got <type>)")`.
 
 `validateRecord(schema, rkey, value)`:
 
@@ -1135,7 +1142,7 @@ type CollectionFilter<S = Space> =
 `toEvent(wireEvent, schemasByNsid)`:
 
 - Events that are not commits, and deletes, need no conversion.
-- For puts: `parseWireRecord`; a failure means the event cannot be yielded (section 8.3). If the collection has a schema, `validateRecord`: a failure makes an `InvalidPutCommit` (the converted record and its `validationError`), a success a `ValidPutCommit` (the parsed record). Without a schema, the converted record makes an `UnvalidatedCommit`.
+- For puts: `parseWireRecord`; a failure means the event cannot be yielded (section 8.3). If the collection has a schema, `validateRecord`: a failure makes an `InvalidPutCommit` (the converted record, its `validationError`, `valid: false`), a success a `ValidPutCommit` (the parsed record, `valid: true`). Without a schema, the converted record makes an `UnvalidatedCommit` (`valid: undefined`).
 
 #### 8.3 Shaping reads
 
