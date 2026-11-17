@@ -280,6 +280,10 @@ export class SpaceSyncStream {
     const { nsids } = parseCollectionFilters(schema, options.collections ?? [])
     const budget = this.#snapshotBufferBytes ?? 64 * 1024 * 1024
     if (!(budget > 0)) throw new RangeError('snapshotBufferBytes must be > 0')
+    const blockConcurrency = this.#blockConcurrency ?? 4
+    if (!(Number.isSafeInteger(blockConcurrency) && blockConcurrency >= 1)) {
+      throw new RangeError('blockConcurrency must be a positive integer')
+    }
     const afterSeq = options.afterSeq ?? (await options.cursor?.load()) ?? 0
     for (const [name, value] of [
       ['afterSeq', afterSeq],
@@ -304,7 +308,7 @@ export class SpaceSyncStream {
       // Half for the download being delivered, half for prefetches.
       outstandingHwmBytes: Math.ceil(budget / 2),
       tailHwmBytes: Math.ceil(budget / 2),
-      blockConcurrency: this.#blockConcurrency,
+      blockConcurrency,
       signal: options.signal,
       onError: options.onError,
       maxReplans: options.maxReplans,

@@ -292,7 +292,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 **Messages** ([Messages](#messages)):
 
-- **C14** An unknown method, including `constructor` and `__proto__`, is answered `MethodNotFound`.
+- **C14** An unknown method, including `constructor` and `__proto__`, is answered `MethodNotFound`, under the request deadline like any other request (a stalled answer drops the connection, as in C19).
 - **C15** Requests run concurrently: a slow handler does not delay reading or answering later requests, and responses may go out of order.
 - **C16** Request IDs above 2^53 are handled exactly, up to `"18446744073709551615"`.
 - **C17** A request unanswered at its deadline is answered `Unavailable`; its handler's signal aborts with a `TimeoutError`; a later `respond()` rejects with `Unavailable`; exactly one response goes out for the request.
@@ -829,7 +829,7 @@ When the server sends an error frame and closes, the client reports `XrpcSubscri
 #### 5.1 Parameters resolved at the first pull
 
 1. **Decompression**: archive blocks are decompressed with `node:zlib`'s `zstdDecompressSync` (section 5.4).
-2. **Buffer budget**: `snapshotBufferBytes ?? 64 MiB`, which must be `> 0`, else `RangeError`. The head download limit and the prefetch (tail) limit are each `ceil(budget / 2)`.
+2. **Buffer budget**: `snapshotBufferBytes ?? 64 MiB`, which must be `> 0`, else `RangeError`. The head download limit and the prefetch (tail) limit are each `ceil(budget / 2)`. `blockConcurrency ?? 4` must be a positive safe integer, else `RangeError`.
 3. **Window**: `afterSeq = options.afterSeq ?? await options.cursor?.load() ?? 0`, and `beforeSeq = options.beforeSeq`. Each must be a non-negative safe integer when defined, else `RangeError`.
 4. **Fetch**: `fetch ?? globalThis.fetch`.
 
@@ -895,7 +895,7 @@ interface RetryPolicy {
 **Scheduler (`blockSource`).** Downloads are emitted strictly in plan order. Plan entries partition seq space in ascending order, so frames come out in seq order without a reorder buffer.
 
 - The **head** download streams its frames to the consumer. Downloads behind it are **prefetched** ("tails").
-- In flight at once: at most **1 segment** download and at most **`blockConcurrency` (default 4, minimum 1)** block downloads.
+- In flight at once: at most **1 segment** download and at most **`blockConcurrency` (default 4, a positive integer)** block downloads.
 - Admission is in order: the next download starts only while its own kind's budget allows. The scheduler never skips ahead.
 - Each prefetch buffers frames up to a byte limit (the head gets the head limit, tails the tail limit; default 32 MiB each), then pauses its reader until frames are consumed.
 - **Error**: a failure is raised at its ordered position, after the frames already delivered. A `DownloadError` without `entry` is re-wrapped with `entry` set to the failing plan entry.
@@ -1381,7 +1381,7 @@ Not offered: wire records in what reads yield (every record is converted to atpr
 | Error                                           | Shape                                                                                 | Thrown or reported when                                                                                                                                                                                                                          | Fatal?                             |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
 | `TypeError`                                     | —                                                                                     | `new SpaceSyncStream` with an unparsable or non-http(s) service; an undeclared collection or wildcard filter (synchronously at the call); `collections` with `kinds` lacking `commit` (first pull); indexer registration and completeness (§9.1) | yes                                |
-| `RangeError`                                    | —                                                                                     | filter limits; cursor outside `[0, 1e15)`; invalid `afterSeq`/`beforeSeq`; `snapshotBufferBytes <= 0`; `idleTimeoutMs <= 0`                                                                                                                      | yes                                |
+| `RangeError`                                    | —                                                                                     | filter limits; cursor outside `[0, 1e15)`; invalid `afterSeq`/`beforeSeq`; `snapshotBufferBytes <= 0`; `blockConcurrency` not a positive integer; `idleTimeoutMs <= 0`                                                                                                                      | yes                                |
 | `MalformedError` | `extends Error`, name `MalformedError` | live: an undecodable frame → `onError`, the frame is skipped. Archive: undecodable segment, block, zstd frame or row, or an unknown plan entry mode → thrown. A fetched dictionary that is not a zstd structured dictionary → thrown. Records: the `cause` of a `RecordValidationError` (section 8.3) | live frames no; archive and dictionary yes |
 | `XrpcSubscriptionError`                         | `extends LexError` (`error` code, `message`)                                          | an error frame (`ConsumerTooSlow`, `InternalError`) → `onError`; the connection is redialed                                                                                                                                                      | no                                 |
 | `ArchiveChangedError`                           | `{ expectedSeq, receivedSeq }`                                                        | §7                                                                                                                                                                                                                                               | yes                                |
@@ -1465,7 +1465,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 - **S32** A transient download failure re-plans from the last delivered seq without duplicates, reporting a `DownloadError` with its plan entry to `onError`.
 - **S33** A sealed tip that moves backwards within a read fails it with `ArchiveChangedError`; aborting ends it normally.
 - **S34** Planning: an empty archive ends at once; a page whose tip is below `afterSeq` is accepted (nothing planned); a page that makes no progress fails the read.
-- **S35** Downloads run in plan order, with at most one segment and `blockConcurrency` blocks in flight (one at a time when it is 1); a failure surfaces at its position after the frames before it; an unknown plan mode is rejected; stopping a read early lets the prefetched downloads settle before it returns.
+- **S35** Downloads run in plan order, with at most one segment and `blockConcurrency` blocks in flight (one at a time when it is 1; anything but a positive integer is a `RangeError` before any request); a failure surfaces at its position after the frames before it; an unknown plan mode is rejected; stopping a read early lets the prefetched downloads settle before it returns.
 - **S36** `getBlock` retries a network failure and a 503 (`onRetry` attempts 1 and 2) and fails at once on 404; `getSegment` resumes a broken body with `Range: bytes=<n>-` and `If-Range: <etag>` and splices exactly; a 200 to a resume request fails the download.
 
 #### 14.6 Replay (§6)
@@ -1482,7 +1482,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 - **S43** Routing, with exact event objects including `uri`: a put to `put`, a delete to `del` (`reason: 'deleted'`), a sync to `authorReset`, `repoRemoved` to `authorRemoved`, `spaceDeleted` to `deleted`, an account to the account handler; each event acknowledged.
 - **S44** A record failing its schema, its key, conversion (a float) or lacking `$type` reaches `del` with `reason: 'invalid'` and the error, from JSON and from DAG-CBOR alike (validation cannot be turned off); a commit of an unregistered collection is acknowledged without a call.
 - **S45** Ordering: commits of the same record run in order; other records (another space, another author) run concurrently, up to the concurrency limit; sync, scope and account events wait for everything before them and run alone (e.g. `put, put, sync, put, account, put` keeps that order around the barriers).
-- **S46** The first handler error stops dispatch, is not acknowledged, and rejects the run once in-flight handlers settle; an abort stops dispatch and aborts the handler signal.
+- **S46** The first handler error stops dispatch, is not acknowledged, and rejects the run once in-flight handlers settle; a fatal read error aborts the handler signal and rejects the run, also only once in-flight handlers settle; an abort stops dispatch and aborts the handler signal.
 
 #### 14.8 Runner and cursors (§7, §10)
 

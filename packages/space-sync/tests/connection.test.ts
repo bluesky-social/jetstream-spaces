@@ -245,6 +245,33 @@ describe('stalls', () => {
   })
 })
 
+describe('unknown methods', () => {
+  // C14, C19
+  it('answers MethodNotFound under the deadline, dropping a connection that stalls', async () => {
+    const transport = new ManualTransport()
+    const controller = await SpaceSyncController.startWithProvider(
+      {
+        service: 'http://127.0.0.1:3002',
+        brokerSecret: 'secret',
+        transport,
+        requestTimeoutMs: 50,
+      },
+      { listManagedSpaces: () => [], getAuthorization: async () => {} },
+    )
+    const [first] = transport.connections
+    if (!first) throw new Error('no connection')
+    first.sender.stalled = true
+    first.push(JSON.stringify({ id: '1', method: 'nope', params: {} }))
+    await waitFor(() => first.sender.closes.length > 0)
+    expect(first.sender.closes).toEqual([CloseCode.Abnormal])
+    first.sender.flushAll()
+    expect(first.sender.sent).toEqual([
+      JSON.stringify({ id: '1', error: 'MethodNotFound' }),
+    ])
+    await controller.close()
+  })
+})
+
 /**
  * A transport whose every dial fails, as ws-client runs them: each failure
  * is handed to `beforeReconnect`, and a rejection ends the stream.

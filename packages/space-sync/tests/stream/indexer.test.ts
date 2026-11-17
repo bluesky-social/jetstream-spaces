@@ -601,6 +601,40 @@ describe('SpaceSyncIndexer dispatch', () => {
   })
 
   // S46
+  it('rejects with a read error only once in-flight handlers settle, aborting their signal', async () => {
+    const readError = new Error('read failed')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let signal: AbortSignal | undefined
+    const indexer = new SpaceSyncIndexer(board)
+      .commit(note, {
+        put: (_e, ctx) => {
+          signal = ctx.signal
+          return gate
+        },
+        del: () => {},
+      })
+      .space(spaceHandlers())
+      .account(() => {})
+    async function* failing(): AsyncGenerator<EventBatch<BoardEvent>> {
+      yield { events: [put(1)], lastCursor: 1 }
+      throw readError
+    }
+    const acked: number[] = []
+    let settled = false
+    const running = indexer
+      .run(failing(), { ack: (e) => acked.push(e.seq) })
+      .finally(() => (settled = true))
+    running.catch(() => {})
+    await waitFor(() => signal?.aborted === true)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
+    release()
+    await expect(running).rejects.toBe(readError)
+    expect(acked).toEqual([1])
+  })
+
+  // S46
   it('aborts the handler signal as soon as the caller aborts, stops dispatch, and resolves', async () => {
     const controller = new AbortController()
     const seen: number[] = []

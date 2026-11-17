@@ -572,6 +572,9 @@ export class SpaceSyncIndexer<S extends Space = Space> {
     } finally {
       ctx.signal?.removeEventListener('abort', onAbort)
       runAbort.abort() // guarantee the handler signal fires on wind-down
+      // A failed read skips the drain above: never settle while dispatched
+      // handlers still run (they would ack, or write, after the flush).
+      await settleAll()
     }
   }
 }

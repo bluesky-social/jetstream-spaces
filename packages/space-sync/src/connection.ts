@@ -19,6 +19,11 @@ export type RequestHandler = (
   operation: IncomingOperation,
 ) => Promise<void>
 
+// An unknown method is answered like any other request: under its deadline,
+// cancelled with its connection, and dropping a connection that stalls.
+const methodNotFound: RequestHandler = (_params, operation) =>
+  operation.fail('MethodNotFound')
+
 export interface ConnectionOptions {
   sender: MessageSender
   /** Keyed by method. A Map, so `constructor` or `__proto__` never resolve. */
@@ -186,8 +191,7 @@ export class Connection {
   }
 
   #onRequest({ id, method, params }: RequestEnvelope): void {
-    const handler = this.#handlers.get(method)
-    if (!handler) return this.#sendError(id, 'MethodNotFound')
+    const handler = this.#handlers.get(method) ?? methodNotFound
 
     const operation: IncomingOperation = new IncomingOperation(
       id,
@@ -237,10 +241,6 @@ export class Connection {
 
   #send(message: string): Promise<void> {
     return this.#sender.send(message)
-  }
-
-  #sendError(id: bigint, code: ErrorCode): void {
-    this.#send(encodeError(id, code)).catch(() => {})
   }
 }
 

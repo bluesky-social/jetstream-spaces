@@ -43,6 +43,24 @@ const noRetry = { maxAttempts: 1 }
 const seqs = (events: { seq: number }[]) => events.map((e) => e.seq)
 
 describe(SpaceSyncStream.prototype.snapshot, () => {
+  // S35
+  it.each([0, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects blockConcurrency %s before any request',
+    async (blockConcurrency) => {
+      const archive = fakeArchive({ pages: [] })
+      const stream = new SpaceSyncStream({
+        compress: false,
+        service: SERVICE,
+        fetch: archive.fetch,
+        blockConcurrency,
+      })
+      await expect(collect(stream.snapshot(board))).rejects.toThrow(
+        new RangeError('blockConcurrency must be a positive integer'),
+      )
+      expect(archive.urls).toEqual([])
+    },
+  )
+
   // S28
   it('pages planSnapshot without protocolVersion, pinning the sealed tip', async () => {
     const archive = fakeArchive({
