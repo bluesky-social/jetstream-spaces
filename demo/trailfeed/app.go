@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/space-sync/appclient"
-	"github.com/bluesky-social/space-sync/localnet"
 )
 
 const (
@@ -114,11 +114,11 @@ func (cfg *Config) validate() error {
 		u.Host = strings.ToLower(u.Host)
 		*value = u.String()
 	}
-	syncURL, err := localnet.LocalRootURL(cfg.SyncURL)
+	syncURL, err := parseRootURL(cfg.SyncURL)
 	if err != nil {
 		return fmt.Errorf("invalid private space-sync URL: %w", err)
 	}
-	cfg.SyncURL = strings.TrimSuffix(syncURL.String(), "/")
+	cfg.SyncURL = syncURL.String()
 	for _, id := range []string{cfg.SpaceType, cfg.ActivityCollection, cfg.CheerCollection} {
 		if _, err := syntax.ParseNSID(id); err != nil {
 			return fmt.Errorf("invalid schema identifier: %w", err)
@@ -131,6 +131,24 @@ func (cfg *Config) validate() error {
 		return errors.New("listen address, data directory, and broker token file are required")
 	}
 	return nil
+}
+
+func parseRootURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") || (u.Path != "" && u.Path != "/") || (u.RawPath != "" && u.RawPath != "/") {
+		return nil, errors.New("expected an absolute root http or https URL without credentials, path, query, or fragment")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return nil, errors.New("port must be numeric and between 1 and 65535")
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return nil, errors.New("URL port must not be empty")
+	}
+	u.Path = ""
+	u.RawPath = ""
+	return u, nil
 }
 
 func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {

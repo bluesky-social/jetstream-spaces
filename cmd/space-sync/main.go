@@ -16,8 +16,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
-	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/spacesync"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/urfave/cli/v3"
@@ -69,11 +69,15 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
-	if err := localnet.ValidateLocalListen(cmd.String("listen")); err != nil {
+	listenLocal, err := appwire.ValidateListenAddr(cmd.String("listen"))
+	if err != nil {
 		return fmt.Errorf("invalid --listen: %w", err)
 	}
-	if address := cmd.String("debug-listen"); address != "" {
-		if err := localnet.ValidateLocalListen(address); err != nil {
+	debugAddr := cmd.String("debug-listen")
+	debugLocal := true
+	if debugAddr != "" {
+		debugLocal, err = appwire.ValidateListenAddr(debugAddr)
+		if err != nil {
 			return fmt.Errorf("invalid --debug-listen: %w", err)
 		}
 	}
@@ -92,7 +96,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Duration("full-inventory-interval") <= 0 {
 		return fmt.Errorf("--full-inventory-interval must be positive")
 	}
-	publicURL, err := localnet.RootURL(cmd.String("public-jetstream-url"))
+	publicURL, err := appwire.RootURL(cmd.String("public-jetstream-url"))
 	if err != nil {
 		return fmt.Errorf("invalid --public-jetstream-url: %w", err)
 	}
@@ -106,8 +110,14 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if err := logLevel.UnmarshalText([]byte(cmd.String("log-level"))); err != nil {
 		return fmt.Errorf("invalid --log-level: %w", err)
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
+	logger := slog.New(slog.NewJSONHandler(cmd.ErrWriter, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
+	if !listenLocal {
+		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--listen", "address", cmd.String("listen"))
+	}
+	if debugAddr != "" && !debugLocal {
+		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--debug-listen", "address", debugAddr)
+	}
 	registry := prometheus.NewRegistry()
 	dir := identitycache.NewDefaultDirectory(cmd.Int("did-cache-size"))
 	base := dir.Inner.(*identity.BaseDirectory)
@@ -116,7 +126,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	base.HTTPClient = *client
 	base.PLCClient = client
 	if configured := cmd.String("plc-url"); configured != "" {
-		plcURL, err := localnet.RootURL(configured)
+		plcURL, err := appwire.RootURL(configured)
 		if err != nil {
 			return fmt.Errorf("invalid --plc-url: %w", err)
 		}

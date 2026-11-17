@@ -63,11 +63,11 @@ func assertCode(t *testing.T, err error, code string) {
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1"} {
+	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1", "http://space-sync:3002"} {
 		_, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}})
 		require.NoError(t, err, "config root %q", root)
 	}
-	for _, root := range []string{"https://public.example", "http://127.0.0.1:0", "http://user:secret@localhost", "http://localhost/path", "http://localhost?", "http://localhost#"} {
+	for _, root := range []string{"ws://localhost:3002", "http://127.0.0.1:0", "http://user:secret@localhost", "http://localhost/path", "http://localhost?", "http://localhost#"} {
 		_, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}})
 		require.Error(t, err, "accepted %s", root)
 	}

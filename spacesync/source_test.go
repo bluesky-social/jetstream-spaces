@@ -23,11 +23,11 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/internal/testhttp"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/bluesky-social/space-sync/protocol"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -298,16 +298,20 @@ func TestConstructorAndSafeLocalNetworkPolicy(t *testing.T) {
 		allowed bool
 	}{
 		{"http://localhost", true}, {"http://127.0.0.1", true}, {"http://[::1]", true},
-		{"https://10.1.2.3", true}, {"https://192.168.1.2", true}, {"https://169.254.1.2", true},
-		{"http://10.1.2.3", true}, {"http://192.168.1.2", true}, {"http://169.254.1.2", true},
-		{"http://public.example", false}, {"https://public.example", false},
+		{"http://space-sync:3002", true}, {"https://10.1.2.3", true}, {"http://192.168.1.2", true},
+		{"ws://localhost", false}, {"http://localhost/path", false}, {"http://user:pass@localhost", false},
 	} {
-		_, err := localnet.LocalRootURL(scenario.root)
+		_, err := appwire.RootURL(scenario.root)
 		if (err == nil) != scenario.allowed {
 			t.Errorf("app transport policy for %s: %v", scenario.root, err)
 		}
 	}
-	require.Error(t, localnet.ValidateLocalListen("0.0.0.0:3002"), "public listener accepted")
+	local, err := appwire.ValidateListenAddr("127.0.0.1:3002")
+	require.NoError(t, err)
+	require.True(t, local)
+	local, err = appwire.ValidateListenAddr("0.0.0.0:3002")
+	require.NoError(t, err)
+	require.False(t, local)
 	if _, err := DefaultHTTPClient(false).Get(server.URL); err == nil {
 		t.Fatal("loopback upstream accepted without development opt-in")
 	}

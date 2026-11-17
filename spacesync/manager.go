@@ -23,10 +23,10 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	spacesyncapi "github.com/bluesky-social/space-sync/api/spacesync"
 	"github.com/bluesky-social/space-sync/identitycache"
+	"github.com/bluesky-social/space-sync/internal/appwire"
 	jetstream "github.com/bluesky-social/space-sync/jetstream"
 	"github.com/bluesky-social/space-sync/jetstream/archive"
 	"github.com/bluesky-social/space-sync/jetstream/segment"
-	"github.com/bluesky-social/space-sync/localnet"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/semaphore"
 )
@@ -157,7 +157,7 @@ func New(opts Options) (*Manager, error) {
 	if opts.PublicJetstreamURL == "" {
 		return nil, errors.New("canonical public Jetstream account endpoint is required")
 	}
-	if _, err := localnet.RootURL(opts.PublicJetstreamURL); err != nil {
+	if _, err := appwire.RootURL(opts.PublicJetstreamURL); err != nil {
 		return nil, fmt.Errorf("invalid public Jetstream URL: %w", err)
 	}
 	if opts.Directory == nil {

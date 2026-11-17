@@ -20,7 +20,7 @@ Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for 
 
 The browser UI is a [Lit](https://lit.dev/) application made of web components. The source lives in [`web/`](web). `npm run build` bundles the Lit components and Leaflet into [`static/app.js`](static/app.js) and [`static/app.css`](static/app.css). The Go app embeds those files with `//go:embed` together with the templates and Lexicons, so the deployed app is a **single Go binary**. The Dockerfile rebuilds the bundle in a Node stage and embeds that result in the Go build. The final application container is distroless and runs no Node process.
 
-The Compose deployment also carries the `space-sync` daemon binary in the same image, because the two processes share a loopback network. The app itself has no external asset directory and no separate web server.
+The Compose deployment also carries the `space-sync` daemon binary in the same image. The app itself has no external asset directory and no separate web server.
 
 ## Mapping
 
@@ -35,7 +35,7 @@ Every activity card shows its map. The route is fetched from the app's own `/rou
 
 ## Requirements
 
-Run all commands from the repository root. You need OpenSSL and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose and create a Cloudflare Tunnel. For local Go processes, use an HTTPS reverse proxy and Go 1.27.3 or the repository's Nix development shell. To rebuild the frontend, use Node.js and npm.
+Run all commands from the repository root. You need OpenSSL, an HTTPS reverse proxy (or tunnel/ingress), and accounts on an existing Spaces-capable PDS. For containers, install Docker with Docker Compose. For local Go processes, install Go 1.27.3 or use the repository's Nix development shell. To rebuild the frontend, use Node.js and npm.
 
 Run one app process against each app database. The demo does not coordinate OAuth refresh or membership decisions across replicas. SQLite stores OAuth tokens, private keys, browser sessions, pending sign-in state, activity metadata, and parsed route geometry.
 
@@ -68,7 +68,7 @@ The public proxy must expose these routes without an extra proxy login challenge
 - `POST /xrpc/com.atproto.space.confirmRegistration` confirms registration by echoing the authority challenge.
 - `POST /xrpc/com.atproto.space.notifySpaceUpdate` receives token-authenticated write, removal, deletion, and expiry hints.
 
-Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. See the [recommended deployment layout](../../README.md#suggested-deployment).
+Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. See the [recommended deployment layout](../../docs/SECURITY_BOUNDARY.md#suggested-deployment).
 
 Do not expose the daemon's private listener on port 3002. It serves app control, the event stream, and archived records from all managed spaces.
 
@@ -161,24 +161,16 @@ The app serves the configured schemas at `/lexicons/<space-type>.json`, `/lexico
 
 ## Run with Docker Compose
 
-The [`compose.yaml`](compose.yaml) starts services named `app`, `space-sync`, and `cloudflared`. It builds both Go programs and the Lit bundle into the `space-sync-trailfeed:local` image. Its build context is the repository root. The tunnel uses `cloudflare/cloudflared:2026.11.0`.
+The [`compose.yaml`](compose.yaml) starts `app` and `space-sync`. It builds both Go programs and the Lit bundle into the `space-sync-trailfeed:local` image using the repository root as build context.
 
-Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). Add these published application routes in this order:
-
-| Order | Hostname | Path | Service |
-| --- | --- | --- | --- |
-| 1 | `trailfeed.example.com` | `^/xrpc/com\.atproto\.space\.(confirmRegistration\|notifySpaceUpdate)$` | `http://app:3004` |
-| 2 | `trailfeed.example.com` | All paths | `http://app:3000` |
-
-Export the daemon's public origin, the app URL, and the tunnel token before startup:
+Export the public HTTPS app URL and daemon origin before startup:
 
 ```sh
 export TRAILFEED_PUBLIC_URL='https://trailfeed.example.com'
 export SPACE_SYNC_PUBLIC_ORIGIN='https://trailfeed.example.com'
-export CLOUDFLARE_TUNNEL_TOKEN='<your tunnel token>'
 ```
 
-Compose rejects an unset or empty `TRAILFEED_PUBLIC_URL`, `SPACE_SYNC_PUBLIC_ORIGIN`, or `CLOUDFLARE_TUNNEL_TOKEN` before it starts any service. The app's public URL is bound into OAuth client metadata and the saved app configuration, so there is no safe fallback. Compose accepts these deployment settings:
+Compose rejects an unset or empty `TRAILFEED_PUBLIC_URL` or `SPACE_SYNC_PUBLIC_ORIGIN` before starting any service. The app's public URL is bound into OAuth client metadata and the saved app configuration, so there is no safe fallback. Compose accepts these deployment settings:
 
 | Environment variable | Compose default |
 | --- | --- |
@@ -197,15 +189,15 @@ The PDS and public app URLs must be HTTPS roots without a port, credentials, a p
 
 The public app URL is saved in the app database on first startup. Changing `TRAILFEED_PUBLIC_URL` later makes the app refuse to start rather than mix OAuth client identities. To change it, use a fresh app data directory or Compose volume and sign in again, or keep the original URL. The daemon archive can stay in place; the app will rebuild its local view, but users must sign in again.
 
-The app and daemon share the app container's network. The app uses `http://127.0.0.1:3002` for both archive access and the control WebSocket. Their paths and protocols remain separate on that one private listener. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`.
+The app connects to `http://space-sync:3002` over the Compose network for both archive access and the control WebSocket. Compose publishes the app (`127.0.0.1:3000`) and callback (`127.0.0.1:3004`) ports on host loopback so you can front them with any HTTPS reverse proxy, ingress, or tunnel as shown in [Public HTTPS and private services](#public-https-and-private-services).
 
 The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()`. The namespace selects the Spaces API contract. There is no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
 
-Start all three containers from the repository root:
+Start the containers from the repository root:
 
 ```sh
 docker compose -f demo/trailfeed/compose.yaml up --build -d
-docker compose -f demo/trailfeed/compose.yaml logs -f app space-sync cloudflared
+docker compose -f demo/trailfeed/compose.yaml logs -f app space-sync
 ```
 
 Compose creates two persistent named volumes: `trailfeed-data` at `/data/trailfeed` and `space-sync-data` at `/data/archive`. Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. Do not run `docker compose ... down -v` if you need the data.

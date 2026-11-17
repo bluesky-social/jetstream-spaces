@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluesky-social/space-sync/localnet"
+	"github.com/bluesky-social/space-sync/internal/appwire"
 	"github.com/bluesky-social/space-sync/protocol"
 )
 
@@ -23,7 +23,7 @@ type testAppCaller struct {
 	token string
 }
 
-var testAppHTTPClient = localnet.HTTPClient(15 * time.Second)
+var testAppHTTPClient = appwire.HTTPClient(15 * time.Second)
 
 func (c testAppCaller) Call(ctx context.Context, method string, params, result any) error {
 	body, err := json.Marshal(params)
@@ -103,7 +103,7 @@ func testHTTPAuthorizationSource(root *url.URL, secret string) (AuthorizationSou
 	if root == nil {
 		return nil, errors.New("missing fixture root")
 	}
-	if _, err := localnet.LocalRootURL(root.String()); err != nil {
+	if _, err := appwire.RootURL(root.String()); err != nil {
 		return nil, err
 	}
 	if secret == "" || strings.ContainsAny(secret, "\r\n") {
