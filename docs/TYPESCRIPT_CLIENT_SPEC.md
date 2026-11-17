@@ -248,7 +248,7 @@ Params `{ space, excludeGrantIds? }` (the space reference is split without valid
 
 **Result checks** (before writing): the delegation token as in step 2.3 (else `Unavailable`); `grantId` nonempty, well-formed (no lone surrogates), at most 256 Unicode code points; `clientAttestation`, when nonempty, well-formed UTF-8 of at most 8192 bytes, and omitted when empty; `space` a valid space reference; a `grantId` in `excludeGrantIds` answers `NoEligibleGrant`. Any other violation is `InternalServerError` (a bug, reported). The response is written once; it is never cached or replayed.
 
-**Grant ID** (`grantIdOf(session)`): `base64url(SHA-256(UTF-8(JSON.stringify([session.did, key, scope]))))` without padding (43 characters), where `scope = (await session.getTokenInfo(false)).scope` and `key = JSON.stringify` of the RFC 7638 members of `session.server.dpopKey.bareJwk`, in lexicographic order: `EC` → `crv, kty, x, y`; `OKP` → `crv, kty, x`; `RSA` → `e, kty, n`. Every one of them must be present. Another key type, no key, or a missing member fails the reader with `Unavailable` (step 2.1; reported to `onReaderError`). `bareJwk` and not `publicJwk`: the latter is `undefined` for a generated private key without `key_ops`, which is what DPoP keys are. The OAuth client generates a DPoP key per authorization (`oauth-client.ts:255`) and keeps it across refreshes (`session-getter.ts:92-128`), so the ID is stable across refreshes and restarts, and changes with new consent or a narrowed scope. The daemon uses grant IDs only to exclude a grant while retrying one credential acquisition (`spacesync/worker.go:186,314,321`; at most 8, `spacesync/authorization.go:50`).
+**Grant ID** (`grantIdOf(session)`): `base64url(SHA-256(UTF-8(JSON.stringify([session.did, key, scope]))))` without padding (43 characters), where `scope = (await session.getTokenInfo(false)).scope` and `key = JSON.stringify` of the RFC 7638 members of `session.server.dpopKey.bareJwk`, in lexicographic order: `EC` → `crv, kty, x, y`; `OKP` → `crv, kty, x`; `RSA` → `e, kty, n`. Every one of them must be present. Another key type, no key, or a missing member fails the reader with `Unavailable` (step 2.1; reported to `onReaderError`). `bareJwk` and not `publicJwk`: the latter is `undefined` for a generated private key without `key_ops`, which is what DPoP keys are. The OAuth client generates a DPoP key per authorization (`oauth-client.ts:255`) and keeps it across refreshes (`session-getter.ts:92-128`), so the ID is stable across refreshes and restarts, and changes with new consent or a narrowed scope. The daemon uses grant IDs only to exclude a grant while retrying one credential acquisition (`spacesync/worker.go:187,327,334`; at most 8, `spacesync/authorization.go:50`).
 
 **`notifySignedOut(did)`**: marks every in-flight attempt for that DID; a marked attempt is dropped before writing (step 2.5). The mark does not outlive those attempts: later requests restore the session again, which fails once the OAuth client deleted it. Apps wire it to `new OAuthClient({ onSessionDeleted: (did) => controller.notifySignedOut(did) })` and call it explicitly for logouts handled elsewhere.
 
@@ -442,7 +442,7 @@ The server pings every 30s (`handler.go:32`), answers client pings, and closes t
 | `$type` fragment | Fields                                                                    | Notes                                                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `#commit`        | `seq, did, space?, time, rev, operation, collection, rkey, record?, cid?` | `record` (atproto JSON, `encoder.go:152-160`) and `cid` are present unless `operation` is `delete`. `space` is absent for public records, which the daemon does not produce. |
-| `#sync`          | `seq, did, space?, time, sync: {did, rev, seq, time}`                     | the daemon writes `seq: 0` and an RFC 3339 `time` into the payload (`spacesync/repo.go:235-240`)                                                                             |
+| `#sync`          | `seq, did, space?, time, sync: {did, rev, seq, time}`                     | the daemon writes `seq: 0` and an RFC 3339 `time` into the payload (`spacesync/repo.go:256-261`)                                                                             |
 | `#scope`         | `seq, time, space, operation, did?, cause?, lastKnownRev?`                | `operation` is `repoRemoved` (has `did`) or `spaceDeleted` (no `did`)                                                                                                        |
 | `#account`       | `seq, did, time, account: {did, active, status?, seq?, time?}`            | unscoped; recovery-generated accounts omit `seq` and `time` (`spacesync/account_recovery.go:228-242`)                                                                        |
 | `#identity`      | —                                                                         | the lexicon allows it; the daemon emits none (no `KindIdentity` producer in `spacesync/`). The client skips it.                                                              |
@@ -453,8 +453,8 @@ Known causes are listed below. Others MUST be accepted.
 | Scope operation | Cause                         | Producer                                     |
 | --------------- | ----------------------------- | -------------------------------------------- |
 | `repoRemoved`   | `catalogueWithdrawn`          | `spacesync/scheduled_work.go:212`            |
-| `repoRemoved`   | `authorityInventoryWithdrawn` | `spacesync/receiver.go:605`, `worker.go:680` |
-| `spaceDeleted`  | `authenticatedAuthority`      | `spacesync/receiver.go:460`                  |
+| `repoRemoved`   | `authorityInventoryWithdrawn` | `spacesync/receiver.go:653`, `worker.go:687` |
+| `spaceDeleted`  | `authenticatedAuthority`      | `spacesync/receiver.go:438`                  |
 
 **Server-side filtering**, which the client relies on (`filterv2.go:108-140,168-255`):
 
@@ -975,9 +975,9 @@ A block's own escape determines its format. The client does not cross-check it a
 Row fields as stored (`jetstream/segment/event.go`; producers in `spacesync/`):
 
 - Commits carry `space, did, collection, rkey, rev`, plus the payload (the DAG-CBOR record) unless the row is a delete. A delete has no payload.
-- Sync carries `space, did, rev` and a CBOR payload `{did, rev, seq: 0, time}` (`spacesync/repo.go:235-240`).
+- Sync carries `space, did, rev` and a CBOR payload `{did, rev, seq: 0, time}` (`spacesync/repo.go:256-261`).
 - AccountStatus carries `did` and a CBOR payload `{did, active, status?, seq?, time?}`, with `space = ""` (`spacesync/account.go:423`, `account_recovery.go:228-242`).
-- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `spacesync/manager.go:1007-1031`, `receiver.go:460-465`).
+- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `spacesync/manager.go:1008-1040`, `receiver.go:437-443`).
 
 #### 5.5 Row to event
 
