@@ -49,7 +49,7 @@ For Caddy:
 
 ```caddyfile
 trailfeed.example.com {
-    @daemon path /.well-known/did.json /xrpc/com.atproto.space.confirmRegistration /xrpc/com.atproto.space.notifySpaceUpdate
+    @daemon path /xrpc/com.atproto.space.confirmRegistration /xrpc/com.atproto.space.notifySpaceUpdate
     handle @daemon {
         reverse_proxy 127.0.0.1:3004
     }
@@ -65,11 +65,10 @@ The public proxy must expose these routes without an extra proxy login challenge
 - `GET /oauth-client-metadata/confidential/<public-key>.json` publishes the active confidential client's metadata.
 - `GET /oauth/callback` receives the OAuth login response.
 - `GET /lexicons/<nsid>.json` serves the configured schema JSON. It does not register the schema.
-- `GET /.well-known/did.json` serves the daemon's notification identity.
 - `POST /xrpc/com.atproto.space.confirmRegistration` confirms registration by echoing the authority challenge.
 - `POST /xrpc/com.atproto.space.notifySpaceUpdate` receives token-authenticated write, removal, deletion, and expiry hints.
 
-Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. The DID document remains available for compatibility. Registration does not depend on it. See the [recommended deployment layout](../../README.md#suggested-deployment).
+Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. The daemon also serves `GET /.well-known/did.json` for compatibility. Forwarding that route through the proxy is optional because registration does not depend on it. See the [recommended deployment layout](../../README.md#suggested-deployment).
 
 Do not expose the daemon's private listener on port 3002. It serves app control, the event stream, and archived records from all managed spaces.
 
@@ -168,9 +167,8 @@ Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/
 
 | Order | Hostname | Path | Service |
 | --- | --- | --- | --- |
-| 1 | `trailfeed.example.com` | `^/\.well-known/did\.json$` | `http://app:3004` |
-| 2 | `trailfeed.example.com` | `^/xrpc/com\.atproto\.space\.(confirmRegistration\|notifySpaceUpdate)$` | `http://app:3004` |
-| 3 | `trailfeed.example.com` | All paths | `http://app:3000` |
+| 1 | `trailfeed.example.com` | `^/xrpc/com\.atproto\.space\.(confirmRegistration\|notifySpaceUpdate)$` | `http://app:3004` |
+| 2 | `trailfeed.example.com` | All paths | `http://app:3000` |
 
 Export the daemon's public origin, the app URL, and the tunnel token before startup:
 
@@ -201,7 +199,7 @@ The public app URL is saved in the app database on first startup. Changing `TRAI
 
 The app and daemon share the app container's network. The app uses `http://127.0.0.1:3002` for both archive access and the control WebSocket. Their paths and protocols remain separate on that one private listener. The daemon callback listener binds to `0.0.0.0:3004`. Compose publishes the app and callback ports only on host loopback for a local proxy. Cloudflare reaches them at `http://app:3000` and `http://app:3004`.
 
-The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()` and TypeScript consumers with `mode: "spaces"`. The namespace selects the Spaces API contract. There is no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
+The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()`. The namespace selects the Spaces API contract. There is no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
 
 Start all three containers from the repository root:
 

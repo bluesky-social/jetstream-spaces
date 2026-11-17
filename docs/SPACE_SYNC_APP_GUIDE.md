@@ -6,7 +6,9 @@ The app tells the daemon which spaces to follow and supplies authorization to re
 
 For an introductory walkthrough, read [how space-sync fits into your app](HOW_SPACE_SYNC_FITS.md). It follows trailfeed through activities, cross-space cheers, and viewer permissions, with sequence diagrams. This guide is the developer reference for the broader integration contract, including authorization races, recovery, deployment, and readiness.
 
-This checkout uses STAR-lite repository snapshots and authenticates responses with a shared secret. Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. These requirements depend on the protocol version, so use PDS and authority services that support it.
+This checkout follows the [November 12 Spaces proposal](https://github.com/bluesky-social/proposals/blob/2755e73a31511c54729921b50340944ba8b02c93/0016-permissioned-data/README.md). It uses STAR repository snapshots and HTTP Message Signatures for response authentication. Each request derives a shared secret with HPKE export-only P-256.
+
+Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. Each operation-log page carries an authenticated commit. These requirements depend on the protocol version, so use PDS and authority services that support it.
 
 The generic examples below use an app that hosts boards with the space type `com.example.board` and stores `com.example.note` records. The app maintains its UI database from the daemon's verified records. These identifiers illustrate the integration contract; they are not trailfeed's schemas.
 
@@ -297,9 +299,7 @@ A successful callback means that the daemon retained the notification for proces
 
 ## 7. Consume the private archive into a projection
 
-The event consumer needs a client that supports the `network.bsky.jetstream.spaces` API, archive format 2, and scope events. Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()`. The TypeScript example requires a client revision whose `mode: "spaces"` targets `network.bsky.jetstream.spaces.*`. This repository includes the Go client, not the TypeScript client.
-
-Use a compatible revision rather than assuming that every release with the same package name has Spaces support. The `network.bsky.jetstream.spaces` namespace selects the Spaces API contract. There is no Spaces `getCapabilities` endpoint or fallback to public or legacy routes. Clients validate archive format headers and support artifact formats 1 and 2. The TypeScript client reports contract failures as `ProtocolError`.
+Configure the [Go client](../jetstream/doc.go) with `jetstream.WithSpaces()` to consume the private archive. The event consumer uses the `network.bsky.jetstream.spaces` API and must handle scope events alongside record changes. The endpoints below define that API.
 
 In the Go client, `WithSpaces()` selects the private provider factory during `Subscribe`. It does not switch modes inside the replay engine. The default factory keeps the fixed public Jetstream contract without discovery. Both providers share replay, downloads, decoding, batching, and recovery. Existing `errors.Is` checks for `ErrFatal` and `ErrLiveCursorTooOld` still work. `errors.As` still finds `*CursorTooOldError` and underlying `*xrpc.Error` values, including HTTP status and host attribution.
 
@@ -346,38 +346,7 @@ A fold is the operation that applies one stream event to local state. For an aut
 
 When a raw replacement is invalid for your app, remove its old projected value rather than keeping the previous valid value. Validation determines whether the new value belongs in the app's view, not whether the replacement happened.
 
-The following read-only TypeScript program prints event addresses using a compatible client. It demonstrates event consumption, not a durable projection: it neither writes local state nor saves a cursor. It also avoids logging protected record contents.
-
-```ts
-import { Jetstream } from "@bsky/jetstream";
-
-const endpoint = process.env.SPACE_SYNC_URL ?? "http://127.0.0.1:3002";
-const controller = new AbortController();
-process.once("SIGINT", () => controller.abort());
-process.once("SIGTERM", () => controller.abort());
-
-try {
-  const events = new Jetstream({ service: endpoint, mode: "spaces" }).replay({
-    afterSeq: 0,
-    collections: ["com.example.note"],
-    kinds: ["commit", "identity", "account", "sync", "scope"],
-    raw: true,
-    signal: controller.signal,
-  });
-  for await (const event of events) {
-    console.log(JSON.stringify({
-      seq: event.seq,
-      kind: event.kind,
-      space: event.space,
-      did: event.did,
-      collection: event.kind === "commit" ? event.commit.collection : undefined,
-      rkey: event.kind === "commit" ? event.commit.rkey : undefined,
-    }));
-  }
-} catch (error) {
-  if (!controller.signal.aborted) throw error;
-}
-```
+### Save progress and apply lifecycle events
 
 A stream cursor records progress within one archive. It is unrelated to a catalogue page cursor or a cursor from the public account feed. A durable consumer resumes from its committed stream cursor instead of zero.
 
@@ -459,7 +428,7 @@ Suspension and deactivation are not confirmed deletion. Retain the canonical sta
 
 ## 10. Start the app and daemon
 
-Use Go 1.27.3 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. The archive TypeScript example requires Node.js 22.15 or newer and the compatible Jetstream package. Run the commands below from the repository root.
+Use Go 1.27.3 for this checkout, along with a compatible OAuth SDK and Spaces services for the app. Run the commands below from the repository root.
 
 For a new installation, choose new data paths rather than reusing another installation's state. After deployment, retain the app projection and its matching archive across restarts. An old cursor belongs to that archive's sequence history, so do not attach it to a replacement archive. Do not delete existing data as an installation step.
 

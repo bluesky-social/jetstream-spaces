@@ -69,7 +69,7 @@ directory instead.
 | Overview | phase, selected/completed spaces, live workers, source errors, retry queue, account feed and lag, refresh/append throughput, subscribers, disk headroom, process size |
 | Source & catalogue | phase timeline, selected/known/completed spaces, outstanding hints and deletions, refresh results and latency, reconcile results, scheduler and receipt backlog |
 | Authorization & workers | active credentials and notification registrations, acquisition outcomes and latency, provider calls, credential exchanges and rejections, registration latency, rate-limit and permit waits |
-| Receiver | signed public callbacks by endpoint, private HTTP status traffic and latency, durable receipt batches and admission latency, deletions/withdrawals, enrollment hints from the app WebSocket |
+| Receiver | public callbacks with per-space tokens by endpoint, private HTTP status traffic and latency, durable receipt batches and admission latency, deletions/withdrawals, enrollment hints from the app WebSocket |
 | Repo sync & inventory | oplog vs snapshot refreshes, refresh latency, snapshot reasons, oplog/snapshot volume, published archive events, inventory passes and latency, maintenance passes |
 | Account stream | received/applied events, cursors and lag, dropped receipts, reconnects/errors, replay-gap recovery, PDS status checks, deletions, drain latency, freshness |
 | Archive & storage | append throughput, validation drops and writer errors, segments/blocks, readable log and sequence gaps, subscribers/egress, `getBlock`, compaction, tombstones, disk free |
