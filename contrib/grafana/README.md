@@ -22,12 +22,12 @@ go run ./cmd/jetstream-spaces \
   --public-origin https://notifications.example \
   --broker-token-file /path/to/broker-secret \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
-  --listen 127.0.0.1:3002 \
+  --addr 127.0.0.1:3002 \
   --data-dir ./data/jetstream-spaces \
-  --debug-listen 127.0.0.1:6060
+  --debug-addr 127.0.0.1:6060
 ```
 
-or set `JETSTREAM_SPACES_DEBUG_LISTEN=127.0.0.1:6060`. The public listener does not
+or set `JETSTREAM_SPACES_DEBUG_ADDR=127.0.0.1:6060`. The public listener does not
 expose metrics.
 
 Use your daemon's public HTTPS DNS origin for `--public-origin` or `JETSTREAM_SPACES_PUBLIC_ORIGIN`.
@@ -47,7 +47,7 @@ scrape_configs:
       - targets: ['jetstream-spaces-host:6060']
 ```
 
-In Docker Compose, bind `--debug-listen 0.0.0.0:6060` on the `jetstream-spaces`
+In Docker Compose, bind `--debug-addr 0.0.0.0:6060` on the `jetstream-spaces`
 service without publishing port `6060` on the host, and scrape
 `jetstream-spaces:6060` from a Prometheus container on the same Compose network.
 

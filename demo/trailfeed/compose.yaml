@@ -35,7 +35,7 @@ services:
       - 0.0.0.0:3004
       - --public-origin
       - "${JETSTREAM_SPACES_PUBLIC_ORIGIN:?Set JETSTREAM_SPACES_PUBLIC_ORIGIN to the daemon public HTTPS origin}"
-      - --listen
+      - --addr
       - 0.0.0.0:3002
       - --data-dir
       - /data/archive

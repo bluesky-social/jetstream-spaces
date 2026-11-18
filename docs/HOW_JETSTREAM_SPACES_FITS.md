@@ -60,7 +60,7 @@ This gives the app a queryable view across spaces without fetching every activit
 
 ## Two clients, one private listener
 
-The app runs a control client and a separate event consumer. Both use the daemon's private `--listen` address, which defaults to `127.0.0.1:3002`. The control client opens a WebSocket. The event consumer uses HTTP for archive downloads and a WebSocket for recent and live events.
+The app runs a control client and a separate event consumer. Both use the daemon's private `--addr` address, which defaults to `127.0.0.1:3002`. The control client opens a WebSocket. The event consumer uses HTTP for archive downloads and a WebSocket for recent and live events.
 
 | Client | Private endpoints | Purpose |
 | --- | --- | --- |

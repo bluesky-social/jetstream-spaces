@@ -10,7 +10,7 @@ The daemon's public notification routes are `POST /xrpc/com.atproto.space.confir
 
 ## Connection and authentication
 
-The daemon serves app control, the archive, and the event stream on `--listen`, which defaults to `127.0.0.1:3002`. The control WebSocket path is exactly `/app`, and its required subprotocol is `jetstreamspaces.app.v1`. A Go app supplies the shared root `http://127.0.0.1:3002` as `appclient.Config.SyncURL`. The transport appends `/app` and converts `http` to `ws`, or `https` to `wss`.
+The daemon serves app control, the archive, and the event stream on `--addr`, which defaults to `127.0.0.1:3002`. The control WebSocket path is exactly `/app`, and its required subprotocol is `jetstreamspaces.app.v1`. A Go app supplies the shared root `http://127.0.0.1:3002` as `appclient.Config.SyncURL`. The transport appends `/app` and converts `http` to `ws`, or `https` to `wss`.
 
 An upgrade request has these headers, in addition to normal WebSocket handshake headers:
 
@@ -195,6 +195,6 @@ Use a server-side Node WebSocket library that can set handshake headers, enforce
 
 A complete implementation needs concurrent method dispatch, serialized bounded writes, response routing, deadlines, cancellation, ping/pong handling, and reconnect cleanup. A basic socket-open example does not implement these guarantees. Use the JSON exchanges above as wire examples, not as a substitute for those behaviors.
 
-Keep the archive client separate from the control client. Both use the private `--listen` root, normally `http://127.0.0.1:3002`. The event WebSocket uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. The namespace selects the Spaces API contract without capability discovery. Configure Go archive clients with `jetstream.WithSpaces()`.
+Keep the archive client separate from the control client. Both use the private `--addr` root, normally `http://127.0.0.1:3002`. The event WebSocket uses `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. The namespace selects the Spaces API contract without capability discovery. Configure Go archive clients with `jetstream.WithSpaces()`.
 
 The public callback listener uses `--notification-listen`, normally `:3004`. Route only `confirmRegistration` and `notifySpaceUpdate` from the public HTTPS origin to that listener. Each callback carries a separate secret token for its space in the JSON body. If the daemon shares the app origin, route UI paths to the app. Keep `/app`, archived records, and status private. See [security and network boundaries](SECURITY_BOUNDARY.md) for host and container layouts.

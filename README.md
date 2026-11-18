@@ -45,13 +45,17 @@ Start the daemon:
 ./bin/jetstream-spaces \
   --public-origin https://sync.example.com \
   --notification-listen :3004 \
-  --listen 127.0.0.1:3002 \
+  --addr 127.0.0.1:3002 \
   --broker-token-file ./broker-token \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
   --data-dir ./data/jetstream-spaces
 ```
 
-`./bin/jetstream-spaces --help` lists all flags and `JETSTREAM_SPACES_*` environment variables. Pass `--debug-listen 127.0.0.1:6060` to serve Prometheus metrics on `/metrics` (see [contrib/grafana](contrib/grafana/README.md)).
+`./bin/jetstream-spaces --help` lists all flags and `JETSTREAM_SPACES_*` environment variables. Pass `--debug-addr 127.0.0.1:6060` to serve Prometheus metrics on `/metrics` (see [contrib/grafana](contrib/grafana/README.md)).
+
+Use `JETSTREAM_SPACES_ADDR`, `JETSTREAM_SPACES_DEBUG_ADDR`, and `JETSTREAM_SPACES_PLC_URL` to set `--addr`, `--debug-addr`, and `--plc-url` through the environment.
+The former names `--listen`, `--debug-listen`, and `JETSTREAM_SPACES_DEBUG_LISTEN` remain supported for compatibility.
+If both debug address environment variables are set, `JETSTREAM_SPACES_DEBUG_ADDR` takes precedence.
 
 ## Running with Docker
 
@@ -76,7 +80,7 @@ docker run -d --name jetstream-spaces --restart unless-stopped \
   jetstream-spaces:local \
   --public-origin https://sync.example.com \
   --notification-listen :3004 \
-  --listen :3002 \
+  --addr :3002 \
   --broker-token-file /run/secrets/broker-token \
   --public-jetstream-url https://jetstream.us-east.bsky.network/
 ```
