@@ -16,7 +16,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appclient"
+	"github.com/bluesky-social/jetstream-spaces/appclient"
 )
 
 const (
@@ -116,7 +116,7 @@ func (cfg *Config) validate() error {
 	}
 	syncURL, err := parseRootURL(cfg.SyncURL)
 	if err != nil {
-		return fmt.Errorf("invalid private space-sync URL: %w", err)
+		return fmt.Errorf("invalid private jetstream-spaces URL: %w", err)
 	}
 	cfg.SyncURL = syncURL.String()
 	for _, id := range []string{cfg.SpaceType, cfg.ActivityCollection, cfg.CheerCollection} {
@@ -157,7 +157,7 @@ func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {
 	}
 	secret, err := os.ReadFile(cfg.BrokerTokenFile)
 	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
-		return nil, errors.New("broker token file must contain the shared secret accepted by space-sync")
+		return nil, errors.New("broker token file must contain the shared secret accepted by jetstream-spaces")
 	}
 	store, err := openStore(cfg.DataDir)
 	if err != nil {

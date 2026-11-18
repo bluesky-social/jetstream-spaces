@@ -1,6 +1,6 @@
 services:
   app:
-    image: space-sync-trailfeed:local
+    image: jetstream-spaces-trailfeed:local
     build:
       context: ../..
       dockerfile: demo/trailfeed/Dockerfile
@@ -12,7 +12,7 @@ services:
       TRAILFEED_PDS_URL: "${TRAILFEED_PDS_URL:-https://spaces-alpha.host.bsky.network/}"
       TRAILFEED_PUBLIC_URL: "${TRAILFEED_PUBLIC_URL:?Set TRAILFEED_PUBLIC_URL to the public HTTPS app origin}"
       TRAILFEED_OAUTH_CLIENT_MODE: "${TRAILFEED_OAUTH_CLIENT_MODE:-public}"
-      TRAILFEED_SPACE_SYNC_URL: "http://space-sync:3002"
+      TRAILFEED_JETSTREAM_SPACES_URL: "http://jetstream-spaces:3002"
       TRAILFEED_BROKER_TOKEN_FILE: /run/secrets/trailfeed-broker-token
       TRAILFEED_DATA_DIR: /data/trailfeed
       TRAILFEED_SPACE_TYPE: "${TRAILFEED_SPACE_TYPE:-rehab.syndrome.trailfeed}"
@@ -23,18 +23,18 @@ services:
     secrets:
       - trailfeed-broker-token
 
-  space-sync:
-    image: space-sync-trailfeed:local
+  jetstream-spaces:
+    image: jetstream-spaces-trailfeed:local
     pull_policy: never
     restart: unless-stopped
     ports:
       - "127.0.0.1:${TRAILFEED_NOTIFICATION_PORT:-3004}:3004"
-    entrypoint: ["/usr/local/bin/space-sync"]
+    entrypoint: ["/usr/local/bin/jetstream-spaces"]
     command:
       - --notification-listen
       - 0.0.0.0:3004
       - --public-origin
-      - "${SPACE_SYNC_PUBLIC_ORIGIN:?Set SPACE_SYNC_PUBLIC_ORIGIN to the daemon public HTTPS origin}"
+      - "${JETSTREAM_SPACES_PUBLIC_ORIGIN:?Set JETSTREAM_SPACES_PUBLIC_ORIGIN to the daemon public HTTPS origin}"
       - --listen
       - 0.0.0.0:3002
       - --data-dir
@@ -42,15 +42,15 @@ services:
       - --broker-token-file
       - /run/secrets/trailfeed-broker-token
       - --public-jetstream-url
-      - "${SPACE_SYNC_PUBLIC_JETSTREAM_URL:-https://jetstream.us-east.bsky.network/}"
+      - "${JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL:-https://jetstream.us-east.bsky.network/}"
     volumes:
-      - space-sync-data:/data/archive
+      - jetstream-spaces-data:/data/archive
     secrets:
       - trailfeed-broker-token
 
 volumes:
   trailfeed-data:
-  space-sync-data:
+  jetstream-spaces-data:
 
 secrets:
   trailfeed-broker-token:

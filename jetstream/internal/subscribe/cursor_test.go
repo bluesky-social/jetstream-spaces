@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/seqspace"
-	"github.com/bluesky-social/space-sync/jetstream/internal/subscribe"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/seqspace"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/subscribe"
 	"github.com/stretchr/testify/require"
 )
 

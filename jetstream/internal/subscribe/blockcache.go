@@ -4,7 +4,7 @@ import (
 	"container/list"
 	"sync"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 // blockKey identifies one immutable decoded block.

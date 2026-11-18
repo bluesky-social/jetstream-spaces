@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 )

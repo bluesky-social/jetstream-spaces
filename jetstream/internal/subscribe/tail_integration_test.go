@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 func TestTail_ReadFrom_ConcurrentEvictionNoRace(t *testing.T) {

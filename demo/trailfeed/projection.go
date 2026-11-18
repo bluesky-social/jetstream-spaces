@@ -17,7 +17,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstream "github.com/bluesky-social/space-sync/jetstream"
+	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/coder/websocket"
 	"github.com/ipfs/go-cid"
 	"github.com/jcalabro/atmos/xrpc"

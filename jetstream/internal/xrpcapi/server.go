@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/manifest"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/jcalabro/atmos/xrpcserver"
 	"go.opentelemetry.io/otel/trace"

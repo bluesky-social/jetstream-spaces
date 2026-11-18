@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/zstddict"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/zstddict"
 	"github.com/coder/websocket"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/klauspost/compress/zstd"

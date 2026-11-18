@@ -3,7 +3,7 @@ package obs
 import (
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/version"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/version"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 )

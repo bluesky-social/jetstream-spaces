@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"

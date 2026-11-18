@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/manifest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/stretchr/testify/require"
 )
 

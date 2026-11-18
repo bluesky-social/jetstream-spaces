@@ -16,7 +16,7 @@ const (
 	oauthClientIDSetting   = "oauth_client_id"
 	// The demo keeps exactly one confidential signing key, so its identifier
 	// must stay stable across restarts and mode switches.
-	oauthClientKeyID = "space-sync-demo"
+	oauthClientKeyID = "jetstream-spaces-demo"
 )
 
 func normalizeOAuthClientMode(mode string) (string, error) {

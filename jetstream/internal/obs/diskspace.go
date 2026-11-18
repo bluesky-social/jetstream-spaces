@@ -3,7 +3,7 @@ package obs
 import (
 	"fmt"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/diskspace"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/diskspace"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

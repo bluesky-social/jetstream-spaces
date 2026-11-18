@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
 )
 
 type headRequestKey struct{}

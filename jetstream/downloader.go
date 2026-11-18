@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 // rowSelector decides whether a decoded segment row should be emitted. It runs

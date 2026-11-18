@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
 )
 
 // errColdUnavailable is returned by the cold reader when disk replay deps

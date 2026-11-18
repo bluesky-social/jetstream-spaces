@@ -42,7 +42,7 @@ func TestDefaultDirectoryRejectsLoopbackPLC(t *testing.T) {
 
 //nolint:paralleltest // Only the subprocess launcher is parallel; the child changes environment.
 func TestDefaultDirectoryRejectsProxyAndRedirect(t *testing.T) {
-	const helper = "SPACE_SYNC_IDENTITYCACHE_POLICY_TEST"
+	const helper = "JETSTREAM_SPACES_IDENTITYCACHE_POLICY_TEST"
 	if os.Getenv(helper) != "1" {
 		t.Parallel()
 

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/bluesky-social/space-sync/jetstream/api/jetstream"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
 	"github.com/jcalabro/atmos/xrpcserver"
 	"github.com/jcalabro/gt"
 )

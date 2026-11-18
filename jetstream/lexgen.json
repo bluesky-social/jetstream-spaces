@@ -4,13 +4,13 @@
       "prefix": "network.bsky.jetstream.spaces",
       "package": "jetstreamspaces",
       "outDir": ".lexgen-scratch/jetstreamspaces",
-      "import": "github.com/bluesky-social/space-sync/jetstream/api/jetstreamspaces"
+      "import": "github.com/bluesky-social/jetstream-spaces/jetstream/api/jetstreamspaces"
     },
     {
       "prefix": "network.bsky.jetstream",
       "package": "jetstream",
       "outDir": "api/jetstream",
-      "import": "github.com/bluesky-social/space-sync/jetstream/api/jetstream"
+      "import": "github.com/bluesky-social/jetstream-spaces/jetstream/api/jetstream"
     },
     {
       "prefix": "com.atproto",
@@ -21,5 +21,5 @@
   ],
   "sharedTypesDir": "api/lextypes",
   "sharedTypesPkg": "lextypes",
-  "sharedTypesImport": "github.com/bluesky-social/space-sync/jetstream/api/lextypes"
+  "sharedTypesImport": "github.com/bluesky-social/jetstream-spaces/jetstream/api/lextypes"
 }

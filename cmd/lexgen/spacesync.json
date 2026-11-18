@@ -1,8 +1,0 @@
-[
-  {
-    "package": "spacesync",
-    "prefix": "network.bsky.jetstream.spaces",
-    "outdir": "api/spacesync",
-    "import": "github.com/bluesky-social/space-sync/api/spacesync"
-  }
-]

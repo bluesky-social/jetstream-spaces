@@ -1,9 +1,9 @@
 # Grafana dashboard
 
-`spacesync.json` is the operational dashboard for space-sync. It covers both
+`jetstream-spaces.json` is the operational dashboard for jetstream-spaces. It covers both
 halves of the process:
 
-- the **space-sync source** (`space_sync_*`): catalogue, authorization,
+- the **jetstream-spaces source** (`jetstream_spaces_*`): catalogue, authorization,
   notifications, repo sync, inventory, account feed, scheduler, and retries;
 - the **shared Jetstream archive** (`jetstream_*`): ingest, segments, live
   subscribers, `getBlock`, compaction, and storage headroom;
@@ -14,23 +14,23 @@ It is a single-process deployment, so there is no leader or pod filter.
 
 ## Prerequisites
 
-Start space-sync with a debug listener:
+Start jetstream-spaces with a debug listener:
 
 ```sh
-go run ./cmd/space-sync \
+go run ./cmd/jetstream-spaces \
   --notification-listen :3004 \
   --public-origin https://notifications.example \
   --broker-token-file /path/to/broker-secret \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
   --listen 127.0.0.1:3002 \
-  --data-dir ./data/space-sync \
+  --data-dir ./data/jetstream-spaces \
   --debug-listen 127.0.0.1:6060
 ```
 
-or set `SPACE_SYNC_DEBUG_LISTEN=127.0.0.1:6060`. The public listener does not
+or set `JETSTREAM_SPACES_DEBUG_LISTEN=127.0.0.1:6060`. The public listener does not
 expose metrics.
 
-Use your daemon's public HTTPS DNS origin for `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN`.
+Use your daemon's public HTTPS DNS origin for `--public-origin` or `JETSTREAM_SPACES_PUBLIC_ORIGIN`.
 Use the default HTTPS port, 443.
 The daemon registers this URL as its notification endpoint with each authority.
 Route `/xrpc/com.atproto.space.confirmRegistration` and
@@ -42,20 +42,18 @@ Example scrape config:
 
 ```yaml
 scrape_configs:
-  - job_name: space-sync
+  - job_name: jetstream-spaces
     static_configs:
-      - targets: ['space-sync-host:6060']
+      - targets: ['jetstream-spaces-host:6060']
 ```
 
-The Docker Compose demo runs space-sync in the app container's network
-namespace, so the debug listener is loopback-only there. Scrape it from a
-Prometheus sidecar joined to the same namespace
-(`network_mode: service:app`), or run space-sync outside Compose with a
-reachable private address.
+In Docker Compose, bind `--debug-listen 0.0.0.0:6060` on the `jetstream-spaces`
+service without publishing port `6060` on the host, and scrape
+`jetstream-spaces:6060` from a Prometheus container on the same Compose network.
 
 ## Importing
 
-Grafana → Dashboards → New → Import → upload `spacesync.json` (or paste it),
+Grafana → Dashboards → New → Import → upload `jetstream-spaces.json` (or paste it),
 then pick the Prometheus data source. The dashboard has `job` and `instance`
 variables, so one instance can cover several deployments from one Prometheus.
 For provisioned setups, put the file in a
@@ -85,7 +83,7 @@ sense.
 
 Keep the `datasource`, `job`, and `instance` template variables intact. Source
 metric names are documented in
-[`spacesync/metrics.go`](../../spacesync/metrics.go); archive metric names are
+[`jetstreamspaces/metrics.go`](../../jetstreamspaces/metrics.go); archive metric names are
 declared under `jetstream/internal/`. Prefer bounded labels
 (`result`, `kind`, `state`, `endpoint`, `code`) — never label by space, DID, or
 repo, or the series count will grow with the user population.

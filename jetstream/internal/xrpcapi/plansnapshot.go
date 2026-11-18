@@ -7,9 +7,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/api/jetstream"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/manifest"
 	"github.com/jcalabro/atmos"
 	"github.com/jcalabro/atmos/xrpcserver"
 	"github.com/jcalabro/gt"

@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/stretchr/testify/require"
 )
 

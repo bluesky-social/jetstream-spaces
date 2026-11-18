@@ -1,5 +1,5 @@
 {
-  description = "space-sync development environment";
+  description = "jetstream-spaces development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -94,7 +94,7 @@
               export GOTOOLCHAIN=local
               case $- in
                 *i*)
-                  echo "space-sync dev shell: Go ${goVersion} ($(go version))"
+                  echo "jetstream-spaces dev shell: Go ${goVersion} ($(go version))"
                   echo "tools: just $(just --version | awk '{print $2}'), golangci-lint ${golangci-lint.version}, actionlint 1.7.12, gotestsum 1.13.0, govulncheck 1.9.0, modernize 0.23.0"
                   ;;
               esac

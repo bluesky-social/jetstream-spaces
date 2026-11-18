@@ -1,0 +1,85 @@
+package jetstreamspaces
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
+	"github.com/stretchr/testify/require"
+)
+
+func TestArchiveIdentitySurvivesRestartAndChangesWithStorage(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f := newAuthorizationFixture(t, "com.example.board")
+	f.repos[f.refs[0]].present = false
+	dir := t.TempDir()
+	manager, runtime, stop := startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
+	status := authorizationStatus(t, ctx, runtime)
+	require.False(t, status.ArchiveId == nil || *status.ArchiveId == "" || len(status.Sources) != 1 || !status.Sources[0].Complete, "missing archive identity or empty source completion: %+v", status)
+	archiveID, exists, err := manager.state.GetDurable([]byte("source/archiveId"))
+	require.False(t, err != nil || !exists || string(archiveID) != *status.ArchiveId, "archive identity was exposed without persistence: exists=%v err=%v", exists, err)
+	client, err := jetstream.Subscribe("http://"+runtime.Addr(), jetstream.WithSpaces(), jetstream.WithAfterSeq(0), jetstream.WithSnapshotOnly())
+	require.NoError(t, err)
+	for batch, err := range client.Events(ctx) {
+		require.NoError(t, err)
+		if len(batch.Events()) != 0 {
+			t.Fatalf("empty import invented archive events: rows=%d", len(batch.Events()))
+		}
+	}
+	_ = client.Close()
+	stop()
+	_, runtime, stop = startAuthorizationFixture(t, ctx, f, dir, "fixture-broker")
+	restarted := authorizationStatus(t, ctx, runtime)
+	require.False(t, restarted.ArchiveId == nil || *restarted.ArchiveId != *status.ArchiveId || !restarted.Sources[0].Complete, "restart did not retain archive identity and complete the empty import")
+	stop()
+	_, replacement, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
+	if replacementID := authorizationStatus(t, ctx, replacement).ArchiveId; replacementID == nil || *replacementID == *status.ArchiveId {
+		t.Fatal("a replacement archive reused the previous archive identity")
+	}
+}
+
+func TestSourceCompletionRejectsWithdrawnWorker(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f := newAuthorizationFixture(t, "com.example.board")
+	public, err := f.authorityKey.PublicKey()
+	require.NoError(t, err)
+	f.directory.Insert(identity.Identity{DID: "did:web:authority.example", Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: f.server.URL}}, Keys: map[string]identity.VerificationMethod{"atproto": {Type: "Multikey", PublicKeyMultibase: public.Multibase()}}})
+	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
+	require.True(t, authorizationStatus(t, ctx, runtime).Sources[0].Complete, "initial source did not complete")
+	ref := f.refs[0]
+	manager.mu.Lock()
+	oldWorker := manager.workers[ref]
+	manager.mu.Unlock()
+	f.mu.Lock()
+	f.refs = nil
+	f.mu.Unlock()
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
+	if status := authorizationStatus(t, ctx, runtime); len(status.Sources) != 0 || oldWorker.ctx.Err() == nil {
+		t.Fatal("withdrawal retained the old source generation")
+	}
+	f.mu.Lock()
+	f.refs = []syntax.SpaceRef{ref}
+	f.mu.Unlock()
+	if _, _, err := manager.refreshCatalogue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	manager.finishSpace(ctx, ref, oldWorker)
+	if source := authorizationStatus(t, ctx, runtime).Sources[0]; source.Complete {
+		t.Fatalf("re-enrollment inherited the withdrawn worker's import: %+v", source)
+	}
+	require.NoError(t, manager.reconcile(ctx, relaySink(manager)))
+	require.True(t, authorizationStatus(t, ctx, runtime).Sources[0].Complete, "re-enrolled source did not complete")
+	require.NoError(t, manager.receipt(sourceReceipt{Space: ref, Deleted: true}))
+	if source := authorizationStatus(t, ctx, runtime).Sources[0]; !source.Complete {
+		t.Fatalf("deleted space did not complete: %+v", source)
+	}
+}

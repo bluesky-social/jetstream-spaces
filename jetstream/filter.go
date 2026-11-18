@@ -3,8 +3,8 @@ package jetstream
 import (
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/spacefilter"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 // matcher applies exact kind/DID/collection/space-type/seq filters to decoded

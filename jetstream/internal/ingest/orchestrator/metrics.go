@@ -3,8 +3,8 @@ package orchestrator
 import (
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
-	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/lifecycle"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/tombstone"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

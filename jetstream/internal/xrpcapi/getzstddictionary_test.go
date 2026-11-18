@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/internal/testhttp"
+	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
 	"github.com/stretchr/testify/require"
 )
 

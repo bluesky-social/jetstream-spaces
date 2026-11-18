@@ -35,8 +35,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/spacefilter"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/jcalabro/atmos"
 )
 

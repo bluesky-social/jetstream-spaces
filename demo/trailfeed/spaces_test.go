@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/space-sync/appclient"
+	"github.com/bluesky-social/jetstream-spaces/appclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

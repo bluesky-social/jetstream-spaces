@@ -35,7 +35,7 @@ func newOAuth(ctx context.Context, cfg Config, store *Store, dir identity.Direct
 		return nil, err
 	}
 	config.Scopes = trailfeedOAuthScopes(cfg)
-	config.UserAgent = "space-sync-demo"
+	config.UserAgent = "jetstream-spaces-demo"
 	app := oauth.NewClientApp(config, store)
 	app.Dir = dir
 	app.Client.Timeout = 12 * time.Second

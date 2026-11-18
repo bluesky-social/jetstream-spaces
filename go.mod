@@ -1,4 +1,4 @@
-module github.com/bluesky-social/space-sync
+module github.com/bluesky-social/jetstream-spaces
 
 go 1.27.3
 

@@ -1,4 +1,4 @@
-// Package jetstreamd builds the archive runtime used by space-sync.
+// Package jetstreamd builds the archive runtime used by jetstream-spaces.
 package jetstreamd
 
 import (
@@ -7,12 +7,12 @@ import (
 	"net"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/crashpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest/orchestrator"
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/crashpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest/orchestrator"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"
 )

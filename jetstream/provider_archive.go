@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/gttp"
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/jcalabro/gt"
 )

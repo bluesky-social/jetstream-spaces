@@ -3,7 +3,7 @@ package seqspace_test
 import (
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/seqspace"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/seqspace"
 	"github.com/stretchr/testify/require"
 )
 

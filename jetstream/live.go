@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/zstddict"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/zstddict"
 )
 
 const (

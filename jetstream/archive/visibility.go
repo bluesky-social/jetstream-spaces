@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/tombstone"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/jcalabro/atmos/api/comatproto"
 )

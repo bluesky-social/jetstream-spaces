@@ -8,5 +8,8 @@
 **/.env.*
 **/*.env
 /run.sh
+/jetstream-spaces.sh
+**/.jetstream-spaces-broker-token
+/broker-token
 
 **/node_modules
