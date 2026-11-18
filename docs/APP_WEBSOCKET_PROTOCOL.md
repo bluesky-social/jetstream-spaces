@@ -53,9 +53,17 @@ A failed response contains the same ID and a nonempty error string:
 {"id":"1","error":"Unavailable"}
 ```
 
-Exactly one of `method`, `result`, or `error` is present. Requests require `params`, including `{}` when there are no parameters. Responses do not contain `params`. Use only the defined envelope fields. Invalid envelopes close the connection rather than returning an application error.
+Exactly one of `method`, `result`, or `error` is present. Requests require `params`, including `{}` when there are no parameters. Responses do not contain `params`.
 
-IDs are decimal strings from `"1"` through `"18446744073709551615"`. Do not use JSON numbers. JavaScript numbers cannot represent this range exactly. Use `bigint` internally and convert it to a string before serialization.
+The envelope can contain only `id`, `method`, `params`, `result`, and `error`, each at most once. The request `method` must be a nonempty string. Invalid envelopes close the connection with code 1002 rather than returning an application error. Invalid UTF-8 anywhere in a message also closes the connection with 1002.
+
+IDs are canonical decimal strings from `"1"` through `"18446744073709551615"`. Use ASCII digits with no leading zeros, signs, or whitespace. Do not use JSON numbers. JavaScript numbers cannot represent this range exactly. Use `bigint` internally and convert it to a string before serialization.
+
+For the defined methods, unknown `params` fields and repeated keys at any nesting depth return `InvalidRequest`. This includes repeated keys in objects inside arrays. Omit optional request fields instead of sending `null`. Explicit `null` for `limit`, `cursor`, or `excludeGrantIds` returns `InvalidRequest`.
+
+These strict field rules apply to request parameters. The current Go transport does not reject `result` objects solely for unknown fields or repeated keys. Method-specific result validation still applies.
+
+Method-specific `params` size limits count bytes in the raw JSON object, from its opening `{` through its closing `}`. Whitespace inside that object counts. Whitespace around the object counts only toward the whole-message limit.
 
 Each sender has its own strictly increasing request ID sequence. Never reuse an ID within a connection. The app and daemon can both send request `"1"` at the same time. A response matches a request sent by its receiver, not an incoming request with the same ID. Track outgoing calls separately from incoming calls. Reset connection-local tracking when creating a new connection.
 
@@ -65,7 +73,7 @@ The receiver ignores responses for retired outgoing IDs, including timed-out cal
 
 Requests arrive in WebSocket order, but their handlers run concurrently. Responses can arrive in a different order. Do not wait for one handler before reading the next message. Serialize writes so that complete messages cannot interleave. Allocate request IDs in the same order that requests reach the wire.
 
-Each direction permits at most 256 pending outgoing calls and 256 active incoming operations. Saturation produces `Unavailable` or a local call error. Do not create unbounded queues or wait without a deadline for capacity.
+Each direction permits at most 256 pending outgoing calls and 256 active incoming operations. At capacity, calls receive `Unavailable` or fail locally. The outgoing write queue holds at most 512 messages. If a request arrives while all incoming slots and the write queue are full, the receiver closes the connection with code 1013. Do not create unbounded queues or wait without a deadline for capacity.
 
 A request has a 12-second deadline, including its write. A caller can use a shorter local deadline. There is no deadline field or cancellation message. A receiver cancels handler work after 12 seconds or when the connection closes. A caller's shorter local timeout does not transmit cancellation. Propagate the receiving handler's cancellation to OAuth, storage, and upstream work.
 
@@ -117,11 +125,13 @@ The daemon restarts pagination rather than accepting a partial stale catalogue. 
 {"id":"3","result":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"grant-current","clientAttestation":"<fresh confidential-client attestation JWT>"}}
 ```
 
-`space` is required and must use a DID authority. It must exactly match a managed space. `excludeGrantIds` is optional. It contains at most eight strings, each at most 256 characters. Exclusions apply only to the current acquisition attempt. Never permanently disable a grant because it appears here.
+`space` is required and must use a DID authority. It must exactly match a managed space. `excludeGrantIds` is optional. It contains at most eight strings, each at most 256 characters. Each element must be a JSON string. A `null` element or another element type returns `InvalidRequest`.
+
+Exclusions apply only to the current acquisition attempt. Never permanently disable a grant because it appears here.
 
 The returned `space` matches the request. `delegationToken` is fresh, nonempty UTF-8 with at most 8192 bytes. `grantId` is a nonempty UTF-8 consent identifier with at most 256 Unicode code points. Keep it stable across token refresh, but replace it after new consent. Public OAuth clients omit `clientAttestation`. Confidential clients provide a fresh UTF-8 attestation for the space authority, with at most 8192 bytes. Private signing keys remain in the app.
 
-The encoded authorization `params` object cannot exceed 16 KiB. The encoded authorization `result` object cannot exceed 64 KiB. These method limits apply in addition to the whole-message limit.
+The raw authorization `params` object cannot exceed 16 KiB. The encoded authorization `result` object cannot exceed 64 KiB. These method limits apply in addition to the whole-message limit.
 
 Delegations are single-use proofs for credential exchange. Never replay or cache an authorization response. After a timeout or uncertain delivery, obtain a new delegation for a new attempt. The daemon performs the exchange with its own bound key. The app does not exchange the proof for the daemon.
 
@@ -137,7 +147,7 @@ A refusal is a string error, not an HTTP status or nested XRPC error:
 
 Commit a newly created space to the app catalogue before sending this request:
 
-The encoded hint `params` object cannot exceed 32 KiB.
+The raw hint `params` object cannot exceed 32 KiB.
 
 ```json
 {"id":"1","method":"notifySpaceAvailable","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}}
@@ -171,7 +181,7 @@ Application errors use these strings only. Never include backend messages, stack
 
 | Code | Meaning |
 | --- | --- |
-| `InvalidRequest` | The method parameters or catalogue cursor are invalid. |
+| `InvalidRequest` | The parameters or catalogue cursor are invalid. This includes unknown or repeated parameter fields and invalid `null` values. |
 | `MethodNotFound` | The receiver does not implement this method. |
 | `InternalServerError` | An internal operation failed. Details remain local. |
 | `Unavailable` | The connection, capacity, or required upstream service is unavailable. |
@@ -180,6 +190,8 @@ Application errors use these strings only. Never include backend messages, stack
 | `InsufficientScope` | Candidate grants do not cover whole-space reads. |
 
 An unknown method in a valid request receives `MethodNotFound`. Malformed or unknown envelope structures and unknown error strings close with WebSocket code 1002. Binary messages close with 1003. Oversized messages close with 1009. Duplicate incoming IDs, reused incoming IDs, and responses for unsent IDs are protocol failures that close the connection. Duplicate responses for retired outgoing IDs are ignored.
+
+The receiver uses 1013 when it cannot queue `Unavailable` for a request rejected at the incoming limit. After 1013, reconnect with exponential backoff and jitter.
 
 ## Reconnect and shutdown
 
