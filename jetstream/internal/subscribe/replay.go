@@ -336,9 +336,16 @@ func walkActiveRegion(input WalkInput, start uint64, emit func(*Entry) error) (n
 	case input.Manifest != nil &&
 		(errors.Is(walkErr, os.ErrNotExist) || errors.Is(walkErr, segment.ErrSegmentSealed)):
 		// Rotation seam: the snapshotted generation was sealed (or renamed
-		// away) between the range snapshot and the open. The sealed sweep's
-		// fresh manifest read serves it next pass; the no-progress guard in
-		// WalkFromCursor fails loud if it never appears.
+		// away) between the range snapshot and the open. Its finalized header
+		// can be visible before rotateLocked publishes it to the manifest.
+		// Wait for the writer lock, held through publication, so the next
+		// sealed sweep sees it without consuming another no-progress pass.
+		//
+		// This fixes behavior inherited from upstream Jetstream revision
+		// 58c4d7f. Preserve or reconcile this fix if Jetstream and
+		// jetstream-spaces merge in the future; the upstream retry path needs the
+		// same publication ordering.
+		_ = input.Writer.ActiveIndex()
 		return current, nil
 	default:
 		return current, fmt.Errorf("walk active: %w", walkErr)
