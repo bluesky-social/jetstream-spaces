@@ -14,17 +14,17 @@
 
 | Flag / Env | Default | Exposure | Purpose |
 | --- | --- | --- | --- |
-| `--listen` | `127.0.0.1:3002` | Private (backend only) | `/app` control WebSocket, archive HTTP routes, `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`, and `/xrpc/network.bsky.jetstream.spaces.getStatus`. |
+| `--addr` (`JETSTREAM_SPACES_ADDR`) | `127.0.0.1:3002` | Private (backend only) | `/app` control WebSocket, archive HTTP routes, `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`, and `/xrpc/network.bsky.jetstream.spaces.getStatus`. |
 | `--notification-listen` (`JETSTREAM_SPACES_NOTIFICATION_LISTEN`) | `:3004` | Public (behind HTTPS reverse proxy) | Registration confirmation and token-authenticated callbacks from space authorities. |
-| `--debug-listen` (`JETSTREAM_SPACES_DEBUG_LISTEN`) | disabled | Private (backend only) | Prometheus `/metrics` endpoint. |
+| `--debug-addr` (`JETSTREAM_SPACES_DEBUG_ADDR`) | disabled | Private (backend only) | Prometheus `/metrics` endpoint. |
 
 ### Private listener isolation
 
-Never expose `--listen` (`3002`) or `--debug-listen` (`6060`) to the public internet.
+Never expose `--addr` (`3002`) or `--debug-addr` (`6060`) to the public internet.
 
-- On a single host, keep `--listen` bound to loopback (`127.0.0.1:3002`).
+- On a single host, keep `--addr` bound to loopback (`127.0.0.1:3002`).
 - In Docker or Compose, either publish `-p 127.0.0.1:3002:3002` to host loopback only, or keep port `3002` unexposed on the host and let your app container connect over the internal Compose network (`http://jetstream-spaces:3002`).
-- If `--listen` or `--debug-listen` binds a non-local or unspecified address (such as `:3002` or `0.0.0.0:3002`), `jetstream-spaces` logs a startup warning reminding the operator to rely on firewall or container network isolation.
+- If `--addr` or `--debug-addr` binds a non-local or unspecified address (such as `:3002` or `0.0.0.0:3002`), `jetstream-spaces` logs a startup warning reminding the operator to rely on firewall or container network isolation.
 
 ### Public notification listener and reverse proxy
 

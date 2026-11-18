@@ -45,9 +45,9 @@ func newApp() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "notification-listen", Value: ":3004", Sources: cli.EnvVars("JETSTREAM_SPACES_NOTIFICATION_LISTEN"), Usage: "public HTTP listener for registration confirmation and token callbacks"},
 			&cli.StringFlag{Name: "public-origin", Required: true, Sources: cli.EnvVars("JETSTREAM_SPACES_PUBLIC_ORIGIN"), Usage: "public HTTPS origin registered for notification callbacks"},
-			&cli.StringFlag{Name: "listen", Value: "127.0.0.1:3002", Usage: "private listener for app control, archive, live stream and status"},
+			&cli.StringFlag{Name: "addr", Aliases: []string{"listen"}, Value: "127.0.0.1:3002", Sources: cli.EnvVars("JETSTREAM_SPACES_ADDR"), Usage: "private listener for app control, archive, live stream and status"},
 			&cli.StringFlag{Name: "data-dir", Value: "./data/jetstream-spaces", Sources: cli.EnvVars("JETSTREAM_SPACES_DATA_DIR"), Usage: "durable local segments, source state and verified staging directory"},
-			&cli.StringFlag{Name: "debug-listen", Sources: cli.EnvVars("JETSTREAM_SPACES_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
+			&cli.StringFlag{Name: "debug-addr", Aliases: []string{"debug-listen"}, Sources: cli.EnvVars("JETSTREAM_SPACES_DEBUG_ADDR", "JETSTREAM_SPACES_DEBUG_LISTEN"), Usage: "optional private metrics/debug listener"},
 			&cli.StringFlag{Name: "log-level", Value: "info", Sources: cli.EnvVars("JETSTREAM_SPACES_LOG_LEVEL"), Usage: "log level: debug, info, warn, error"},
 			&cli.StringFlag{Name: "public-jetstream-url", Required: true, Sources: cli.EnvVars("JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL"), Usage: "canonical root public-network Jetstream endpoint for genuine account updates"},
 			&cli.DurationFlag{Name: "reconcile-interval", Value: time.Minute, Usage: "positive catalogue and writer reconciliation interval"},
@@ -57,7 +57,7 @@ func newApp() *cli.Command {
 			&cli.IntFlag{Name: "max-acquisitions-per-second", Value: 100, Usage: "maximum credential acquisitions per second, including startup"},
 			&cli.IntFlag{Name: "did-cache-size", Value: 250000, Usage: "maximum cached DID and handle entries"},
 			&cli.DurationFlag{Name: "full-inventory-interval", Value: 24 * time.Hour, Usage: "interval between complete inventories for writer withdrawal"},
-			&cli.StringFlag{Name: "plc-url", Usage: "optional configured PLC directory root URL"},
+			&cli.StringFlag{Name: "plc-url", Sources: cli.EnvVars("JETSTREAM_SPACES_PLC_URL"), Usage: "optional configured PLC directory root URL"},
 			&cli.BoolFlag{Name: "allow-loopback-upstreams", Usage: "explicit development-only exception for HTTP loopback PDS, authority and public-stream fixtures, and an http://localhost:<port> public origin"},
 			&cli.BoolFlag{Name: "relay-only", Sources: cli.EnvVars("JETSTREAM_SPACES_RELAY_ONLY"), Usage: "skip proactive backfill: register for notifications from every space and relay verified writes from notified writers onward"},
 		},
@@ -69,16 +69,16 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return fmt.Errorf("unexpected arguments")
 	}
-	listenLocal, err := appwire.ValidateListenAddr(cmd.String("listen"))
+	listenLocal, err := appwire.ValidateListenAddr(cmd.String("addr"))
 	if err != nil {
-		return fmt.Errorf("invalid --listen: %w", err)
+		return fmt.Errorf("invalid --addr: %w", err)
 	}
-	debugAddr := cmd.String("debug-listen")
+	debugAddr := cmd.String("debug-addr")
 	debugLocal := true
 	if debugAddr != "" {
 		debugLocal, err = appwire.ValidateListenAddr(debugAddr)
 		if err != nil {
-			return fmt.Errorf("invalid --debug-listen: %w", err)
+			return fmt.Errorf("invalid --debug-addr: %w", err)
 		}
 	}
 	interval := cmd.Duration("reconcile-interval")
@@ -113,10 +113,10 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	logger := slog.New(slog.NewJSONHandler(cmd.ErrWriter, &slog.HandlerOptions{Level: logLevel}))
 	slog.SetDefault(logger)
 	if !listenLocal {
-		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--listen", "address", cmd.String("listen"))
+		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--addr", "address", cmd.String("addr"))
 	}
 	if debugAddr != "" && !debugLocal {
-		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--debug-listen", "address", debugAddr)
+		logger.Warn("private listener is not bound to a loopback or private address; ensure firewall or container network isolation restricts access", "flag", "--debug-addr", "address", debugAddr)
 	}
 	registry := prometheus.NewRegistry()
 	dir := identitycache.NewDefaultDirectory(cmd.Int("did-cache-size"))
@@ -161,8 +161,8 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	defer func() { _ = notificationListener.Close() }()
 	runtime, err := archive.New(archive.Config{
 		DataDir:         cmd.String("data-dir"),
-		Addr:            cmd.String("listen"),
-		DebugAddr:       cmd.String("debug-listen"),
+		Addr:            cmd.String("addr"),
+		DebugAddr:       cmd.String("debug-addr"),
 		MetricsRegistry: registry,
 		LogLevel:        cmd.String("log-level"),
 		LogOutput:       os.Stderr,
@@ -193,7 +193,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 			cancel()
 		}
 	}()
-	logger.Info("HTTP listeners started", "private", cmd.String("listen"), "notifications", notificationListener.Addr().String())
+	logger.Info("HTTP listeners started", "private", cmd.String("addr"), "notifications", notificationListener.Addr().String())
 	runErr := runtime.Run(ctx)
 	cancel()
 	sourceCloseErr := source.Close()

@@ -20,7 +20,7 @@ Go apps can import `github.com/bluesky-social/jetstream-spaces/appclient` for th
 
 The catalogue is the app's saved list of spaces that it wants the daemon to follow. A grant is one instance of a user's OAuth consent and saved session; its generation identifies that consent and its current scope version. A delegation is a short-lived, single-use proof that lets the daemon obtain its own space credential. The app keeps its OAuth sessions, grant selection, and access policy; `appclient` connects those app-owned decisions to the daemon.
 
-App control and event consumption use separate clients, WebSocket paths, and protocols. Both connect to the daemon's private `--listen` root, which defaults to `127.0.0.1:3002`. Record events do not travel over the control connection.
+App control and event consumption use separate clients, WebSocket paths, and protocols. Both connect to the daemon's private `--addr` root, which defaults to `127.0.0.1:3002`. Record events do not travel over the control connection.
 
 The public [`protocol`](../protocol) package holds the shared Go protocol structs, envelopes, `Error`, method and error codes, and connection limits and constants used by both the daemon and app client. Use [`appclient`](../appclient) for app-side convenience; it does not replace the language-independent wire contract. Backend policy errors such as `appclient.ErrNoEligibleGrant` remain signals within the app. Errors returned by `NotifySpaceAvailable` use `*protocol.Error`; inspect its `Code`, for example `protocol.CodeUnavailable`.
 
@@ -448,7 +448,7 @@ Start the daemon with its public origin. Configure the HTTPS proxy for both call
 go run ./cmd/jetstream-spaces \
   --notification-listen :3004 \
   --public-origin https://sync-notify.boards.example \
-  --listen 127.0.0.1:3002 \
+  --addr 127.0.0.1:3002 \
   --broker-token-file "$JETSTREAM_SPACES_BROKER_TOKEN_FILE" \
   --data-dir ./data/jetstream-spaces-example
 ```

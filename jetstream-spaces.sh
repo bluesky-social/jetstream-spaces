@@ -13,6 +13,6 @@ export JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL=https://jetstream.us-east.bsky.netw
 go run ./cmd/jetstream-spaces \
   --notification-listen :3004 \
   --public-origin "$JETSTREAM_SPACES_PUBLIC_ORIGIN" \
-  --listen 127.0.0.1:3002 \
+  --addr 127.0.0.1:3002 \
   --data-dir ./data/jetstream-spaces-round-test \
   --reconcile-interval 5s

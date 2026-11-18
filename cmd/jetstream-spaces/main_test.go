@@ -82,7 +82,7 @@ func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCa
 		}, nil)
 	}()
 	t.Cleanup(func() { cancel(); <-appDone })
-	args := []string{"jetstream-spaces", "--listen", appAddress, "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
+	args := []string{"jetstream-spaces", "--addr", appAddress, "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", public.URL, "--data-dir", t.TempDir(), "--plc-url", plcURL, "--broker-token-file", brokerFile(t, "fixture-broker-secret\n"), "--reconcile-interval", "50ms"}
 	if allowLoopback {
 		args = append(args, "--allow-loopback-upstreams")
 	}
@@ -112,7 +112,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 	t.Helper()
 	var address string
 	for i, arg := range args {
-		if arg == "--listen" {
+		if arg == "--addr" {
 			address = args[i+1]
 		}
 	}
@@ -226,7 +226,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 		args := identityCLIArgs(t, plc.URL, false, &providerCalls)
 		notificationAddress := localAddress(t)
 		for i, arg := range args {
-			if arg == "--listen" {
+			if arg == "--addr" {
 				address = args[i+1]
 			}
 			if arg == "--notification-listen" {
@@ -298,8 +298,8 @@ func TestCLIPrivateListenerValidationAndWarning(t *testing.T) {
 	t.Parallel()
 
 	for _, address := range []string{"invalid", "127.0.0.1:99999", "127.0.0.1:notaport"} {
-		err := newApp().Run(context.Background(), []string{"jetstream-spaces", "--listen", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
-		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --listen"), "malformed listener accepted: %s: %v", address, err)
+		err := newApp().Run(context.Background(), []string{"jetstream-spaces", "--addr", address, "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret")})
+		require.False(t, err == nil || !strings.Contains(err.Error(), "invalid --addr"), "malformed listener accepted: %s: %v", address, err)
 	}
 
 	var stderr bytes.Buffer
@@ -307,7 +307,7 @@ func TestCLIPrivateListenerValidationAndWarning(t *testing.T) {
 	app.ErrWriter = &stderr
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_ = app.Run(ctx, []string{"jetstream-spaces", "--listen", "0.0.0.0:0", "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret"), "--data-dir", t.TempDir()})
+	_ = app.Run(ctx, []string{"jetstream-spaces", "--addr", "0.0.0.0:0", "--notification-listen", "127.0.0.1:0", "--public-origin", "https://app.example", "--public-jetstream-url", "https://jetstream.example", "--broker-token-file", brokerFile(t, "secret"), "--data-dir", t.TempDir()})
 	require.Contains(t, stderr.String(), "private listener is not bound to a loopback or private address")
 }
 

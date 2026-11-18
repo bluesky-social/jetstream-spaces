@@ -236,7 +236,7 @@ In another terminal at the repository root, start the daemon:
 go run ./cmd/jetstream-spaces \
   --notification-listen 127.0.0.1:3004 \
   --public-origin "$JETSTREAM_SPACES_PUBLIC_ORIGIN" \
-  --listen 127.0.0.1:3002 \
+  --addr 127.0.0.1:3002 \
   --broker-token-file "$PWD/demo/trailfeed/.secrets/trailfeed-broker-token" \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
   --data-dir ./data/trailfeed-jetstream-spaces
