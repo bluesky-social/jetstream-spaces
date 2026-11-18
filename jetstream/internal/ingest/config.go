@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 )

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 	"github.com/coder/websocket"
 )
 

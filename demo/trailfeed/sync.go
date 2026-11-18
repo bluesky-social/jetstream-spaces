@@ -10,7 +10,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appclient"
+	"github.com/bluesky-social/jetstream-spaces/appclient"
 )
 
 type trailSyncBackend struct {

@@ -36,13 +36,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/trailfeed ./demo/trailfeed && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -buildvcs=false -ldflags="-s -w -extldflags=-static" \
-      -o /out/space-sync ./cmd/space-sync
+      -o /out/jetstream-spaces ./cmd/jetstream-spaces
 
 # This distroless family includes HTTPS CA certificates, but no shell.
 FROM gcr.io/distroless/static-debian12 AS runtime
 
 COPY --from=build /out/trailfeed /usr/local/bin/trailfeed
-COPY --from=build /out/space-sync /usr/local/bin/space-sync
+COPY --from=build /out/jetstream-spaces /usr/local/bin/jetstream-spaces
 
 # Root reads the unchanged, host-owned mode-0600 broker file and initializes
 # fresh named volumes. Compose file secrets cannot remap bind-mounted ownership.

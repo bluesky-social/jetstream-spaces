@@ -3,7 +3,7 @@ package obs_test
 import (
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/obs"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"

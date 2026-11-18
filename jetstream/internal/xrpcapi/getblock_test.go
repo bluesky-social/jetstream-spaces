@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/manifest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"

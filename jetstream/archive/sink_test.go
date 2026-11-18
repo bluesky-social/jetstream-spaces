@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/jetstreamd"
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/jetstreamd"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/stretchr/testify/require"
 )
 

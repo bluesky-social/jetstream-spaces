@@ -23,8 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
-	"github.com/bluesky-social/space-sync/jetstream/internal/version"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/obs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/version"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 )

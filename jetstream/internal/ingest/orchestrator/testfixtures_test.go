@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/crashpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/crashpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,7 +80,7 @@ func readDestEvents(t *testing.T, dataDir string) []segment.Event {
 }
 
 // sourceFixture replaces the external relay with the authenticated producer
-// callbacks used by space-sync. It still uses the real writer and metadata DB.
+// callbacks used by jetstream-spaces. It still uses the real writer and metadata DB.
 type sourceFixture struct {
 	dataDir string
 	store   *store.Store

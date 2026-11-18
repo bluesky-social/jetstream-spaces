@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/testvfs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/testvfs"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 )

@@ -3,7 +3,7 @@ package orchestrator
 import (
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/tombstone"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/tombstone"
 	"github.com/stretchr/testify/require"
 )
 

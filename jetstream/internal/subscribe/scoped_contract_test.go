@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )

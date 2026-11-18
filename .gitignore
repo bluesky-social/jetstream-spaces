@@ -2,6 +2,9 @@
 /data/
 /.env
 /.env.*
+/.jetstream-spaces.env
+/.jetstream-spaces-broker-token
+/broker-token
 /bin/
 
 # Trail feed frontend dependencies

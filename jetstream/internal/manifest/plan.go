@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 var ErrInvalidPlanRequest = errors.New("manifest: invalid plan request")

@@ -1,4 +1,4 @@
-// Package protocol defines the public space-sync app WebSocket contract.
+// Package protocol defines the public jetstream-spaces app WebSocket contract.
 // It contains messages, method names, error codes, and connection limits, with
 // no client, server, or synchronization logic. The language-independent contract
 // is documented in docs/APP_WEBSOCKET_PROTOCOL.md in this repository.
@@ -11,7 +11,7 @@ import (
 
 const (
 	Path            = "/app"
-	Subprotocol     = "spacesync.app.v1"
+	Subprotocol     = "jetstreamspaces.app.v1"
 	MaxMessageBytes = 4 << 20
 	MaxOperations   = 256
 	RequestTimeout  = 12 * time.Second

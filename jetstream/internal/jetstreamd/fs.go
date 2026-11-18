@@ -3,7 +3,7 @@ package jetstreamd
 import (
 	"os"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
 	"github.com/cockroachdb/pebble/v2/vfs"
 )
 

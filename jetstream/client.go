@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/spacefilter"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/spacefilter"
 	"github.com/jcalabro/atmos"
 )
 

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/manifest"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/manifest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 type servingProjection struct {

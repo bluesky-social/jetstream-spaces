@@ -1,19 +1,19 @@
-# space-sync
+# jetstream-spaces
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/bluesky-social/space-sync.svg)](https://pkg.go.dev/github.com/bluesky-social/space-sync)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/bluesky-social/space-sync)](https://github.com/bluesky-social/space-sync/blob/main/go.mod)
-[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](https://github.com/bluesky-social/space-sync/blob/main/jetstream/LICENSE)
-[![CI](https://github.com/bluesky-social/space-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/bluesky-social/space-sync/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/bluesky-social/jetstream-spaces.svg)](https://pkg.go.dev/github.com/bluesky-social/jetstream-spaces)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/bluesky-social/jetstream-spaces)](https://github.com/bluesky-social/jetstream-spaces/blob/main/go.mod)
+[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](https://github.com/bluesky-social/jetstream-spaces/blob/main/jetstream/LICENSE)
+[![CI](https://github.com/bluesky-social/jetstream-spaces/actions/workflows/ci.yml/badge.svg)](https://github.com/bluesky-social/jetstream-spaces/actions/workflows/ci.yml)
 
 Archive, replay, and streaming service for AT Protocol Spaces.
 
-Docker images are available [here](https://github.com/bluesky-social/space-sync/pkgs/container/space-sync).
+Docker images are available [here](https://github.com/bluesky-social/jetstream-spaces/pkgs/container/jetstream-spaces).
 
 ## User Documentation
 
-See [how space-sync fits into your app](docs/HOW_SPACE_SYNC_FITS.md) for an overview and end-to-end flows.
+See [how jetstream-spaces fits into your app](docs/HOW_JETSTREAM_SPACES_FITS.md) for an overview and end-to-end flows.
 
-See the [app development guide](docs/SPACE_SYNC_APP_GUIDE.md) for usage and integration documentation.
+See the [app development guide](docs/JETSTREAM_SPACES_APP_GUIDE.md) for usage and integration documentation.
 
 See the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the `/app` control connection specification.
 
@@ -28,7 +28,7 @@ See [demo/trailfeed](demo/trailfeed/README.md) for an example Spaces app and [Do
 Requires Go 1.27.3+ (or Nix for the pinned toolchain):
 
 ```sh
-go build -o bin/space-sync ./cmd/space-sync
+go build -o bin/jetstream-spaces ./cmd/jetstream-spaces
 ```
 
 ## Run
@@ -42,38 +42,38 @@ Generate a shared broker secret for the app control connection:
 Start the daemon:
 
 ```sh
-./bin/space-sync \
+./bin/jetstream-spaces \
   --public-origin https://sync.example.com \
   --notification-listen :3004 \
   --listen 127.0.0.1:3002 \
   --broker-token-file ./broker-token \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
-  --data-dir ./data/space-sync
+  --data-dir ./data/jetstream-spaces
 ```
 
-`./bin/space-sync --help` lists all flags and `SPACE_SYNC_*` environment variables. Pass `--debug-listen 127.0.0.1:6060` to serve Prometheus metrics on `/metrics` (see [contrib/grafana](contrib/grafana/README.md)).
+`./bin/jetstream-spaces --help` lists all flags and `JETSTREAM_SPACES_*` environment variables. Pass `--debug-listen 127.0.0.1:6060` to serve Prometheus metrics on `/metrics` (see [contrib/grafana](contrib/grafana/README.md)).
 
 ## Running with Docker
 
-Build the image locally, or pull `ghcr.io/bluesky-social/space-sync:<tag-or-sha>`:
+Build the image locally, or pull `ghcr.io/bluesky-social/jetstream-spaces:<tag-or-sha>`:
 
 ```sh
-docker build -t space-sync:local .
+docker build -t jetstream-spaces:local .
 ```
 
-Run the container (the image defaults `SPACE_SYNC_DATA_DIR` to `/data`):
+Run the container (the image defaults `JETSTREAM_SPACES_DATA_DIR` to `/data`):
 
 ```sh
 (umask 077; openssl rand -hex 32 > broker-token)
-mkdir -p data/space-sync
+mkdir -p data/jetstream-spaces
 
-docker run -d --name space-sync --restart unless-stopped \
+docker run -d --name jetstream-spaces --restart unless-stopped \
   -p 127.0.0.1:3002:3002 \
   -p 127.0.0.1:3004:3004 \
   --user "$(id -u):$(id -g)" \
-  -v "$PWD/data/space-sync:/data:Z" \
+  -v "$PWD/data/jetstream-spaces:/data:Z" \
   -v "$PWD/broker-token:/run/secrets/broker-token:ro,Z" \
-  space-sync:local \
+  jetstream-spaces:local \
   --public-origin https://sync.example.com \
   --notification-listen :3004 \
   --listen :3002 \
@@ -94,13 +94,13 @@ nix develop --extra-experimental-features 'nix-command flakes'
 Run builds and checks with `just`:
 
 ```sh
-just build                    # build bin/space-sync
+just build                    # build bin/jetstream-spaces
 just fmt                      # format Go files
 just lint                     # run golangci-lint
 just lint-workflows           # run actionlint
 
 just test                     # unit tests with -race
-just test ./spacesync/...     # one package
+just test ./jetstreamspaces/...     # one package
 just test-integration         # full suite including storage stress tests
 just test-integration -short  # faster integration stress run
 just check                    # fmt-check, build, lint, lint-workflows, test-unit

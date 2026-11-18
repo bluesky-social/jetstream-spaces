@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 // DefaultReadLogRetentionBytes bounds the durable tail retained in the writer's

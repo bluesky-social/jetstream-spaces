@@ -3,8 +3,8 @@ package subscribe
 import (
 	"sync"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
 
 // Entry is one event visible to subscribe readers: the decoded event plus a

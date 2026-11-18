@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,7 +63,7 @@ func assertCode(t *testing.T, err error, code string) {
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1", "http://space-sync:3002"} {
+	for _, root := range []string{"http://localhost:3003", "http://192.168.1.2:3003", "https://127.0.0.1", "http://jetstream-spaces:3002"} {
 		_, err := New(Config{SyncURL: root, BrokerSecret: "secret", Backend: &memoryBackend{}})
 		require.NoError(t, err, "config root %q", root)
 	}

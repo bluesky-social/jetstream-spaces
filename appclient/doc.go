@@ -1,11 +1,11 @@
-// Package appclient connects an app to a local space-sync daemon over an
+// Package appclient connects an app to a local jetstream-spaces daemon over an
 // authenticated, reconnecting WebSocket. It opens no HTTP listeners and serves
 // no public notification routes. Signed authority notifications go directly to
 // the daemon's separate public listener.
 //
 // Construct a Client with Config{SyncURL, BrokerSecret, Backend}, then run
 // Client.Run with the app's lifetime context. SyncURL is the daemon's local
-// HTTP(S) root; the transport uses /app and the spacesync.app.v1 subprotocol.
+// HTTP(S) root; the transport uses /app and the jetstreamspaces.app.v1 subprotocol.
 // Plain HTTP is allowed only on local networks. Keep BrokerSecret out of
 // browsers and use the same secret on the daemon. Run reconnects automatically;
 // requests are not replayed after a disconnect.

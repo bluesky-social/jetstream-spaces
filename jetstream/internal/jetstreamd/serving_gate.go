@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
 )
 
 type Route struct {

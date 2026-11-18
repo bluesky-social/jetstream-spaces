@@ -6,21 +6,21 @@ Activities are uploaded as GPX, TCX, or FIT files. The app parses the file, deri
 
 The app uses real OAuth and the draft Spaces APIs. A PDS is a user's Personal Data Server. Use an existing online PDS that supports these APIs. This guide does not create a PDS.
 
-The separate space-sync daemon reads protected records and materializes them for the app. The daemon does not need an account password or its own account. The app uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints.
+The separate jetstream-spaces daemon reads protected records and materializes them for the app. The daemon does not need an account password or its own account. The app uses the importable [`appclient` package](../../appclient) for catalogue pagination, authorization responses, and new-space hints.
 
-After saving a new space in its catalogue, Trailfeed submits an availability hint to space-sync. Temporary submission failures trigger retries with increasing, randomized delays. Calls and waits share a three-second budget, and request cancellation stops retries.
+After saving a new space in its catalogue, Trailfeed submits an availability hint to jetstream-spaces. Temporary submission failures trigger retries with increasing, randomized delays. Calls and waits share a three-second budget, and request cancellation stops retries.
 
 Trailfeed releases its policy guard before submission. Signup and manual space creation can take up to three additional seconds before the browser receives the redirect. If delivery still fails, the app logs the failure and keeps signup successful.
 
-Periodic catalogue reconciliation can discover the space later. Hint acceptance does not mean that synchronization finished. See the [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md) for the retry rules.
+Periodic catalogue reconciliation can discover the space later. Hint acceptance does not mean that synchronization finished. See the [app guide](../../docs/JETSTREAM_SPACES_APP_GUIDE.md) for the retry rules.
 
-Read [how space-sync fits into your app](../../docs/HOW_SPACE_SYNC_FITS.md) for the app and space-sync flow in words and sequence diagrams. It follows activities and cheers across spaces and explains how synchronization differs from viewer access.
+Read [how jetstream-spaces fits into your app](../../docs/HOW_JETSTREAM_SPACES_FITS.md) for the app and jetstream-spaces flow in words and sequence diagrams. It follows activities and cheers across spaces and explains how synchronization differs from viewer access.
 
 ## How the frontend is built
 
 The browser UI is a [Lit](https://lit.dev/) application made of web components. The source lives in [`web/`](web). `npm run build` bundles the Lit components and Leaflet into [`static/app.js`](static/app.js) and [`static/app.css`](static/app.css). The Go app embeds those files with `//go:embed` together with the templates and Lexicons, so the deployed app is a **single Go binary**. The Dockerfile rebuilds the bundle in a Node stage and embeds that result in the Go build. The final application container is distroless and runs no Node process.
 
-The Compose deployment also carries the `space-sync` daemon binary in the same image. The app itself has no external asset directory and no separate web server.
+The Compose deployment also carries the `jetstream-spaces` daemon binary in the same image. The app itself has no external asset directory and no separate web server.
 
 ## Mapping
 
@@ -68,7 +68,7 @@ The public proxy must expose these routes without an extra proxy login challenge
 - `POST /xrpc/com.atproto.space.confirmRegistration` confirms registration by echoing the authority challenge.
 - `POST /xrpc/com.atproto.space.notifySpaceUpdate` receives token-authenticated write, removal, deletion, and expiry hints.
 
-Set `--public-origin` or `SPACE_SYNC_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. See the [recommended deployment layout](../../docs/SECURITY_BOUNDARY.md#suggested-deployment).
+Set `--public-origin` or `JETSTREAM_SPACES_PUBLIC_ORIGIN` to the daemon's public HTTPS DNS origin. With `https://trailfeed.example.com`, the daemon registers that HTTPS endpoint and a per-space secret token with the authority. See the [recommended deployment layout](../../docs/SECURITY_BOUNDARY.md#suggested-deployment).
 
 Do not expose the daemon's private listener on port 3002. It serves app control, the event stream, and archived records from all managed spaces.
 
@@ -92,7 +92,7 @@ Keep the existing secret if the file is present. The commands do not overwrite i
 
 A cheer is a `rehab.syndrome.trailcheer` record in the cheerer's own protected space. It contains the activity's full space record address and a timestamp. The app writes one deterministic record key per cheerer and activity, so a retry cannot create a duplicate, and removing a cheer deletes that same record.
 
-The app materializes cheer records from every managed space. The local `cheers` table is a materialized view, not an alternative source: every row comes from a `rehab.syndrome.trailcheer` record delivered by space-sync, and the rebuild path reconstructs it from the archive. The cheer handler never writes the table directly; it only calls `com.atproto.space.createRecord` and `com.atproto.space.deleteRecord`.
+The app materializes cheer records from every managed space. The local `cheers` table is a materialized view, not an alternative source: every row comes from a `rehab.syndrome.trailcheer` record delivered by jetstream-spaces, and the rebuild path reconstructs it from the archive. The cheer handler never writes the table directly; it only calls `com.atproto.space.createRecord` and `com.atproto.space.deleteRecord`.
 
 A cheer count is shown only on an activity the viewer can currently read, and the activity owner sees the same count. The cheerer's own activity list is unaffected: cheers are not activities. A viewer needs their own space before they can cheer, because the record must live somewhere the cheerer controls.
 
@@ -161,16 +161,16 @@ The app serves the configured schemas at `/lexicons/<space-type>.json`, `/lexico
 
 ## Run with Docker Compose
 
-The [`compose.yaml`](compose.yaml) starts `app` and `space-sync`. It builds both Go programs and the Lit bundle into the `space-sync-trailfeed:local` image using the repository root as build context.
+The [`compose.yaml`](compose.yaml) starts `app` and `jetstream-spaces`. It builds both Go programs and the Lit bundle into the `jetstream-spaces-trailfeed:local` image using the repository root as build context.
 
 Export the public HTTPS app URL and daemon origin before startup:
 
 ```sh
 export TRAILFEED_PUBLIC_URL='https://trailfeed.example.com'
-export SPACE_SYNC_PUBLIC_ORIGIN='https://trailfeed.example.com'
+export JETSTREAM_SPACES_PUBLIC_ORIGIN='https://trailfeed.example.com'
 ```
 
-Compose rejects an unset or empty `TRAILFEED_PUBLIC_URL` or `SPACE_SYNC_PUBLIC_ORIGIN` before starting any service. The app's public URL is bound into OAuth client metadata and the saved app configuration, so there is no safe fallback. Compose accepts these deployment settings:
+Compose rejects an unset or empty `TRAILFEED_PUBLIC_URL` or `JETSTREAM_SPACES_PUBLIC_ORIGIN` before starting any service. The app's public URL is bound into OAuth client metadata and the saved app configuration, so there is no safe fallback. Compose accepts these deployment settings:
 
 | Environment variable | Compose default |
 | --- | --- |
@@ -182,25 +182,25 @@ Compose rejects an unset or empty `TRAILFEED_PUBLIC_URL` or `SPACE_SYNC_PUBLIC_O
 | `TRAILFEED_CHEER_COLLECTION` | `rehab.syndrome.trailcheer` |
 | `TRAILFEED_HTTP_PORT` | `3000` |
 | `TRAILFEED_NOTIFICATION_PORT` | `3004` |
-| `SPACE_SYNC_PUBLIC_ORIGIN` | Required |
-| `SPACE_SYNC_PUBLIC_JETSTREAM_URL` | `https://jetstream.us-east.bsky.network/` |
+| `JETSTREAM_SPACES_PUBLIC_ORIGIN` | Required |
+| `JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL` | `https://jetstream.us-east.bsky.network/` |
 
 The PDS and public app URLs must be HTTPS roots without a port, credentials, a path, a query, or a fragment. Keep `TRAILFEED_PUBLIC_URL` set to the public HTTPS hostname, not the private proxy target.
 
 The public app URL is saved in the app database on first startup. Changing `TRAILFEED_PUBLIC_URL` later makes the app refuse to start rather than mix OAuth client identities. To change it, use a fresh app data directory or Compose volume and sign in again, or keep the original URL. The daemon archive can stay in place; the app will rebuild its local view, but users must sign in again.
 
-The app connects to `http://space-sync:3002` over the Compose network for both archive access and the control WebSocket. Compose publishes the app (`127.0.0.1:3000`) and callback (`127.0.0.1:3004`) ports on host loopback so you can front them with any HTTPS reverse proxy, ingress, or tunnel as shown in [Public HTTPS and private services](#public-https-and-private-services).
+The app connects to `http://jetstream-spaces:3002` over the Compose network for both archive access and the control WebSocket. Compose publishes the app (`127.0.0.1:3000`) and callback (`127.0.0.1:3004`) ports on host loopback so you can front them with any HTTPS reverse proxy, ingress, or tunnel as shown in [Public HTTPS and private services](#public-https-and-private-services).
 
-The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()`. The namespace selects the Spaces API contract. There is no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/SPACE_SYNC_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
+The projection consumer uses the Spaces endpoint family, including `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`. Go consumers select it with `jetstream.WithSpaces()`. The namespace selects the Spaces API contract. There is no `getCapabilities` endpoint or public fallback. The [app guide](../../docs/JETSTREAM_SPACES_APP_GUIDE.md#7-consume-the-private-archive-into-a-projection) lists all seven endpoints. The public account stream and authority callbacks keep their existing routes.
 
 Start the containers from the repository root:
 
 ```sh
 docker compose -f demo/trailfeed/compose.yaml up --build -d
-docker compose -f demo/trailfeed/compose.yaml logs -f app space-sync
+docker compose -f demo/trailfeed/compose.yaml logs -f app jetstream-spaces
 ```
 
-Compose creates two persistent named volumes: `trailfeed-data` at `/data/trailfeed` and `space-sync-data` at `/data/archive`. Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. Do not run `docker compose ... down -v` if you need the data.
+Compose creates two persistent named volumes: `trailfeed-data` at `/data/trailfeed` and `jetstream-spaces-data` at `/data/archive`. Keep the app volume and its matching archive volume together. Keep the same Compose project name across restarts. Do not run `docker compose ... down -v` if you need the data.
 
 Stop all containers without deleting data:
 
@@ -214,14 +214,14 @@ Create the broker secret as described above. Set the app configuration:
 
 ```sh
 umask 077
-mkdir -p data/trailfeed data/trailfeed-space-sync
+mkdir -p data/trailfeed data/trailfeed-jetstream-spaces
 export TRAILFEED_PDS_URL='https://spaces-alpha.host.bsky.network/'
 export TRAILFEED_PUBLIC_URL='https://trailfeed.example.com'
 export TRAILFEED_BROKER_TOKEN_FILE="$PWD/demo/trailfeed/.secrets/trailfeed-broker-token"
 export TRAILFEED_SPACE_TYPE='rehab.syndrome.trailfeed'
 export TRAILFEED_ACTIVITY_COLLECTION='rehab.syndrome.trailactivity'
 export TRAILFEED_CHEER_COLLECTION='rehab.syndrome.trailcheer'
-export SPACE_SYNC_PUBLIC_ORIGIN="$TRAILFEED_PUBLIC_URL"
+export JETSTREAM_SPACES_PUBLIC_ORIGIN="$TRAILFEED_PUBLIC_URL"
 ```
 
 Start the app:
@@ -233,13 +233,13 @@ go run ./demo/trailfeed
 In another terminal at the repository root, start the daemon:
 
 ```sh
-go run ./cmd/space-sync \
+go run ./cmd/jetstream-spaces \
   --notification-listen 127.0.0.1:3004 \
-  --public-origin "$SPACE_SYNC_PUBLIC_ORIGIN" \
+  --public-origin "$JETSTREAM_SPACES_PUBLIC_ORIGIN" \
   --listen 127.0.0.1:3002 \
   --broker-token-file "$PWD/demo/trailfeed/.secrets/trailfeed-broker-token" \
   --public-jetstream-url https://jetstream.us-east.bsky.network/ \
-  --data-dir ./data/trailfeed-space-sync
+  --data-dir ./data/trailfeed-jetstream-spaces
 ```
 
 Keep the default historical backfill enabled. Do not add `--relay-only` if you need existing activities. Keep the app database and its matching daemon archive together across restarts.
@@ -256,7 +256,7 @@ Open the public HTTPS app URL and sign in. Login creates or adopts the account's
 6. Other people can press **Cheer** on your activities. The cheer is written as a record in their own space, and the count is visible to everyone who can see the activity.
 7. Use **Delete** on your own activity to remove the record through your PDS.
 
-The feed updates after space-sync delivers new records. Reload the page to see new activities. A `notice=uploaded` message means the blob and record were confirmed; the local view appears after stream delivery.
+The feed updates after jetstream-spaces delivers new records. Reload the page to see new activities. A `notice=uploaded` message means the blob and record were confirmed; the local view appears after stream delivery.
 
 ## Supported files and the record
 
@@ -280,7 +280,7 @@ The activity record contains a `route` blob reference plus `routeFormat`, `title
 
 ## Sync and storage
 
-SQLite stores OAuth state, managed spaces, activity metadata, reader denials, account visibility, stream progress, and parsed route geometry. It does not store original route bytes. The daemon archives the blob-bearing record, not the blob content. space-sync is not a backup of blob or route bytes.
+SQLite stores OAuth state, managed spaces, activity metadata, reader denials, account visibility, stream progress, and parsed route geometry. It does not store original route bytes. The daemon archives the blob-bearing record, not the blob content. jetstream-spaces is not a backup of blob or route bytes.
 
 The app validates every incoming record's CID and fields before projecting it. It stores only records written by the space owner. Account deactivation hides the author's activities until recovery succeeds, while account deletion and space removal remove the affected records from the app's view. A deleted space is not recreated automatically.
 
@@ -300,7 +300,7 @@ Do not expose the archive, app WebSocket, or notification listener beyond the do
 
 - [`route_parse.go`](route_parse.go) parses GPX, TCX, and FIT and derives summaries.
 - [`activities.go`](activities.go) uploads blobs, creates records, fetches protected route blobs, and serves the authorized `/routes` endpoint.
-- [`projection.go`](projection.go) builds the SQLite view from space-sync events.
+- [`projection.go`](projection.go) builds the SQLite view from jetstream-spaces events.
 - [`web.go`](web.go) serves the shell, allowlist, upload forms, and bootstrap data.
 - [`web/src`](web/src) contains the Lit web components and the Leaflet map component.
 - [`sync.go`](sync.go) supplies the [`appclient`](../../appclient) adapters.

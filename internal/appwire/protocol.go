@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 )
 
 // Caller sends a request on one connection. Requests are never replayed.

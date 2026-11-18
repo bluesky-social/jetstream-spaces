@@ -481,7 +481,7 @@ func writeJSONError(w http.ResponseWriter, message string, status int) {
 }
 
 // deleteActivity removes an activity through the owner's PDS. The local view
-// changes only after space-sync delivers the deletion event.
+// changes only after jetstream-spaces delivers the deletion event.
 func (a *App) deleteActivity(ctx context.Context, viewer *Viewer, api *atclient.APIClient, space ManagedSpace, rkey string) error {
 	if _, err := syntax.ParseRecordKey(rkey); err != nil {
 		return err

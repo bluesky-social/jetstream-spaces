@@ -9,8 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/internal/appwire"
-	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 )
 
 const authorizationRequestLimit = 16 << 10

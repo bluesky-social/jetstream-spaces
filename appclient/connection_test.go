@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/internal/appwire"
-	"github.com/bluesky-social/space-sync/protocol"
+	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

@@ -70,7 +70,7 @@ func (a *App) deleteCheer(ctx context.Context, api *atclient.APIClient, viewer *
 
 // cheerActivityForm toggles the viewer's cheer on one activity. The cheer is a
 // protected AT Protocol Space record in the cheerer's own space. This handler
-// never writes the local projection: space-sync delivers the record and the
+// never writes the local projection: jetstream-spaces delivers the record and the
 // projection updates the count, exactly like activities.
 func (a *App) cheerActivityForm(w http.ResponseWriter, r *http.Request) {
 	a.policyMu.Lock()

@@ -45,6 +45,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Build Docker image
-        run: docker buildx build --load --platform linux/amd64 --tag space-sync:ci .
+        run: docker buildx build --load --platform linux/amd64 --tag jetstream-spaces:ci .
       - name: Smoke test Docker image
-        run: docker run --rm --network none space-sync:ci --help
+        run: docker run --rm --network none jetstream-spaces:ci --help

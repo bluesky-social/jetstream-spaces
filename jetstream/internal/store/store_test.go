@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"

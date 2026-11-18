@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/crashpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
-	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/crashpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/lifecycle"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/obs"
 )
 
 // Orchestrator owns the ingestion-lifecycle state machine. Construct

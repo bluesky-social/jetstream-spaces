@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/api/jetstream"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/api/jetstream"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/jcalabro/atmos/xrpcserver"
 )

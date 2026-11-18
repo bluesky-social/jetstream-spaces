@@ -14,11 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/jcalabro/atmos"
 )
 
-// Caps from the v1 README (see https://github.com/bluesky-social/space-sync/jetstream).
+// Caps from the v1 README (see https://github.com/bluesky-social/jetstream-spaces/jetstream).
 const (
 	// MaxWantedCollections is the hard cap on collection patterns per
 	// subscriber. Combined with the per-subscriber atomic.Pointer[Filter]

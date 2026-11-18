@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/internal/testhttp"
-	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
+	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/obs"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/stretchr/testify/require"
 )

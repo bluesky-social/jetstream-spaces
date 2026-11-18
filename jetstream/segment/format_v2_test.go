@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/testvfs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/testvfs"
 	"github.com/jcalabro/atmos/cbor"
 	"github.com/stretchr/testify/require"
 )

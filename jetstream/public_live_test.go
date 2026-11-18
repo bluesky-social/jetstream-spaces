@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/subscribe"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/subscribe"
 	"github.com/coder/websocket"
 	"github.com/jcalabro/atmos/xrpc"
 	"github.com/stretchr/testify/require"

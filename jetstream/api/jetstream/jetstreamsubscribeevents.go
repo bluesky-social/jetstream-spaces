@@ -5,7 +5,7 @@ package jetstream
 import (
 	"encoding/json"
 	"fmt"
-	lextypes "github.com/bluesky-social/space-sync/jetstream/api/lextypes"
+	lextypes "github.com/bluesky-social/jetstream-spaces/jetstream/api/lextypes"
 	comatproto "github.com/jcalabro/atmos/api/comatproto"
 	"github.com/jcalabro/atmos/cbor"
 	"github.com/jcalabro/gt"

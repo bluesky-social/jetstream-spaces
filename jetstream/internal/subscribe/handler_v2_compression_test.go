@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/internal/testhttp"
+	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
 	"github.com/coder/websocket"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"

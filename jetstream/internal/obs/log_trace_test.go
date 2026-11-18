@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/obs"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/obs"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"

@@ -1,11 +1,11 @@
-// Package identitycache caches account and authority identities for space-sync.
+// Package identitycache caches account and authority identities for jetstream-spaces.
 //
 // The default directory uses Indigo's resolver. This package supplies a cache
 // because the pinned Indigo cache only removes stored entries on Purge.
 // A lookup already in progress can restore stale data afterward. A later caller
 // can also join that older lookup instead of resolving again.
 //
-// Space-sync refreshes identities before it accepts deletion from a hosting
+// Jetstream-spaces refreshes identities before it accepts deletion from a hosting
 // endpoint. An account or space authority can move to another host while its
 // former host reports deletion. The deletion decision must use the current host
 // even when an older identity lookup is still running.

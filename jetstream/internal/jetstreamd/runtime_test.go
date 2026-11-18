@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest"
-	"github.com/bluesky-social/space-sync/jetstream/internal/ingest/orchestrator"
-	"github.com/bluesky-social/space-sync/jetstream/internal/lifecycle"
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
-	"github.com/bluesky-social/space-sync/jetstream/internal/xrpcapi"
-	"github.com/bluesky-social/space-sync/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/ingest/orchestrator"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/lifecycle"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/xrpcapi"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/stretchr/testify/require"
 )
 

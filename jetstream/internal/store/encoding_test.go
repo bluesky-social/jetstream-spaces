@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/bluesky-social/space-sync/jetstream/internal/store"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/store"
 	"github.com/stretchr/testify/require"
 )
 

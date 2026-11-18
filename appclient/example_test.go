@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/space-sync/appclient"
+	"github.com/bluesky-social/jetstream-spaces/appclient"
 )
 
 type exampleBackend []syntax.SpaceRef
@@ -26,7 +26,7 @@ func ExampleNew() {
 	// browsers. A real backend reads membership and saved consent from app storage.
 	client, err := appclient.New(appclient.Config{
 		SyncURL:      "http://localhost:3002",
-		BrokerSecret: os.Getenv("SPACE_SYNC_BROKER_SECRET"),
+		BrokerSecret: os.Getenv("JETSTREAM_SPACES_BROKER_SECRET"),
 		Backend:      exampleBackend{},
 	})
 	if err != nil {

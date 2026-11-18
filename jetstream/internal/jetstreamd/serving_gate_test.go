@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/space-sync/internal/testhttp"
-	"github.com/bluesky-social/space-sync/jetstream/internal/endpoint"
-	"github.com/bluesky-social/space-sync/jetstream/internal/subscribe"
-	"github.com/bluesky-social/space-sync/jetstream/internal/xrpcapi"
+	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/endpoint"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/subscribe"
+	"github.com/bluesky-social/jetstream-spaces/jetstream/internal/xrpcapi"
 	"github.com/stretchr/testify/require"
 )
 

@@ -6,9 +6,9 @@ set positional-arguments
 default:
     @just --list
 
-# Compile the daemon to bin/space-sync. Extra arguments are Go build flags.
+# Compile the daemon to bin/jetstream-spaces. Extra arguments are Go build flags.
 build *args:
-    go build "$@" -o bin/space-sync ./cmd/space-sync
+    go build "$@" -o bin/jetstream-spaces ./cmd/jetstream-spaces
 
 # Keep the shorter command as an alias for the non-integration suite.
 alias test := test-unit
