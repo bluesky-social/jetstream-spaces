@@ -254,13 +254,18 @@ func (m *Manager) getStatus(w http.ResponseWriter, r *http.Request) {
 	receiverJSON(w, 200, m.statusPage(after, limit))
 }
 
+type receiptBatcher struct {
+	receiptMu     sync.Mutex
+	receiptQueue  []*receiptRequest // guarded by receiptMu
+	receiptLeader bool              // guarded by receiptMu
+	drain         sync.Mutex
+}
+
 type receiptRequest struct {
 	receipt sourceReceipt
 	done    chan error
+	lead    chan struct{}
 }
-
-// errReceiptLead hands batch leadership to a waiting receipt caller.
-var errReceiptLead = errors.New("receipt batch leadership")
 
 // receipt durably admits one authenticated notification before it is
 // acknowledged. Concurrent callers share one synced journal commit: one caller
@@ -270,13 +275,15 @@ var errReceiptLead = errors.New("receipt batch leadership")
 func (m *Manager) receipt(receipt sourceReceipt) (retErr error) {
 	start := time.Now()
 	defer func() { m.metrics.observeReceiptDuration(start) }()
-	request := &receiptRequest{receipt: receipt, done: make(chan error, 1)}
+	request := &receiptRequest{receipt: receipt, done: make(chan error, 1), lead: make(chan struct{})}
 	m.receiptMu.Lock()
 	m.receiptQueue = append(m.receiptQueue, request)
 	if m.receiptLeader {
 		m.receiptMu.Unlock()
-		if err := <-request.done; err != errReceiptLead {
+		select {
+		case err := <-request.done:
 			return err
+		case <-request.lead:
 		}
 		m.receiptMu.Lock()
 	}
@@ -287,7 +294,7 @@ func (m *Manager) receipt(receipt sourceReceipt) (retErr error) {
 	m.admitReceipts(batch)
 	m.receiptMu.Lock()
 	if len(m.receiptQueue) > 0 {
-		m.receiptQueue[0].done <- errReceiptLead
+		close(m.receiptQueue[0].lead)
 	} else {
 		m.receiptLeader = false
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -15,6 +16,16 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
+
+type accountStreamState struct {
+	accountStages       map[syntax.DID]int // guarded by admission
+	accountDrain        sync.Mutex
+	accountClient       *jetstream.Client
+	accountReplayCursor uint64
+	accountRecovery     accountRecoveryState
+	replayGapAt         string
+	accountErrorCause   error
+}
 
 type accountReceipt struct {
 	Cursor  uint64            `json:"cursor"`

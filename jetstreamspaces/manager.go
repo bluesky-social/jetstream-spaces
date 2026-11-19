@@ -25,7 +25,6 @@ import (
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
-	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/prometheus/client_golang/prometheus"
@@ -79,19 +78,15 @@ type Manager struct {
 	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
 	// Catalogue requests and enrollment never hold it.
 	// A single semaphore slot lets waiters stop when their context ends.
-	hintMu                          *semaphore.Weighted
-	nextHintGeneration              uint64 // guarded by hintMu
-	log                             sourceLogger
-	admission                       sync.Mutex
-	accountStages                   map[syntax.DID]int // guarded by admission
-	receiptMu                       sync.Mutex
-	receiptQueue                    []*receiptRequest // guarded by receiptMu
-	receiptLeader                   bool              // guarded by receiptMu
+	hintMu             *semaphore.Weighted
+	nextHintGeneration uint64 // guarded by hintMu
+	log                sourceLogger
+	admission          sync.Mutex
+	receiptBatcher
+	accountStreamState
 	apply                           sync.Mutex
 	work                            sync.Mutex
 	catalogueMu                     sync.Mutex
-	accountDrain                    sync.Mutex
-	drain                           sync.Mutex
 	repoWork                        [1024]sync.Mutex
 	gate                            operationGate
 	scheduler                       *maintenanceScheduler
@@ -125,13 +120,8 @@ type Manager struct {
 	ctx                             context.Context
 	cancel                          context.CancelFunc
 	wg                              sync.WaitGroup
-	accountClient                   *jetstream.Client
 	accountReceived, accountApplied uint64
 	accountError                    string
-	accountReplayCursor             uint64
-	accountRecovery                 accountRecoveryState
-	replayGapAt                     string
-	accountErrorCause               error
 	started                         bool
 	closeOnce                       sync.Once
 	closeErr                        error
