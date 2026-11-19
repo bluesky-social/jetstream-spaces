@@ -76,15 +76,13 @@ func credentialExpiry(token string) (time.Time, error) {
 
 func spaceDeleted(err error) bool { return apiErrorName(err) == errSpaceDeleted }
 func apiErrorName(err error) string {
-	var failure *atclient.APIError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*atclient.APIError](err); ok {
 		return failure.Name
 	}
 	return ""
 }
 func httpStatus(err error) int {
-	var failure *atclient.APIError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*atclient.APIError](err); ok {
 		return failure.StatusCode
 	}
 	return 0
@@ -97,8 +95,8 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func authorizationStop(err error) bool {
-	var failure *AuthorizationError
-	return errors.As(err, &failure)
+	_, ok := errors.AsType[*AuthorizationError](err)
+	return ok
 }
 
 func (m *Manager) providerResult(state string, start time.Time) {
@@ -198,16 +196,14 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 				return w.stop(authStateProviderInvalidResponse)
 			}
 			state := authStateProviderUnavailable
-			var failure *AuthorizationError
-			var apiFailure *atclient.APIError
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*AuthorizationError](err); ok {
 				switch failure.State {
 				case authStateNoEligibleGrant, authStateInsufficientScope, authStateSpaceNotManaged, authStateProviderUnavailable, authStateProviderInvalidResponse:
 					state = failure.State
 				default:
 					state = authStateProviderInvalidResponse
 				}
-			} else if errors.As(err, &apiFailure) {
+			} else if apiFailure, ok := errors.AsType[*atclient.APIError](err); ok {
 				switch {
 				case apiFailure.StatusCode == http.StatusNotFound || apiFailure.StatusCode == http.StatusTooManyRequests || apiFailure.StatusCode >= 500:
 					state = authStateProviderUnavailable
@@ -520,8 +516,7 @@ func readCredential[T any](w *worker, parent context.Context, did syntax.DID, ca
 			}
 		}
 		if httpStatus(err) != http.StatusUnauthorized {
-			var failure *atclient.APIError
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*atclient.APIError](err); ok {
 				name := ""
 				if failure.Name == errSpaceDeleted || failure.Name == "RepoNotFound" {
 					name = failure.Name
@@ -736,7 +731,7 @@ func (w *worker) reconcile(parent context.Context, sink *archive.Sink) error {
 // A deletion answer is available even without a user's OAuth session. A token
 // callback alone cannot authorize deleting retained records.
 func (w *worker) confirmSpaceDeletion(ctx context.Context) (bool, error) {
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := range 2 {
 		key, err := atcrypto.GeneratePrivateKeyP256()
 		if err != nil {
 			return false, localFailureOf(err)

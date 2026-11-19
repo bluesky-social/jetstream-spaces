@@ -2,6 +2,7 @@ package jetstreamspaces
 
 import (
 	"crypto/sha256"
+	"maps"
 	"sync"
 	"time"
 )
@@ -36,11 +37,9 @@ func (m *Manager) consumeProof(proof *Authorization) bool {
 		p.expires = make(map[[32]byte]time.Time)
 	}
 	if !now.Before(p.pruneAt) {
-		for hash, expiry := range p.expires {
-			if !now.Before(expiry) {
-				delete(p.expires, hash)
-			}
-		}
+		maps.DeleteFunc(p.expires, func(_ [32]byte, expiry time.Time) bool {
+			return !now.Before(expiry)
+		})
 		p.pruneAt = now.Add(time.Minute)
 	}
 	if previous, exists := p.expires[delegation]; exists && now.Before(previous) {

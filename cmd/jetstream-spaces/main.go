@@ -101,7 +101,8 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	const brokerFileError = "--broker-token-file (JETSTREAM_SPACES_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
 	secret, err := os.ReadFile(cmd.String("broker-token-file"))
-	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+	brokerSecret := strings.TrimSpace(string(secret))
+	if err != nil || brokerSecret == "" {
 		return errors.New(brokerFileError)
 	}
 	client := jetstreamspaces.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
@@ -131,7 +132,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	source, err := jetstreamspaces.New(jetstreamspaces.Options{
 		Directory:                dir,
-		BrokerSecret:             strings.TrimSpace(string(secret)),
+		BrokerSecret:             brokerSecret,
 		PublicOrigin:             cmd.String("public-origin"),
 		Client:                   spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: client}),
 		DataDir:                  cmd.String("data-dir"),

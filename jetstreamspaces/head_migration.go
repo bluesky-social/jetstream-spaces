@@ -171,8 +171,7 @@ func decodeMigratingHead(raw []byte) (repoHead, bool, error) {
 		decoder.DisallowUnknownFields()
 		err = decoder.Decode(&head)
 		if err == nil {
-			var extra any
-			if decoder.Decode(&extra) != io.EOF {
+			if decoder.Decode(new(any)) != io.EOF {
 				err = errors.New("multiple legacy head values")
 			}
 		}

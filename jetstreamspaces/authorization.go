@@ -83,8 +83,7 @@ func NewAuthorizationSource(app appCaller) AuthorizationSource {
 			Space: req.Space.String(), ExcludeGrantIDs: req.ExcludeGrantIDs,
 		}, &body)
 		if err != nil {
-			var failure *protocol.Error
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*protocol.Error](err); ok {
 				state := authStateProviderInvalidResponse
 				switch failure.Code {
 				case protocol.CodeUnavailable, protocol.CodeInternalServerError:
@@ -98,9 +97,9 @@ func NewAuthorizationSource(app appCaller) AuthorizationSource {
 				}
 				return nil, &AuthorizationError{State: state}
 			}
-			var malformed *json.UnmarshalTypeError
-			var syntaxError *json.SyntaxError
-			if errors.As(err, &malformed) || errors.As(err, &syntaxError) || errors.Is(err, ErrInvalidProviderResponse) {
+			_, isTypeErr := errors.AsType[*json.UnmarshalTypeError](err)
+			_, isSyntaxErr := errors.AsType[*json.SyntaxError](err)
+			if isTypeErr || isSyntaxErr || errors.Is(err, ErrInvalidProviderResponse) {
 				return nil, ErrInvalidProviderResponse
 			}
 			return nil, &AuthorizationError{State: authStateProviderUnavailable, Err: ctx.Err()}

@@ -595,8 +595,7 @@ func (m *Metrics) observeAuthorization(start time.Time, err error) {
 }
 
 func authorizationFailureState(err error) string {
-	var failure *AuthorizationError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*AuthorizationError](err); ok {
 		switch failure.State {
 		case authStateAppNotAuthorized, authStateAttestationInvalid, authStateAuthorityRefused, authStateAuthorityUnavailable,
 			authStateCredentialInvalid, authStateCredentialRejected, authStateDelegationInvalid,

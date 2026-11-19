@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1073,7 +1074,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		Phase: m.phase, Error: optionalString(m.globalError), KnownSpaces: int64(len(refs)), CompletedSpaces: completed,
 		ArchiveId: optionalString(m.archiveID),
 		Sources:   make([]jetstreamspacesapi.JetstreamSpacesGetStatus_Source, 0, end-start),
-		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
+		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: strconv.FormatUint(m.accountReceived, 10), AppliedCursor: strconv.FormatUint(m.accountApplied, 10), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
 	for _, ref := range refs[start:end] {
 		state := authStateIdle
