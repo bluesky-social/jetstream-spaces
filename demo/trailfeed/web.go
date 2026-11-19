@@ -278,8 +278,7 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title, pageName string
 			return page, err
 		}
 		if err == nil {
-			own := spaceView(space)
-			page.OwnSpace = &own
+			page.OwnSpace = new(spaceView(space))
 		} else {
 			page.SpaceDeleted, err = a.ownSpaceDeleted(r.Context(), viewer.DID)
 			if err != nil {
@@ -500,8 +499,7 @@ func (a *App) showAuthor(w http.ResponseWriter, r *http.Request) {
 		webError(w, "We could not load activities. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	author := spaceView(space)
-	page.Author = &author
+	page.Author = new(spaceView(space))
 	switch {
 	case space.Owner == viewer.DID:
 		page.Title = "Your activities"

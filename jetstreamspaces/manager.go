@@ -1088,8 +1088,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 				state = w.authorization
 			}
 			if w.registered.space != nil && now.Before(w.registered.expiresAt) {
-				value := w.registered.expiresAt.UTC().Format(time.RFC3339Nano)
-				expiry = &value
+				expiry = new(w.registered.expiresAt.UTC().Format(time.RFC3339Nano))
 			}
 			w.mu.Unlock()
 		}

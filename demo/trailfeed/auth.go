@@ -70,11 +70,9 @@ func (a *App) registerAuth(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, r *http.Request) {
 		metadata := a.oauth.Config.ClientMetadata()
 		if a.oauth.Config.IsConfidential() {
-			jwks := a.oauth.Config.PublicJWKS()
-			metadata.JWKS = &jwks
+			metadata.JWKS = new(a.oauth.Config.PublicJWKS())
 		}
-		name := "Trails"
-		metadata.ClientName = &name
+		metadata.ClientName = new("Trails")
 		metadata.ClientURI = &a.cfg.PublicURL
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(metadata)

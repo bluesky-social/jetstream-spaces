@@ -170,8 +170,7 @@ func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMess
 	out := protocol.ListManagedSpacesResult{Spaces: snapshot.spaces[start:end], Revision: snapshot.revision}
 	if end < len(snapshot.spaces) {
 		encoded, _ := json.Marshal(catalogueCursor{Snapshot: snapshot.id, Revision: snapshot.revision, After: snapshot.spaces[end-1]})
-		cursor := base64.RawURLEncoding.EncodeToString(encoded)
-		out.Cursor = &cursor
+		out.Cursor = new(base64.RawURLEncoding.EncodeToString(encoded))
 	}
 	body, err := json.Marshal(out)
 	if err != nil || len(body) > catalogueResponseLimit {
