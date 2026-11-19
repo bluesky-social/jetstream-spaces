@@ -3,6 +3,7 @@ package jetstreamspaces
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 )
 
@@ -46,6 +47,10 @@ func (l sourceLogger) Log(ctx context.Context, level slog.Level, msg string, arg
 func (m *Manager) initLogging() {
 	if m.opts.Logger != nil {
 		m.log.logger = m.opts.Logger.With("component", "jetstreamspaces")
+		return
+	}
+	if m.opts.Diagnostics == nil || m.opts.Diagnostics == io.Discard {
+		m.log.logger = slog.New(slog.DiscardHandler)
 		return
 	}
 	m.log.logger = slog.New(slog.NewJSONHandler(m.opts.Diagnostics, &slog.HandlerOptions{Level: slog.LevelInfo}))

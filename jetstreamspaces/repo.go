@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -250,7 +251,7 @@ func (stage *stagedRepo) countEvent(kind segment.Kind) {
 	}
 }
 
-func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(segment.Event, error) bool) {
+func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) iter.Seq2[segment.Event, error] {
 	return func(yield func(segment.Event, error) bool) {
 		witnessed := time.Now().UnixMicro()
 		if stage.reset {

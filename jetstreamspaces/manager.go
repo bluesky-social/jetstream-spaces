@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -413,7 +414,8 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 			prefix = repoPrefix(ref, receipt.Repo)
 		}
 		indexPrefix := "source/receipts/" + encoded(ref.String()) + "/" + encoded(receipt.Repo.String()) + "/"
-		if !bytes.HasPrefix(row.Key, []byte(indexPrefix)) || len(row.Key) == len(indexPrefix) || !bytes.Equal(row.Value, []byte(prefix+"receipt/"+string(row.Key[len(indexPrefix):]))) {
+		suffix, ok := bytes.CutPrefix(row.Key, []byte(indexPrefix))
+		if !ok || len(suffix) == 0 || !bytes.Equal(row.Value, []byte(prefix+"receipt/"+string(suffix))) {
 			return errors.New("receipt lookup index does not match durable payload scope")
 		}
 		m.mu.Lock()
@@ -950,9 +952,9 @@ func (m *Manager) allowed(ref syntax.SpaceRef, did syntax.DID, w *worker) bool {
 	return !m.deletedSpaces[ref] && !m.deletedAccounts[did] && m.workers[ref] == w && w.ctx.Err() == nil
 }
 
-var noEvents = func(func(segment.Event, error) bool) {}
+var noEvents iter.Seq2[segment.Event, error] = func(func(segment.Event, error) bool) {}
 
-func events(rows ...segment.Event) func(func(segment.Event, error) bool) {
+func events(rows ...segment.Event) iter.Seq2[segment.Event, error] {
 	if len(rows) == 0 {
 		return noEvents
 	}
