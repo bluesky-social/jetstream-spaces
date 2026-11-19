@@ -17,18 +17,17 @@ const authorizationResponseLimit = 64 << 10
 
 func (s *Client) getAuthorization(ctx context.Context, raw json.RawMessage, respond func(any) error) error {
 	var input protocol.GetAuthorizationParams
-	invalid := &protocol.Error{Code: protocol.CodeInvalidRequest}
 	if len(raw) > authorizationRequestLimit || appwire.Decode(raw, &input) != nil || len(input.ExcludeGrantIDs) > 8 {
-		return invalid
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	for _, id := range input.ExcludeGrantIDs {
 		if !utf8.ValidString(id) || utf8.RuneCountInString(id) > 256 {
-			return invalid
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
 		}
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil {
-		return invalid
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	// Authorize and its callback share this state on the same goroutine.
 	active, called, responded := true, false, false

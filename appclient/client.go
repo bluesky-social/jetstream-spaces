@@ -11,8 +11,6 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/protocol"
 )
 
-const requestTimeout = protocol.RequestTimeout
-
 // Backend connects app-owned membership and saved grants. Methods must support
 // concurrent calls and context cancellation.
 type Backend interface {
@@ -145,7 +143,7 @@ func (s *Client) NotifySpaceAvailable(ctx context.Context, ref syntax.SpaceRef) 
 }
 
 func (s *Client) handleRequest(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, protocol.RequestTimeout)
 	defer cancel()
 	switch method {
 	case protocol.MethodListManagedSpaces:
