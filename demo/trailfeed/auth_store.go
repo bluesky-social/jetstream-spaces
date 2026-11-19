@@ -129,17 +129,13 @@ func (s *Store) GrantCurrent(ctx context.Context, g Grant) (bool, error) {
 }
 
 func (s *Store) GetSession(ctx context.Context, did syntax.DID, sessionID string) (*oauth.ClientSessionData, error) {
-	var data []byte
-	query := `SELECT data FROM oauth_grants WHERE did=? AND session_id=?`
-	args := []any{did.String(), sessionID}
-	if g, ok := ctx.Value(authGrantKey).(Grant); ok {
-		if g.DID != did.String() || g.SessionID != sessionID {
-			return nil, ErrNoGrant
-		}
-		query += ` AND grant_id=? AND version=?`
-		args = append(args, g.GrantID, g.Version)
+	g, ok := ctx.Value(authGrantKey).(Grant)
+	if !ok || g.DID != did.String() || g.SessionID != sessionID {
+		return nil, ErrNoGrant
 	}
-	err := s.DB.QueryRowContext(ctx, query, args...).Scan(&data)
+	var data []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT data FROM oauth_grants WHERE did=? AND session_id=? AND grant_id=? AND version=?`,
+		did.String(), sessionID, g.GrantID, g.Version).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoGrant
 	}
