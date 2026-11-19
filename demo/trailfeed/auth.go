@@ -131,11 +131,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		webError(w, "Your account provider did not answer. Try signing in again.", http.StatusBadGateway)
 		return
 	}
-	browser, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
+	browser := randomAuthToken()
 	ctx := context.WithValue(r.Context(), authBrowserKey, authTokenHash(browser))
 	if viewer != nil {
 		ctx = context.WithValue(ctx, authInitiatorKey, *viewer)
@@ -173,16 +169,8 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		webError(w, "This browser did not start this sign-in. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
-	cookie, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
-	csrf, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
+	cookie := randomAuthToken()
+	csrf := randomAuthToken()
 	consent := consentContext{
 		state: state, browserHash: authTokenHash(browser), pdsURL: a.cfg.PDSURL,
 		cookieHash: authTokenHash(cookie), csrf: csrf,

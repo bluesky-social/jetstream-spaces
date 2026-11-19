@@ -392,9 +392,7 @@ func (m *Manager) admitReceiptsLocked(batch []*receiptRequest) {
 
 func receiptMutations(receipt sourceReceipt) ([]archive.Mutation, error) {
 	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
-	}
+	_, _ = rand.Read(nonce[:])
 	id := fmt.Sprintf("%020d-", time.Now().UnixNano()) + hex.EncodeToString(nonce[:])
 	prefix := spacePrefix(receipt.Space)
 	if receipt.Repo != "" {

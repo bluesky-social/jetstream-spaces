@@ -36,12 +36,10 @@ type consentContext struct {
 	cookieHash, csrf           string
 }
 
-func randomAuthToken() (string, error) {
+func randomAuthToken() string {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+	_, _ = rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 func authTokenHash(token string) string {
@@ -223,10 +221,7 @@ func (s *Store) saveConsent(ctx context.Context, sd oauth.ClientSessionData, con
 		consent.cookieHash == "" || consent.csrf == "" {
 		return errors.New("OAuth consent does not match this sign-in request")
 	}
-	grantID, err := randomAuthToken()
-	if err != nil {
-		return err
-	}
+	grantID := randomAuthToken()
 	sd.Scopes = canonicalScopes(sd.Scopes)
 	data, err := json.Marshal(sd)
 	if err != nil {
