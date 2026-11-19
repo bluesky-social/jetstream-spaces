@@ -148,12 +148,8 @@ func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (acc
 func (m *Manager) sweepAccounts(ctx context.Context, sink *archive.Sink) (retErr error) {
 	start := time.Now()
 	defer func() {
-		result := "success"
-		if retErr != nil {
-			result = "error"
-		}
 		if m.metrics != nil {
-			m.metrics.AccountRecoverySweepsTotal.WithLabelValues(result).Inc()
+			m.metrics.AccountRecoverySweepsTotal.WithLabelValues(metricResult(retErr)).Inc()
 			m.metrics.AccountRecoveryDurationSeconds.Observe(time.Since(start).Seconds())
 		}
 		switch {

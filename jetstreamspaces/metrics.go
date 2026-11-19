@@ -3,7 +3,9 @@ package jetstreamspaces
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -433,40 +435,14 @@ func newMetrics(reg prometheus.Registerer, m *Manager) *Metrics {
 			return float64(len(m.deletedAccounts))
 		}),
 		newManagerGauge("active_credentials", "Workers holding an unexpired space credential.", func() float64 {
-			now := time.Now()
-			m.mu.Lock()
-			workers := make([]*worker, 0, len(m.workers))
-			for _, w := range m.workers {
-				workers = append(workers, w)
-			}
-			m.mu.Unlock()
-			count := 0
-			for _, w := range workers {
-				w.mu.Lock()
-				if w.registered.space != nil && now.Before(w.registered.expiresAt) {
-					count++
-				}
-				w.mu.Unlock()
-			}
-			return float64(count)
+			return m.countWorkers(func(w *worker, now time.Time) bool {
+				return w.registered.space != nil && now.Before(w.registered.expiresAt)
+			})
 		}),
 		newManagerGauge("active_notify_registrations", "Workers holding an unexpired notification registration.", func() float64 {
-			now := time.Now()
-			m.mu.Lock()
-			workers := make([]*worker, 0, len(m.workers))
-			for _, w := range m.workers {
-				workers = append(workers, w)
-			}
-			m.mu.Unlock()
-			count := 0
-			for _, w := range workers {
-				w.mu.Lock()
-				if w.registered.notifyExpiresAt.After(now) {
-					count++
-				}
-				w.mu.Unlock()
-			}
-			return float64(count)
+			return m.countWorkers(func(w *worker, now time.Time) bool {
+				return w.registered.notifyExpiresAt.After(now)
+			})
 		}),
 		newManagerGauge("receipt_queue", "Notification receipts waiting for batch admission.", func() float64 {
 			m.receiptMu.Lock()
@@ -517,12 +493,7 @@ func newMetrics(reg prometheus.Registerer, m *Manager) *Metrics {
 			m.mu.Lock()
 			s := m.scheduler
 			m.mu.Unlock()
-			if s == nil {
-				return 0
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return float64(len(s.heap))
+			return float64(s.len())
 		}),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
 			Namespace: metricsNamespace, Name: "repo_head_writes_total",
@@ -534,6 +505,44 @@ func newMetrics(reg prometheus.Registerer, m *Manager) *Metrics {
 
 func newManagerGauge(name, help string, f func() float64) prometheus.Collector {
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Namespace: metricsNamespace, Name: name, Help: help}, f)
+}
+
+func (m *Manager) countWorkers(match func(*worker, time.Time) bool) float64 {
+	now := time.Now()
+	m.mu.Lock()
+	workers := slices.Collect(maps.Values(m.workers))
+	m.mu.Unlock()
+	count := 0
+	for _, w := range workers {
+		w.mu.Lock()
+		if match(w, now) {
+			count++
+		}
+		w.mu.Unlock()
+	}
+	return float64(count)
+}
+
+func metricResult(err error) string {
+	if err != nil {
+		return "failure"
+	}
+	return "success"
+}
+
+func (m *Metrics) observeCatalogueRefresh(start time.Time, err error) {
+	if m == nil {
+		return
+	}
+	result := "ok"
+	if err != nil {
+		result = "error"
+	}
+	m.CatalogueRefreshTotal.WithLabelValues(result).Inc()
+	m.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
+	if err == nil {
+		m.CatalogueLastRefreshTimestamp.SetToCurrentTime()
+	}
 }
 
 type sourcePhaseCollector struct {
@@ -567,12 +576,10 @@ func (m *Metrics) observeAuthorization(start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
 	if err != nil {
-		result = "failure"
 		m.AuthorizationFailuresTotal.WithLabelValues(authorizationFailureState(err)).Inc()
 	}
-	m.AuthorizationAttemptsTotal.WithLabelValues(result).Inc()
+	m.AuthorizationAttemptsTotal.WithLabelValues(metricResult(err)).Inc()
 	m.AuthorizationDurationSeconds.Observe(time.Since(start).Seconds())
 }
 
@@ -610,11 +617,7 @@ func (m *Metrics) observeCredentialExchange(start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	m.CredentialExchangesTotal.WithLabelValues(result).Inc()
+	m.CredentialExchangesTotal.WithLabelValues(metricResult(err)).Inc()
 	m.CredentialExchangeDuration.Observe(time.Since(start).Seconds())
 }
 
@@ -622,11 +625,7 @@ func (m *Metrics) observeNotificationRegistration(start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	m.NotificationRegistrations.WithLabelValues(result).Inc()
+	m.NotificationRegistrations.WithLabelValues(metricResult(err)).Inc()
 	m.NotificationRegistrationTime.Observe(time.Since(start).Seconds())
 }
 
@@ -634,11 +633,7 @@ func (m *Metrics) observeRepoRefresh(kind string, start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	m.RepoRefreshesTotal.WithLabelValues(kind, result).Inc()
+	m.RepoRefreshesTotal.WithLabelValues(kind, metricResult(err)).Inc()
 	m.RepoRefreshDuration.WithLabelValues(kind).Observe(time.Since(start).Seconds())
 }
 
@@ -646,14 +641,11 @@ func (m *Metrics) observeInventory(full bool, start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	mode, result := "incremental", "success"
+	mode := "incremental"
 	if full {
 		mode = "full"
 	}
-	if err != nil {
-		result = "failure"
-	}
-	m.InventoryRunsTotal.WithLabelValues(mode, result).Inc()
+	m.InventoryRunsTotal.WithLabelValues(mode, metricResult(err)).Inc()
 	m.InventoryDuration.WithLabelValues(mode).Observe(time.Since(start).Seconds())
 }
 
@@ -661,11 +653,7 @@ func (m *Metrics) observeMaintenance(start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	m.MaintenanceTotal.WithLabelValues(result).Inc()
+	m.MaintenanceTotal.WithLabelValues(metricResult(err)).Inc()
 	m.MaintenanceDuration.Observe(time.Since(start).Seconds())
 }
 
@@ -673,11 +661,7 @@ func (m *Metrics) observeReconcile(start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	m.ReconcileTotal.WithLabelValues(result).Inc()
+	m.ReconcileTotal.WithLabelValues(metricResult(err)).Inc()
 	m.ReconcileDuration.Observe(time.Since(start).Seconds())
 }
 

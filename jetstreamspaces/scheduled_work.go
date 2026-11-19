@@ -125,20 +125,7 @@ func (m *Manager) backgroundFailure(ref syntax.SpaceRef, err error) {
 // waits for the potentially hours-long full source reconcile.
 func (m *Manager) refreshCatalogue(ctx context.Context) (old, cat catalogue, retErr error) {
 	start := time.Now()
-	defer func() {
-		if m.metrics == nil {
-			return
-		}
-		result := "ok"
-		if retErr != nil {
-			result = "error"
-		}
-		m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
-		m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
-		if retErr == nil {
-			m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
-		}
-	}()
+	defer func() { m.metrics.observeCatalogueRefresh(start, retErr) }()
 	m.catalogueMu.Lock()
 	cat, err := fetchCatalogue(ctx, m.opts.App)
 	if err != nil {

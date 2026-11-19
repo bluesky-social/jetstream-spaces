@@ -759,17 +759,7 @@ func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 	for {
 		start := time.Now()
 		cat, err := fetchCatalogue(ctx, m.opts.App)
-		if m.metrics != nil {
-			result := "ok"
-			if err != nil {
-				result = "error"
-			}
-			m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
-			m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
-			if err == nil {
-				m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
-			}
-		}
+		m.metrics.observeCatalogueRefresh(start, err)
 		if err == nil {
 			m.mu.Lock()
 			m.globalError = ""
