@@ -180,7 +180,7 @@ func New(opts Options) (*Manager, error) {
 	if opts.FullInventoryInterval <= 0 {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
-	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: phaseStarting, errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
 	m.hintMu = semaphore.NewWeighted(1)
 	m.broker = broker
 	m.notification = notification
@@ -452,7 +452,7 @@ func (m *Manager) ensureWorker(ref syntax.SpaceRef) *worker {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &worker{manager: m, ref: ref, ctx: ctx, cancel: cancel, authorization: "pending"}
+	w := &worker{manager: m, ref: ref, ctx: ctx, cancel: cancel, authorization: authStatePending}
 	m.workers[ref] = w
 	m.setCompleteLocked(ref, false)
 	return w
@@ -471,17 +471,17 @@ func (m *Manager) runCoveragePhase(ctx context.Context, sink *archive.Sink, phas
 }
 
 func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
-	return m.runCoveragePhase(ctx, sink, "bootstrap")
+	return m.runCoveragePhase(ctx, sink, phaseBootstrap)
 }
 
 func (m *Manager) CatchUp(ctx context.Context, sink *archive.Sink) error {
-	return m.runCoveragePhase(ctx, sink, "catchup")
+	return m.runCoveragePhase(ctx, sink, phaseCatchup)
 }
 
 func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 	defer func() { m.logPhaseResult("steady run", retErr) }()
 	m.log.Info("steady state starting", "relay_only", m.opts.RelayOnly)
-	m.setPhase("steady")
+	m.setPhase(phaseSteady)
 	if m.opts.RelayOnly {
 		m.relayEnroll(sink)
 	}
@@ -526,9 +526,9 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 			return err
 		}
 		m.mu.Lock()
-		next := "steady"
+		next := phaseSteady
 		if err != nil || len(m.errors) > 0 || m.accountError != "" {
-			next = "degraded"
+			next = phaseDegraded
 			if err != nil {
 				m.globalError = err.Error()
 			}
@@ -750,10 +750,10 @@ func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 		}
 		m.mu.Lock()
 		changed := m.globalError != err.Error()
-		previous := m.setPhaseLocked("discovery-incomplete")
+		previous := m.setPhaseLocked(phaseDiscoveryIncomplete)
 		m.globalError = err.Error()
 		m.mu.Unlock()
-		m.logPhaseChange(previous, "discovery-incomplete")
+		m.logPhaseChange(previous, phaseDiscoveryIncomplete)
 		if changed {
 			m.log.Warn("catalogue discovery failed; retrying", "err", err)
 		} else {
@@ -1059,9 +1059,9 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
 	for _, ref := range refs[start:end] {
-		state := "idle"
+		state := authStateIdle
 		if m.deletedSpaces[ref] {
-			state = "spaceDeleted"
+			state = authStateSpaceDeleted
 		}
 		var expiry *string
 		if w := m.workers[ref]; w != nil {

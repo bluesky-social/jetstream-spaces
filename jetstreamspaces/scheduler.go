@@ -90,7 +90,7 @@ func (m *Manager) startScheduler() {
 						w.registered.renewAt = time.Time{}
 						w.rejectedReplacement = false
 						if w.maintenanceError == nil {
-							w.authorization = "idle"
+							w.authorization = authStateIdle
 						}
 					}
 					renew, retry, expiry := w.registered.renewAt, w.retry, w.registered.expiresAt

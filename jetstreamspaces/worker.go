@@ -15,6 +15,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
+	"github.com/bluesky-social/jetstream-spaces/protocol"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -116,7 +117,7 @@ func (w *worker) stop(state string) error {
 	due := minTime(w.retry, w.registered.expiresAt)
 	retry := w.retry
 	w.mu.Unlock()
-	if previous == state || state == "providerUnavailable" || state == "authorityUnavailable" {
+	if previous == state || state == authStateProviderUnavailable || state == authStateAuthorityUnavailable {
 		w.manager.log.Debug("space authorization failing", "space", w.ref.String(), "state", state, "retry_at", retry)
 	} else {
 		w.manager.log.Warn("space authorization stopped", "space", w.ref.String(), "from", previous, "state", state, "retry_at", retry)
@@ -170,9 +171,9 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 	}
 	w.mu.Lock()
 	if w.registered.space != nil && time.Now().Before(w.registered.expiresAt) {
-		w.authorization = "renewing"
+		w.authorization = authStateRenewing
 	} else {
-		w.authorization = "pending"
+		w.authorization = authStatePending
 	}
 	w.mu.Unlock()
 	excluded := make([]string, 0, 5)
@@ -194,32 +195,32 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 				if invalid < 3 {
 					continue
 				}
-				return w.stop("providerInvalidResponse")
+				return w.stop(authStateProviderInvalidResponse)
 			}
-			state := "providerUnavailable"
+			state := authStateProviderUnavailable
 			var failure *AuthorizationError
 			var apiFailure *atclient.APIError
 			if errors.As(err, &failure) {
 				switch failure.State {
-				case "noEligibleGrant", "insufficientScope", "spaceNotManaged", "providerUnavailable", "providerInvalidResponse":
+				case authStateNoEligibleGrant, authStateInsufficientScope, authStateSpaceNotManaged, authStateProviderUnavailable, authStateProviderInvalidResponse:
 					state = failure.State
 				default:
-					state = "providerInvalidResponse"
+					state = authStateProviderInvalidResponse
 				}
 			} else if errors.As(err, &apiFailure) {
 				switch {
 				case apiFailure.StatusCode == http.StatusNotFound || apiFailure.StatusCode == http.StatusTooManyRequests || apiFailure.StatusCode >= 500:
-					state = "providerUnavailable"
+					state = authStateProviderUnavailable
 				default:
 					switch apiFailure.Name {
-					case "NoEligibleGrant":
-						state = "noEligibleGrant"
-					case "InsufficientScope":
-						state = "insufficientScope"
-					case "SpaceNotManaged":
-						state = "spaceNotManaged"
+					case protocol.CodeNoEligibleGrant:
+						state = authStateNoEligibleGrant
+					case protocol.CodeInsufficientScope:
+						state = authStateInsufficientScope
+					case protocol.CodeSpaceNotManaged:
+						state = authStateSpaceNotManaged
 					default:
-						state = "providerInvalidResponse"
+						state = authStateProviderInvalidResponse
 					}
 				}
 			}
@@ -232,7 +233,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			if invalid < 3 {
 				continue
 			}
-			return w.stop("providerInvalidResponse")
+			return w.stop(authStateProviderInvalidResponse)
 		}
 		key, err := atcrypto.GeneratePrivateKeyP256()
 		if err != nil {
@@ -249,13 +250,13 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			if parent.Err() != nil {
 				return parent.Err()
 			}
-			return w.stop("authorityUnavailable")
+			return w.stop(authStateAuthorityUnavailable)
 		}
 		authorityHost, hostErr := w.manager.opts.Client.ResolveSpaceHost(ctx, w.ref)
 		if hostErr != nil {
 			release()
 			cancel()
-			return w.stop("authorityUnavailable")
+			return w.stop(authStateAuthorityUnavailable)
 		}
 		credential, err := func() (*spaces.Credential, error) {
 			start := time.Now()
@@ -276,7 +277,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 		if err == nil {
 			expiry, parseErr := credentialExpiry(credential.Token())
 			if parseErr != nil {
-				return w.stop("credentialInvalid")
+				return w.stop(authStateCredentialInvalid)
 			}
 			w.mu.Lock()
 			if err := w.ctx.Err(); err != nil {
@@ -298,7 +299,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			}
 			renewAt := renewalTime(time.Now(), expiry)
 			w.registered.renewAt = renewAt
-			w.authorization = "authorized"
+			w.authorization = authStateAuthorized
 			w.maintenanceError = nil
 			w.retry = time.Time{}
 			w.stops = 0
@@ -313,34 +314,34 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			return nil
 		}
 		if errors.Is(err, spaces.ErrInvalidCredentialResponse) {
-			return w.stop("credentialInvalid")
+			return w.stop(authStateCredentialInvalid)
 		}
-		state, again := "authorityRefused", false
+		state, again := authStateAuthorityRefused, false
 		switch apiErrorName(err) {
 		case errUserNotAuthorized:
-			state, again = "userNotAuthorized", true
+			state, again = authStateUserNotAuthorized, true
 			excluded = append(excluded, proof.GrantID)
 		case errAppNotAuthorized:
-			state = "appNotAuthorized"
+			state = authStateAppNotAuthorized
 		case errNotAuthorized:
-			state = "notAuthorized"
+			state = authStateNotAuthorized
 			notAuthorized++
 			again = notAuthorized < 2
 			excluded = append(excluded, proof.GrantID)
 		case errInvalidDelegation:
-			state = "delegationInvalid"
+			state = authStateDelegationInvalid
 			invalidDelegation++
 			again = invalidDelegation < 2
 		case errInvalidAttestation:
-			state = "attestationInvalid"
+			state = authStateAttestationInvalid
 		case errSpaceNotFound:
-			state = "spaceNotFound"
+			state = authStateSpaceNotFound
 		case errSpaceDeleted:
-			state = "spaceDeleted"
+			state = authStateSpaceDeleted
 			deleted++
 			if deleted == 1 {
 				if err := w.manager.refreshDID(parent, w.ref.SpaceAuthority()); err != nil {
-					return w.stop("authorityUnavailable")
+					return w.stop(authStateAuthorityUnavailable)
 				}
 				again = true
 			} else {
@@ -351,7 +352,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 		default:
 			status := httpStatus(err)
 			if status == 0 || status == http.StatusTooManyRequests || status >= 500 {
-				state = "authorityUnavailable"
+				state = authStateAuthorityUnavailable
 			}
 		}
 		if !again || exchanges >= 5 {
@@ -454,7 +455,7 @@ func (w *worker) prepareOperation(parent context.Context) error {
 		w.mu.Unlock()
 	}
 	if current.space == nil || !time.Now().Before(current.expiresAt) {
-		return sourceFailure(&AuthorizationError{State: "credentialInvalid"})
+		return sourceFailure(&AuthorizationError{State: authStateCredentialInvalid})
 	}
 	return nil
 }
@@ -561,7 +562,7 @@ func (w *worker) reject(ctx context.Context, handle *spaces.Space) error {
 	w.mu.Unlock()
 	w.manager.log.Warn("space credential rejected", "space", w.ref.String(), "replacement", second)
 	if second {
-		return w.stop("credentialRejected")
+		return w.stop(authStateCredentialRejected)
 	}
 	// Called from maintainContext for registration too; its acquisition lock is
 	// already held. All callers serialize reject through the handle generation.

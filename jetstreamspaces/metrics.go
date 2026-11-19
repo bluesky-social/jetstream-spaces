@@ -22,18 +22,29 @@ var (
 	metricsSlowBuckets = prometheus.ExponentialBuckets(0.05, 2, 16)  // 50ms .. ~27m
 )
 
+const (
+	phaseStarting            = "starting"
+	phaseDiscoveryIncomplete = "discovery-incomplete"
+	phaseBootstrap           = "bootstrap"
+	phaseBootstrapIncomplete = "bootstrap-incomplete"
+	phaseCatchup             = "catchup"
+	phaseCatchupIncomplete   = "catchup-incomplete"
+	phaseSteady              = "steady"
+	phaseDegraded            = "degraded"
+)
+
 // sourcePhases is the bounded set of phase strings the manager can enter.
 // The phase gauge emits one series per value so alerts can select a phase
 // without a string->number mapping in every dashboard query.
 var sourcePhases = []string{
-	"starting",
-	"discovery-incomplete",
-	"bootstrap",
-	"bootstrap-incomplete",
-	"catchup",
-	"catchup-incomplete",
-	"steady",
-	"degraded",
+	phaseStarting,
+	phaseDiscoveryIncomplete,
+	phaseBootstrap,
+	phaseBootstrapIncomplete,
+	phaseCatchup,
+	phaseCatchupIncomplete,
+	phaseSteady,
+	phaseDegraded,
 }
 
 // Metrics owns the Prometheus collectors for the Spaces source. A nil
@@ -587,10 +598,10 @@ func authorizationFailureState(err error) string {
 	var failure *AuthorizationError
 	if errors.As(err, &failure) {
 		switch failure.State {
-		case "appNotAuthorized", "attestationInvalid", "authorityRefused", "authorityUnavailable",
-			"credentialInvalid", "credentialRejected", "delegationInvalid",
-			"noEligibleGrant", "notAuthorized", "providerInvalidResponse", "providerUnavailable",
-			"spaceDeleted", "spaceNotManaged", "spaceNotFound", "insufficientScope", "userNotAuthorized":
+		case authStateAppNotAuthorized, authStateAttestationInvalid, authStateAuthorityRefused, authStateAuthorityUnavailable,
+			authStateCredentialInvalid, authStateCredentialRejected, authStateDelegationInvalid,
+			authStateNoEligibleGrant, authStateNotAuthorized, authStateProviderInvalidResponse, authStateProviderUnavailable,
+			authStateSpaceDeleted, authStateSpaceNotManaged, authStateSpaceNotFound, authStateInsufficientScope, authStateUserNotAuthorized:
 			return failure.State
 		default:
 			return "other"
