@@ -125,15 +125,6 @@ func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMess
 	if appwire.Decode(raw, &input) != nil {
 		return invalid
 	}
-	// Explicit null is not an integer or string.
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if _, ok := fields["limit"]; ok && input.Limit == nil {
-		return invalid
-	}
-	if _, ok := fields["cursor"]; ok && input.Cursor == nil {
-		return invalid
-	}
 	limit := 100
 	if input.Limit != nil {
 		limit = *input.Limit

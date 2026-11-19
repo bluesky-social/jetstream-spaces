@@ -44,7 +44,7 @@ func handlerCode(err error) string {
 
 func unavailable() error { return &protocol.Error{Code: "Unavailable"} }
 
-// Decode reads one JSON object and rejects duplicate or unknown fields and trailing values.
+// Decode reads one JSON object and rejects null, duplicate, or unknown fields and trailing values.
 func Decode(raw []byte, dst any) error {
 	if !isObject(raw) || !utf8.Valid(raw) {
 		return &protocol.Error{Code: "InvalidRequest"}
@@ -55,9 +55,6 @@ func Decode(raw []byte, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
 		return &protocol.Error{Code: "InvalidRequest"}
 	}
 	return nil
@@ -82,6 +79,8 @@ func uniqueValue(decoder *json.Decoder) error {
 		return err
 	}
 	switch token {
+	case nil:
+		return errors.New("appwire: null JSON value")
 	case json.Delim('{'):
 		keys := make(map[string]struct{})
 		for decoder.More() {

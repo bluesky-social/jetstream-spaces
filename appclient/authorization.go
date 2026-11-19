@@ -1,7 +1,6 @@
 package appclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,23 +20,6 @@ func (s *Client) getAuthorization(ctx context.Context, raw json.RawMessage, resp
 	invalid := &protocol.Error{Code: protocol.CodeInvalidRequest}
 	if len(raw) > authorizationRequestLimit || appwire.Decode(raw, &input) != nil || len(input.ExcludeGrantIDs) > 8 {
 		return invalid
-	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if value, ok := fields["excludeGrantIds"]; ok {
-		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return invalid
-		}
-		var ids []json.RawMessage
-		if json.Unmarshal(value, &ids) != nil {
-			return invalid
-		}
-		for _, id := range ids {
-			trimmed := bytes.TrimSpace(id)
-			if len(trimmed) == 0 || trimmed[0] != '"' {
-				return invalid
-			}
-		}
 	}
 	for _, id := range input.ExcludeGrantIDs {
 		if !utf8.ValidString(id) || utf8.RuneCountInString(id) > 256 {
