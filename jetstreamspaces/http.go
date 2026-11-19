@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"syscall"
 	"time"
@@ -23,8 +24,8 @@ func DefaultHTTPClient(allowLoopback bool) *http.Client {
 		if err != nil {
 			return err
 		}
-		ip := net.ParseIP(host)
-		if (network != "tcp4" && network != "tcp6") || ip == nil || !ip.IsLoopback() {
+		ip, err := netip.ParseAddr(host)
+		if (network != "tcp4" && network != "tcp6") || err != nil || !ip.Unmap().IsLoopback() {
 			return fmt.Errorf("unsafe fixture endpoint: %s", address)
 		}
 		return nil
@@ -47,8 +48,8 @@ func loopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
 }
 
 type safeSourceTransport struct {
@@ -64,4 +65,8 @@ func (t safeSourceTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return nil, errors.New("source endpoints require HTTPS (except explicitly enabled loopback fixtures)")
 	}
 	return t.transport.RoundTrip(req)
+}
+
+func (t safeSourceTransport) CloseIdleConnections() {
+	t.transport.CloseIdleConnections()
 }

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,6 +75,7 @@ type Manager struct {
 	broker       *appBroker
 	notification notificationConfig
 	opts         Options
+	httpClient   *http.Client
 	mu           sync.Mutex
 	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
 	// Catalogue requests and enrollment never hold it.
@@ -151,13 +153,14 @@ func New(opts Options) (*Manager, error) {
 	if _, err := appwire.RootURL(opts.PublicJetstreamURL); err != nil {
 		return nil, fmt.Errorf("invalid public Jetstream URL: %w", err)
 	}
+	httpClient := DefaultHTTPClient(opts.AllowLoopback)
 	if opts.Directory == nil {
 		directory := identitycache.NewDefaultDirectory(250_000)
-		directory.SetHTTPClient(DefaultHTTPClient(opts.AllowLoopback))
+		directory.SetHTTPClient(httpClient)
 		opts.Directory = directory
 	}
 	if opts.Client == nil {
-		opts.Client = spaces.NewClient(spaces.ClientOptions{Directory: opts.Directory, HTTPClient: DefaultHTTPClient(opts.AllowLoopback)})
+		opts.Client = spaces.NewClient(spaces.ClientOptions{Directory: opts.Directory, HTTPClient: httpClient})
 	}
 	if opts.DataDir == "" {
 		return nil, errors.New("archive data directory is required")
@@ -184,6 +187,7 @@ func New(opts Options) (*Manager, error) {
 	m.hintMu = semaphore.NewWeighted(1)
 	m.broker = broker
 	m.notification = notification
+	m.httpClient = httpClient
 	if broker != nil {
 		broker.handler = m.handleAppRequest
 		broker.onConnect = m.appConnected
@@ -194,6 +198,15 @@ func New(opts Options) (*Manager, error) {
 		m.metrics = newMetrics(opts.MetricsRegisterer, m)
 	}
 	return m, nil
+}
+
+func (m *Manager) sourceHTTPClient() *http.Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.httpClient == nil {
+		m.httpClient = DefaultHTTPClient(m.opts.AllowLoopback)
+	}
+	return m.httpClient
 }
 
 func encoded(value string) string            { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
@@ -920,6 +933,12 @@ func (m *Manager) Close() error {
 			m.closeErr = errors.Join(m.closeErr, client.Close())
 		}
 		m.wg.Wait()
+		m.mu.Lock()
+		httpClient := m.httpClient
+		m.mu.Unlock()
+		if httpClient != nil {
+			httpClient.CloseIdleConnections()
+		}
 		if started {
 			m.log.Info("source stopped")
 		}

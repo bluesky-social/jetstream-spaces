@@ -134,7 +134,7 @@ func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (acc
 		return account, sourceFailure(errors.New("current DID has no PDS to reconcile account status"))
 	}
 	client := atclient.NewAPIClient(host)
-	client.Client = DefaultHTTPClient(m.opts.AllowLoopback)
+	client.Client = m.sourceHTTPClient()
 	status, err := atproto.SyncGetRepoStatus(ctx, client, did.String())
 	if err != nil {
 		return account, sourceFailure(fmt.Errorf("checking current PDS account status: %w", err))
