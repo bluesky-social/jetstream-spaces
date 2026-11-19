@@ -39,23 +39,23 @@ func handlerCode(err error) string {
 	if errors.As(err, &remote) && remote != nil {
 		return remote.Error()
 	}
-	return "InternalServerError"
+	return protocol.CodeInternalServerError
 }
 
-func unavailable() error { return &protocol.Error{Code: "Unavailable"} }
+func unavailable() error { return &protocol.Error{Code: protocol.CodeUnavailable} }
 
 // Decode reads one JSON object and rejects null, duplicate, or unknown fields and trailing values.
 func Decode(raw []byte, dst any) error {
 	if !isObject(raw) || !utf8.Valid(raw) {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	if err := uniqueJSON(raw); err != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	return nil
 }
@@ -130,7 +130,7 @@ type envelope struct {
 // Decode fields separately so duplicate keys cannot hide invalid envelopes.
 func parseEnvelope(raw []byte) (envelope, error) {
 	var message envelope
-	invalid := &protocol.Error{Code: "InvalidRequest"}
+	invalid := &protocol.Error{Code: protocol.CodeInvalidRequest}
 	if !utf8.Valid(raw) {
 		return message, invalid
 	}

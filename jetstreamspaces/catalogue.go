@@ -27,9 +27,9 @@ func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
 		restart := false
 		for {
 			var page protocol.ListManagedSpacesResult
-			err := app.Call(ctx, "listManagedSpaces", protocol.ListManagedSpacesParams{Limit: 1000, Cursor: cursor}, &page)
+			err := app.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1000, Cursor: cursor}, &page)
 			var failure *protocol.Error
-			if cursor != "" && errors.As(err, &failure) && failure.Code == "InvalidRequest" {
+			if cursor != "" && errors.As(err, &failure) && failure.Code == protocol.CodeInvalidRequest {
 				restart = true
 				break
 			}

@@ -194,16 +194,16 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 // handleAppRequest accepts authenticated app requests on the local WebSocket.
 // A successful hint response means the hint is durable, not that sync finished.
 func (m *Manager) handleAppRequest(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
-	if method != "notifySpaceAvailable" {
-		return &protocol.Error{Code: "MethodNotFound"}
+	if method != protocol.MethodNotifySpaceAvailable {
+		return &protocol.Error{Code: protocol.CodeMethodNotFound}
 	}
 	var input protocol.NotifySpaceAvailableParams
 	if len(raw) > receiverBodyLimit || appwire.Decode(raw, &input) != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	if err := m.acceptHint(ctx, ref); err != nil {
 		return err

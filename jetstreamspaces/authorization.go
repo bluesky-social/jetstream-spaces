@@ -56,7 +56,7 @@ func NewAuthorizationSource(app appCaller) AuthorizationSource {
 			}
 		}
 		var body json.RawMessage
-		err := app.Call(ctx, "getAuthorization", protocol.GetAuthorizationParams{
+		err := app.Call(ctx, protocol.MethodGetAuthorization, protocol.GetAuthorizationParams{
 			Space: req.Space.String(), ExcludeGrantIDs: req.ExcludeGrantIDs,
 		}, &body)
 		if err != nil {
@@ -64,13 +64,13 @@ func NewAuthorizationSource(app appCaller) AuthorizationSource {
 			if errors.As(err, &failure) {
 				state := "providerInvalidResponse"
 				switch failure.Code {
-				case "Unavailable", "InternalServerError":
+				case protocol.CodeUnavailable, protocol.CodeInternalServerError:
 					state = "providerUnavailable"
-				case "NoEligibleGrant":
+				case protocol.CodeNoEligibleGrant:
 					state = "noEligibleGrant"
-				case "InsufficientScope":
+				case protocol.CodeInsufficientScope:
 					state = "insufficientScope"
-				case "SpaceNotManaged":
+				case protocol.CodeSpaceNotManaged:
 					state = "spaceNotManaged"
 				}
 				return nil, &AuthorizationError{State: state}
