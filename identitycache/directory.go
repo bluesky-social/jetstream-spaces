@@ -106,6 +106,49 @@ func (d *Directory) updateHandle(ctx context.Context, h syntax.Handle, pending *
 	return he
 }
 
+func lookupCached[K comparable, V any](
+	ctx context.Context,
+	d *Directory,
+	key K,
+	cache *expirable.LRU[K, V],
+	stale func(*V) bool,
+	lookups map[K]*cacheLookup[V],
+	update func(context.Context, K, *cacheLookup[V]) V,
+) (V, bool) {
+	d.mu.Lock()
+	if entry, ok := cache.Get(key); ok && !stale(&entry) {
+		d.mu.Unlock()
+		return entry, true
+	}
+	pending := lookups[key]
+	coalesced := pending != nil
+	if !coalesced {
+		pending = &cacheLookup[V]{done: make(chan struct{})}
+		lookups[key] = pending
+	}
+	d.mu.Unlock()
+
+	if coalesced {
+		select {
+		case <-pending.done:
+			return pending.entry, true
+		case <-ctx.Done():
+			var zero V
+			return zero, false
+		}
+	}
+
+	entry := update(ctx, key, pending)
+	d.mu.Lock()
+	pending.entry = entry
+	if lookups[key] == pending {
+		delete(lookups, key)
+	}
+	close(pending.done)
+	d.mu.Unlock()
+	return entry, true
+}
+
 // ResolveHandle resolves a normalized handle, using the same verified identity
 // lookup as LookupHandle when its mapping is not already cached.
 func (d *Directory) ResolveHandle(ctx context.Context, h syntax.Handle) (syntax.DID, error) {
@@ -113,38 +156,10 @@ func (d *Directory) ResolveHandle(ctx context.Context, h syntax.Handle) (syntax.
 	if h.IsInvalidHandle() {
 		return "", fmt.Errorf("can not resolve handle: %w", identity.ErrInvalidHandle)
 	}
-
-	d.mu.Lock()
-	entry, ok := d.handleCache.Get(h)
-	if ok && !d.isHandleStale(&entry) {
-		d.mu.Unlock()
-		return entry.did, entry.err
+	entry, ok := lookupCached(ctx, d, h, d.handleCache, d.isHandleStale, d.handleLookups, d.updateHandle)
+	if !ok {
+		return "", ctx.Err()
 	}
-	pending := d.handleLookups[h]
-	coalesced := pending != nil
-	if !coalesced {
-		pending = &cacheLookup[handleEntry]{done: make(chan struct{})}
-		d.handleLookups[h] = pending
-	}
-	d.mu.Unlock()
-
-	if coalesced {
-		select {
-		case <-pending.done:
-			return pending.entry.did, pending.entry.err
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-
-	entry = d.updateHandle(ctx, h, pending)
-	d.mu.Lock()
-	pending.entry = entry
-	if d.handleLookups[h] == pending {
-		delete(d.handleLookups, h)
-	}
-	close(pending.done)
-	d.mu.Unlock()
 	return entry.did, entry.err
 }
 
@@ -167,37 +182,10 @@ func (d *Directory) updateDID(ctx context.Context, did syntax.DID, pending *cach
 }
 
 func (d *Directory) LookupDID(ctx context.Context, did syntax.DID) (*identity.Identity, error) {
-	d.mu.Lock()
-	entry, ok := d.identityCache.Get(did)
-	if ok && !d.isIdentityStale(&entry) {
-		d.mu.Unlock()
-		return entry.identity, entry.err
+	entry, ok := lookupCached(ctx, d, did, d.identityCache, d.isIdentityStale, d.didLookups, d.updateDID)
+	if !ok {
+		return nil, ctx.Err()
 	}
-	pending := d.didLookups[did]
-	coalesced := pending != nil
-	if !coalesced {
-		pending = &cacheLookup[identityEntry]{done: make(chan struct{})}
-		d.didLookups[did] = pending
-	}
-	d.mu.Unlock()
-
-	if coalesced {
-		select {
-		case <-pending.done:
-			return pending.entry.identity, pending.entry.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-
-	entry = d.updateDID(ctx, did, pending)
-	d.mu.Lock()
-	pending.entry = entry
-	if d.didLookups[did] == pending {
-		delete(d.didLookups, did)
-	}
-	close(pending.done)
-	d.mu.Unlock()
 	return entry.identity, entry.err
 }
 
@@ -258,10 +246,10 @@ func (d *Directory) Purge(ctx context.Context, atid syntax.AtIdentifier) error {
 			pending.invalidated = true
 			delete(d.didLookups, did)
 		}
-		for handle, pending := range d.handleLookups {
+		for _, pending := range d.handleLookups {
 			pending.invalidated = true
-			delete(d.handleLookups, handle)
 		}
+		clear(d.handleLookups)
 		d.mu.Unlock()
 		return nil
 	}
