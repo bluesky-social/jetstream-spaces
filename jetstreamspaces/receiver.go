@@ -52,10 +52,9 @@ type repoNotification struct {
 
 // Routes returns app control and private status beside the archive stream and replay.
 func (m *Manager) Routes() []archive.Route {
-	routes := make([]archive.Route, 1, 2)
-	routes[0] = archive.Route{Pattern: "/xrpc/network.bsky.jetstream.spaces.getStatus", Handler: http.HandlerFunc(m.getStatus)}
-	for i := range routes {
-		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
+	const statusPattern = "/xrpc/network.bsky.jetstream.spaces.getStatus"
+	routes := []archive.Route{
+		{Pattern: statusPattern, Handler: m.instrument(statusPattern, http.HandlerFunc(m.getStatus))},
 	}
 	if m.broker != nil {
 		routes = append(routes, archive.Route{Pattern: protocol.Path, Handler: m.broker})

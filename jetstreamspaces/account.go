@@ -357,17 +357,23 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 		applied := m.accountApplied
 		m.mu.Unlock()
 		mutations := []archive.Mutation{{Key: row.Key, Delete: true}, {Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(max(applied, receipt.Cursor), 10))}}
-		isDeletion := !receipt.Account.Active && receipt.Account.Status == "deleted"
-		if receipt.Cursor <= applied || (deleted && !isDeletion) {
+		retireReceipt := func(reason string, cursor uint64) error {
 			if m.metrics != nil {
-				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("stale").Inc()
+				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues(reason).Inc()
 			}
 			if _, err := sink.Apply(ctx, events(), mutations); err != nil {
 				return err
 			}
 			m.mu.Lock()
-			m.accountApplied = max(applied, receipt.Cursor)
+			m.accountApplied = cursor
 			m.mu.Unlock()
+			return nil
+		}
+		isDeletion := !receipt.Account.Active && receipt.Account.Status == "deleted"
+		if receipt.Cursor <= applied || (deleted && !isDeletion) {
+			if err := retireReceipt("stale", max(applied, receipt.Cursor)); err != nil {
+				return err
+			}
 			continue
 		}
 		if isDeletion && !deleted {
@@ -379,15 +385,9 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			if !confirmed {
 				// An old-host deletion is superseded, not an archive-wide lifecycle fact.
 				// Retire its receipt without fabricating a replacement account event.
-				if m.metrics != nil {
-					m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("superseded").Inc()
-				}
-				if _, err := sink.Apply(ctx, events(), mutations); err != nil {
+				if err := retireReceipt("superseded", receipt.Cursor); err != nil {
 					return err
 				}
-				m.mu.Lock()
-				m.accountApplied = receipt.Cursor
-				m.mu.Unlock()
 				continue
 			}
 		}

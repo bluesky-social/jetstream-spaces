@@ -216,6 +216,10 @@ func repoPrefix(ref syntax.SpaceRef, did syntax.DID) string {
 func headIndexKey(ref syntax.SpaceRef, did syntax.DID) string {
 	return spacePrefix(ref) + "heads/" + encoded(did.String())
 }
+func decodeKeySuffix(key []byte, prefix string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(string(key[len(prefix):]))
+	return string(raw), err
+}
 func (m *Manager) signal() {
 	select {
 	case m.wake <- struct{}{}:
@@ -316,13 +320,13 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 			if !bytes.Equal(row.Value, []byte("1")) {
 				return errors.New("invalid durable accepted deletion flag")
 			}
-			raw, err := base64.RawURLEncoding.DecodeString(string(row.Key[len(scope):]))
+			raw, err := decodeKeySuffix(row.Key, scope)
 			if err != nil {
 				return err
 			}
 			m.mu.Lock()
 			if scope == "source/deletedSpace/" {
-				ref, err := syntax.ParseSpaceRef(string(raw))
+				ref, err := syntax.ParseSpaceRef(raw)
 				if err != nil {
 					m.mu.Unlock()
 					return err
@@ -333,7 +337,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 				// the sink suppresses markers whose deletion already completed.
 				m.pendingSpaceDeletions[ref] = true
 			} else {
-				did, err := syntax.ParseDID(string(raw))
+				did, err := syntax.ParseDID(raw)
 				if err != nil {
 					m.mu.Unlock()
 					return err
@@ -348,11 +352,11 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 		return err
 	}
 	for _, row := range known {
-		raw, err := base64.RawURLEncoding.DecodeString(string(row.Key[len("source/knownSpace/"):]))
+		raw, err := decodeKeySuffix(row.Key, "source/knownSpace/")
 		if err != nil {
 			return err
 		}
-		ref, err := syntax.ParseSpaceRef(string(raw))
+		ref, err := syntax.ParseSpaceRef(raw)
 		if err != nil {
 			return err
 		}
@@ -466,28 +470,24 @@ func (m *Manager) ensureWorker(ref syntax.SpaceRef) *worker {
 	return w
 }
 
-func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
-	m.log.Info("bootstrap starting", "relay_only", m.opts.RelayOnly)
+func (m *Manager) runCoveragePhase(ctx context.Context, sink *archive.Sink, phase string) error {
+	m.log.Info(phase+" starting", "relay_only", m.opts.RelayOnly)
 	var err error
 	if m.opts.RelayOnly {
-		err = m.relayCoverage(ctx, sink, "bootstrap")
+		err = m.relayCoverage(ctx, sink, phase)
 	} else {
-		err = m.initialCoverage(ctx, sink, "bootstrap")
+		err = m.initialCoverage(ctx, sink, phase)
 	}
-	m.logPhaseResult("bootstrap", err)
+	m.logPhaseResult(phase, err)
 	return err
 }
 
+func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
+	return m.runCoveragePhase(ctx, sink, "bootstrap")
+}
+
 func (m *Manager) CatchUp(ctx context.Context, sink *archive.Sink) error {
-	m.log.Info("catchup starting", "relay_only", m.opts.RelayOnly)
-	var err error
-	if m.opts.RelayOnly {
-		err = m.relayCoverage(ctx, sink, "catchup")
-	} else {
-		err = m.initialCoverage(ctx, sink, "catchup")
-	}
-	m.logPhaseResult("catchup", err)
-	return err
+	return m.runCoveragePhase(ctx, sink, "catchup")
 }
 
 func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
@@ -576,19 +576,7 @@ func (m *Manager) awaitAccountFeed(ctx context.Context, phase string) error {
 		if !retryableSourceFailure(err) {
 			return err
 		}
-		m.mu.Lock()
-		changed := m.globalError != err.Error()
-		target := phase + "-incomplete"
-		previous := m.setPhaseLocked(target)
-		m.globalError = err.Error()
-		m.mu.Unlock()
-		m.logPhaseChange(previous, target)
-		if changed {
-			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
-		} else {
-			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
-		}
-		if err := m.retryDelay(ctx); err != nil {
+		if err := m.retryIncompletePhase(ctx, phase, err); err != nil {
 			return err
 		}
 	}
@@ -726,24 +714,27 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 		if !retryableSourceFailure(err) {
 			return err
 		}
-		m.mu.Lock()
-		changed := m.globalError != err.Error()
-		target := phase + "-incomplete"
-		previous := m.setPhaseLocked(target)
-		m.globalError = err.Error()
-		m.mu.Unlock()
-		m.logPhaseChange(previous, target)
-		if changed {
-			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
-		} else {
-			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
-		}
-		if err := m.retryDelay(ctx); err != nil {
+		if err := m.retryIncompletePhase(ctx, phase, err); err != nil {
 			return err
 		}
 	}
 }
 
+func (m *Manager) retryIncompletePhase(ctx context.Context, phase string, err error) error {
+	m.mu.Lock()
+	changed := m.globalError != err.Error()
+	target := phase + "-incomplete"
+	previous := m.setPhaseLocked(target)
+	m.globalError = err.Error()
+	m.mu.Unlock()
+	m.logPhaseChange(previous, target)
+	if changed {
+		m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
+	} else {
+		m.log.Debug("phase coverage retry", "phase", phase, "err", err)
+	}
+	return m.retryDelay(ctx)
+}
 func (m *Manager) retryDelay(ctx context.Context) error {
 	timer := time.NewTimer(min(5*time.Second, m.opts.ReconcileInterval))
 	defer timer.Stop()

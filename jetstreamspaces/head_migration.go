@@ -176,17 +176,20 @@ func decodeMigratingHead(raw []byte) (repoHead, bool, error) {
 				err = errors.New("multiple legacy head values")
 			}
 		}
+		if err != nil {
+			return head, legacy, err
+		}
+		if _, err := syntax.ParseDID(head.Author.String()); err != nil {
+			return head, legacy, err
+		}
+		if _, err := syntax.ParseTID(head.Rev); err != nil {
+			return head, legacy, err
+		}
 	} else {
 		head, err = unmarshalRepoHead(raw)
-	}
-	if err != nil {
-		return head, legacy, err
-	}
-	if _, err := syntax.ParseDID(head.Author.String()); err != nil {
-		return head, legacy, err
-	}
-	if _, err := syntax.ParseTID(head.Rev); err != nil {
-		return head, legacy, err
+		if err != nil {
+			return head, legacy, err
+		}
 	}
 	digest := lthash.Load(head.Lanes)
 	if head.Epoch == 0 || digest.Sum256() != head.Hash {

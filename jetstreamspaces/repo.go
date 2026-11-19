@@ -529,8 +529,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 				}
 			} else if err != nil {
 				return nil, localFailureOf(err)
-			}
-			if err := spaces.VerifyRecord(value, *op.CID); err != nil {
+			} else if err := spaces.VerifyRecord(value, *op.CID); err != nil {
 				return nil, localFailureOf(err)
 			}
 			row.Payload = value
