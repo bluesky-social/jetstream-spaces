@@ -37,9 +37,9 @@ func projectionTemporary(err error) bool {
 	if strings.HasPrefix(err.Error(), "jetstream: live tail reconnecting: ") {
 		return true
 	}
-	var responseError *xrpc.Error
-	var networkError net.Error
-	if errors.As(err, &responseError) || errors.As(err, &networkError) {
+	_, isResponseErr := errors.AsType[*xrpc.Error](err)
+	_, isNetworkErr := errors.AsType[net.Error](err)
+	if isResponseErr || isNetworkErr {
 		return xrpc.IsTransient(err)
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {

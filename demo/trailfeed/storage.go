@@ -103,20 +103,25 @@ func (s *Store) bindConfig(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // Commit or the original error determines the result.
-	for key, value := range map[string]string{
-		"pds_url": cfg.PDSURL, "public_url": cfg.PublicURL,
-		"space_type": cfg.SpaceType, "activity_collection": cfg.ActivityCollection, "cheer_collection": cfg.CheerCollection,
+	for _, setting := range []struct {
+		key, value string
+	}{
+		{"pds_url", cfg.PDSURL},
+		{"public_url", cfg.PublicURL},
+		{"space_type", cfg.SpaceType},
+		{"activity_collection", cfg.ActivityCollection},
+		{"cheer_collection", cfg.CheerCollection},
 	} {
 		var saved string
-		err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", key).Scan(&saved)
+		err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", setting.key).Scan(&saved)
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", key, value); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?)", setting.key, setting.value); err != nil {
 				return err
 			}
 		} else if err != nil {
 			return err
-		} else if saved != value {
-			return fmt.Errorf("%s differs from the saved app configuration; use a separate data directory", key)
+		} else if saved != setting.value {
+			return fmt.Errorf("%s differs from the saved app configuration; use a separate data directory", setting.key)
 		}
 	}
 	return tx.Commit()

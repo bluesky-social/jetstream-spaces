@@ -647,8 +647,7 @@ func (a *App) createSpace(w http.ResponseWriter, r *http.Request) {
 // spaceCreateDetail gives the one actionable permission failure without
 // exposing response bodies, provider names, or credentials.
 func spaceCreateDetail(err error) string {
-	var apiError *atclient.APIError
-	if errors.As(err, &apiError) &&
+	if apiError, ok := errors.AsType[*atclient.APIError](err); ok &&
 		(apiError.StatusCode == http.StatusForbidden || apiError.Name == "ScopeMissingError" || apiError.Name == "InsufficientScope") {
 		return "Sign out and sign in again to grant the updated permissions."
 	}

@@ -215,8 +215,7 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	a.setAuthCookie(w, oauthCookieName, "", 0)
 	data, err := a.oauth.ProcessCallback(ctx, params)
 	if err != nil {
-		var rejection *oauth.AuthRequestCallbackError
-		if errors.As(err, &rejection) && rejection.ErrorCode == "invalid_scope" {
+		if rejection, ok := errors.AsType[*oauth.AuthRequestCallbackError](err); ok && rejection.ErrorCode == "invalid_scope" {
 			webError(w, "Your account provider rejected the permissions this app needs. Try again.", http.StatusBadRequest)
 			return
 		}

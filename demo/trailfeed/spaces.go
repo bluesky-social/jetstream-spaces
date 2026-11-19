@@ -270,8 +270,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	}
 	err = nativeRPC(ctx, api, "com.atproto.space.createSpace", nil, input, &result)
 	if err != nil {
-		var apiErr *atclient.APIError
-		if !errors.As(err, &apiErr) || apiErr.Name != "SpaceAlreadyExists" {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); !ok || apiErr.Name != "SpaceAlreadyExists" {
 			return err
 		}
 	} else if result.Space != expected {

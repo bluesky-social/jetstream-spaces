@@ -51,9 +51,9 @@ func syncGrantError(err error) error {
 	if errors.Is(err, ErrNoGrant) || errors.Is(err, ErrNotSignedIn) {
 		return appclient.ErrNoEligibleGrant
 	}
-	var networkError net.Error
-	var apiError *atclient.APIError
-	if errors.As(err, &networkError) || errors.As(err, &apiError) || errors.Is(err, context.DeadlineExceeded) {
+	_, isNetworkErr := errors.AsType[net.Error](err)
+	_, isAPIErr := errors.AsType[*atclient.APIError](err)
+	if isNetworkErr || isAPIErr || errors.Is(err, context.DeadlineExceeded) {
 		return appclient.ErrUnavailable
 	}
 	return err
@@ -86,11 +86,10 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	}
 	delegation, err := atproto.SpaceGetDelegationToken(ctx, session.APIClient(), input.Space.String())
 	if err != nil {
-		var apiError *atclient.APIError
 		if errors.Is(err, ErrNoGrant) {
 			return appclient.ErrNoEligibleGrant
 		}
-		if errors.As(err, &apiError) && apiError.Name == "InsufficientScope" {
+		if apiError, ok := errors.AsType[*atclient.APIError](err); ok && apiError.Name == "InsufficientScope" {
 			return appclient.ErrInsufficientScope
 		}
 		return appclient.ErrUnavailable

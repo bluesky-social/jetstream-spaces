@@ -17,6 +17,7 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop) // Unregister signal handling after first interrupt so a second signal exits immediately.
 	if err := demoCommand().Run(ctx, os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "trailfeed: %v\n", err)
 		os.Exit(1)

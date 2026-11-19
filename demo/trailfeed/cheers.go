@@ -45,8 +45,7 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 	}
 	var result atproto.SpaceCreateRecord_Output
 	if err := nativeRPC(ctx, api, "com.atproto.space.createRecord", nil, input, &result); err != nil {
-		var apiErr *atclient.APIError
-		if errors.As(err, &apiErr) && apiErr.Name == "RecordAlreadyExists" {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.Name == "RecordAlreadyExists" {
 			return nil
 		}
 		return err
