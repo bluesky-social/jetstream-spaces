@@ -90,12 +90,12 @@ func (a *App) uploadRouteBlob(ctx context.Context, api *atclient.APIClient, data
 		return blobRef{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	body, err := ioReadAllLimit(resp.Body, 1<<20)
+	if errors.Is(err, errBodyTooLarge) {
+		return blobRef{}, errors.New("blob response is too large")
+	}
 	if err != nil {
 		return blobRef{}, err
-	}
-	if len(body) > 1<<20 {
-		return blobRef{}, errors.New("blob response is too large")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return blobRef{}, &atclient.APIError{StatusCode: resp.StatusCode}
@@ -121,7 +121,8 @@ func (a *App) uploadRouteBlob(ctx context.Context, api *atclient.APIClient, data
 }
 
 func validTitle(title string) bool {
-	return utf8.ValidString(title) && strings.TrimSpace(title) != "" && utf8.RuneCountInString(strings.TrimSpace(title)) <= maxTitleRunes
+	trimmed := strings.TrimSpace(title)
+	return utf8.ValidString(title) && trimmed != "" && utf8.RuneCountInString(trimmed) <= maxTitleRunes
 }
 
 func validDescription(description string) bool {
@@ -140,8 +141,8 @@ func (a *App) createActivity(ctx context.Context, viewer *Viewer, api *atclient.
 		"route":               blob,
 		"routeFormat":         summary.Format,
 	}
-	if strings.TrimSpace(description) != "" {
-		record["description"] = strings.TrimSpace(description)
+	if trimmed := strings.TrimSpace(description); trimmed != "" {
+		record["description"] = trimmed
 	}
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -461,19 +462,22 @@ func (a *App) showRoute(w http.ResponseWriter, r *http.Request) {
 	writeRoute(w, view)
 }
 
-func writeRoute(w http.ResponseWriter, view routeView) {
+func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_ = json.NewEncoder(w).Encode(view)
+	if status != 0 {
+		w.WriteHeader(status)
+	}
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeRoute(w http.ResponseWriter, view routeView) {
+	writeJSON(w, http.StatusOK, view)
 }
 
 func writeJSONError(w http.ResponseWriter, message string, status int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 // deleteActivity removes an activity through the owner's PDS. The local view

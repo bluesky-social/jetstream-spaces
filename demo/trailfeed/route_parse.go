@@ -25,12 +25,9 @@ const (
 	fitAbsoluteMin = 0x10000000
 )
 
-var sportNames = map[string]bool{
-	"run": true, "ride": true, "hike": true, "walk": true,
-	"swim": true, "workout": true, "other": true,
-}
+var supportedSports = []string{"run", "ride", "hike", "walk", "swim", "workout", "other"}
 
-func validSport(sport string) bool { return sportNames[sport] }
+func validSport(sport string) bool { return slices.Contains(supportedSports, sport) }
 
 func validRouteFormat(format string) bool {
 	return format == "gpx" || format == "tcx" || format == "fit"
@@ -572,17 +569,15 @@ func parseFIT(data []byte, now time.Time) (routeSummary, error) {
 	if dataSize <= 0 || dataEnd+2 > len(data) {
 		return routeSummary{}, errors.New("the FIT data size is invalid")
 	}
+	crcStart := 0
 	if headerSize == 14 {
 		if stored := binary.LittleEndian.Uint16(data[12:14]); stored != 0 && fitCRC(data[:12]) != stored {
 			return routeSummary{}, errors.New("the FIT header checksum does not match")
 		}
-		if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[headerSize:dataEnd]) != stored {
-			return routeSummary{}, errors.New("the FIT file checksum does not match")
-		}
-	} else {
-		if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[:dataEnd]) != stored {
-			return routeSummary{}, errors.New("the FIT file checksum does not match")
-		}
+		crcStart = headerSize
+	}
+	if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[crcStart:dataEnd]) != stored {
+		return routeSummary{}, errors.New("the FIT file checksum does not match")
 	}
 	// Keep every message inside the declared data section, not the CRC or any
 	// concatenated bytes after this FIT sequence.
@@ -847,30 +842,33 @@ func fitFieldValue(data []byte, baseType byte, order binary.ByteOrder) (any, boo
 		value := order.Uint32(data)
 		return value, value != 0xFFFFFFFF && ((baseType&0x1F) != 12 || value != 0)
 	case 8:
-		if len(data) != 4 || order.Uint32(data) == 0xFFFFFFFF {
+		if len(data) != 4 {
 			return nil, false
 		}
-		return math.Float32frombits(order.Uint32(data)), true
+		bits := order.Uint32(data)
+		return math.Float32frombits(bits), bits != 0xFFFFFFFF
 	case 9:
-		if len(data) != 8 || order.Uint64(data) == 0xFFFFFFFFFFFFFFFF {
+		if len(data) != 8 {
 			return nil, false
 		}
-		return math.Float64frombits(order.Uint64(data)), true
+		bits := order.Uint64(data)
+		return math.Float64frombits(bits), bits != 0xFFFFFFFFFFFFFFFF
 	default:
 		return nil, false
 	}
 }
 
+var fitCRCTable = [16]uint16{0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400}
+
 func fitCRC(data []byte) uint16 {
-	table := [16]uint16{0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400}
 	var crc uint16
 	for _, b := range data {
-		tmp := table[crc&0xF]
+		tmp := fitCRCTable[crc&0xF]
 		crc = (crc >> 4) & 0x0FFF
-		crc = crc ^ tmp ^ table[b&0xF]
-		tmp = table[crc&0xF]
+		crc = crc ^ tmp ^ fitCRCTable[b&0xF]
+		tmp = fitCRCTable[crc&0xF]
 		crc = (crc >> 4) & 0x0FFF
-		crc = crc ^ tmp ^ table[(b>>4)&0xF]
+		crc = crc ^ tmp ^ fitCRCTable[(b>>4)&0xF]
 	}
 	return crc
 }

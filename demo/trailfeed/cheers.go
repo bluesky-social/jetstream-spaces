@@ -132,26 +132,22 @@ func (a *App) cheerActivityForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subject := syntax.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
-	switch action {
-	case "add":
-		if err := a.createCheer(r.Context(), api, viewer, own, subject); err != nil {
-			message := "We could not save your cheer. Reload and try again."
-			if detail := spaceCreateDetail(err); detail != "" {
-				message += " " + detail
-			}
-			webError(w, message, http.StatusBadGateway)
-			return
-		}
-		http.Redirect(w, r, "/?notice=cheered", http.StatusSeeOther)
-	case "remove":
-		if err := a.deleteCheer(r.Context(), api, viewer, own, subject); err != nil {
-			message := "We could not remove your cheer. Reload and try again."
-			if detail := spaceCreateDetail(err); detail != "" {
-				message += " " + detail
-			}
-			webError(w, message, http.StatusBadGateway)
-			return
-		}
-		http.Redirect(w, r, "/?notice=uncheered", http.StatusSeeOther)
+	var opErr error
+	var verb, notice string
+	if action == "add" {
+		opErr = a.createCheer(r.Context(), api, viewer, own, subject)
+		verb, notice = "save", "cheered"
+	} else {
+		opErr = a.deleteCheer(r.Context(), api, viewer, own, subject)
+		verb, notice = "remove", "uncheered"
 	}
+	if opErr != nil {
+		message := "We could not " + verb + " your cheer. Reload and try again."
+		if detail := spaceCreateDetail(opErr); detail != "" {
+			message += " " + detail
+		}
+		webError(w, message, http.StatusBadGateway)
+		return
+	}
+	http.Redirect(w, r, "/?notice="+notice, http.StatusSeeOther)
 }

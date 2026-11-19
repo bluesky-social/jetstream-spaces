@@ -21,14 +21,10 @@ const sessionCookieName = "__Host-demo-session"
 const oauthCookieName = "__Host-demo-oauth"
 
 func newOAuth(ctx context.Context, cfg Config, store *Store, dir identity.Directory) (*oauth.ClientApp, error) {
-	if _, err := syntax.ParseNSID(cfg.SpaceType); err != nil {
-		return nil, err
-	}
-	if _, err := syntax.ParseNSID(cfg.ActivityCollection); err != nil {
-		return nil, err
-	}
-	if _, err := syntax.ParseNSID(cfg.CheerCollection); err != nil {
-		return nil, err
+	for _, id := range []string{cfg.SpaceType, cfg.ActivityCollection, cfg.CheerCollection} {
+		if _, err := syntax.ParseNSID(id); err != nil {
+			return nil, err
+		}
 	}
 	config, err := configureOAuthClient(ctx, store, cfg)
 	if err != nil {

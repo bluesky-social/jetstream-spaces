@@ -142,7 +142,8 @@ func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	secret, err := os.ReadFile(cfg.BrokerTokenFile)
-	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+	brokerSecret := strings.TrimSpace(string(secret))
+	if err != nil || brokerSecret == "" {
 		return nil, errors.New("broker token file must contain the shared secret accepted by jetstream-spaces")
 	}
 	store, err := openStore(cfg.DataDir)
@@ -173,7 +174,7 @@ func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {
 	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	app := &App{
 		cfg: cfg, store: store, oauth: oauthApp, dir: dir,
-		brokerSecret: strings.TrimSpace(string(secret)), client: client,
+		brokerSecret: brokerSecret, client: client,
 		spaceClient: spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: client}),
 	}
 	app.appClient, err = app.newAppClient()

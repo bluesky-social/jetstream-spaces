@@ -269,7 +269,7 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title, pageName string
 		Page: pageName, Title: title, Sync: syncView{Connected: status.Connected, Error: status.Error},
 		Rebuilding: rebuilding, MaxUploadBytes: maxRouteBytes,
 		Spaces: []spaceView{}, Activities: []activityView{}, Members: []memberView{},
-		Sports: []string{"run", "ride", "hike", "walk", "swim", "workout", "other"},
+		Sports: slices.Clone(supportedSports),
 	}
 	if viewer != nil {
 		page.Viewer = &viewerView{DID: viewer.DID, Handle: viewer.Handle, CSRF: viewer.CSRF}
@@ -278,9 +278,9 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title, pageName string
 			return page, err
 		}
 		if err == nil {
-			page.OwnSpace = &spaceView{Space: space.Space, Owner: space.Owner, Handle: space.Handle}
-		}
-		if page.OwnSpace == nil {
+			own := spaceView(space)
+			page.OwnSpace = &own
+		} else {
 			page.SpaceDeleted, err = a.ownSpaceDeleted(r.Context(), viewer.DID)
 			if err != nil {
 				return page, err
@@ -659,11 +659,7 @@ func (a *App) createActivityForm(w http.ResponseWriter, r *http.Request) {
 	defer a.policyMu.Unlock()
 	webHeaders(w)
 	r.Body = http.MaxBytesReader(w, r.Body, maxRouteBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxRouteBytes); err != nil {
-		webError(w, "That upload could not be read. Try again.", http.StatusBadRequest)
-		return
-	}
-	if r.MultipartForm == nil {
+	if err := r.ParseMultipartForm(maxRouteBytes); err != nil || r.MultipartForm == nil {
 		webError(w, "That upload could not be read. Try again.", http.StatusBadRequest)
 		return
 	}
@@ -672,14 +668,12 @@ func (a *App) createActivityForm(w http.ResponseWriter, r *http.Request) {
 	for field, values := range r.MultipartForm.Value {
 		switch field {
 		case "csrf", "title", "sport", "description":
-			if len(values) != 1 {
-				webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
-				return
+			if len(values) == 1 {
+				continue
 			}
-		default:
-			webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
-			return
 		}
+		webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
+		return
 	}
 	if len(r.MultipartForm.File) != 1 || len(r.MultipartForm.File["route"]) != 1 {
 		webError(w, "Choose exactly one GPX, TCX, or FIT file.", http.StatusBadRequest)
@@ -873,13 +867,15 @@ func (a *App) serveLexicon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+var errBodyTooLarge = errors.New("file is too large")
+
 func ioReadAllLimit(reader io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("file is too large")
+		return nil, errBodyTooLarge
 	}
 	return data, nil
 }
