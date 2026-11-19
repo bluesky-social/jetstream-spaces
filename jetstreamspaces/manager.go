@@ -34,8 +34,6 @@ import (
 
 type Options struct {
 	// Directory resolves identities. If nil, New uses a bounded source-owned cache.
-	// An injected caching directory must fence pre-purge work: later lookups must
-	// neither join that work nor observe cache entries it publishes after Purge.
 	Directory identity.Directory
 	// BrokerSecret authenticates the app on the separate local WebSocket listener.
 	// It is required unless App supplies an existing connection.

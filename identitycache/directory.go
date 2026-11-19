@@ -1,7 +1,6 @@
 package identitycache
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -49,10 +48,7 @@ func NewDefaultDirectory(capacity int) *Directory {
 			},
 		},
 		Resolver: net.Resolver{
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				d := net.Dialer{Timeout: 3 * time.Second}
-				return d.DialContext(ctx, network, address)
-			},
+			Dial: (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
 		},
 		// Indigo's authoritative fallback dials advertised nameservers directly.
 		// Keep DNS on the configured resolver and use HTTPS as the fallback.
@@ -66,14 +62,20 @@ func NewDefaultDirectory(capacity int) *Directory {
 
 // SetHTTPClient configures the HTTP and PLC client on the underlying BaseDirectory.
 func (d *Directory) SetHTTPClient(client *http.Client) {
-	if base, ok := d.Inner.(*identity.BaseDirectory); ok && client != nil {
+	if d == nil || d.CacheDirectory == nil || client == nil {
+		return
+	}
+	if base, ok := d.Inner.(*identity.BaseDirectory); ok {
 		base.HTTPClient = *client
-		base.PLCClient = client
+		base.PLCClient = &base.HTTPClient
 	}
 }
 
 // SetPLCURL configures the PLC directory root URL on the underlying BaseDirectory.
 func (d *Directory) SetPLCURL(plcURL string) {
+	if d == nil || d.CacheDirectory == nil {
+		return
+	}
 	if base, ok := d.Inner.(*identity.BaseDirectory); ok {
 		base.PLCURL = plcURL
 	}
