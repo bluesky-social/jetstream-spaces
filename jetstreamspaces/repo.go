@@ -136,7 +136,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 			if len(consume) == 0 {
 				return nil
 			}
-			_, err := sink.Apply(parent, events(), consume)
+			_, err := sink.Apply(parent, noEvents, consume)
 			return err
 		}
 		// The fence is retired together with the verified replacement head,
@@ -156,7 +156,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 			return err
 		}
 		if info, present := inventory[did]; !present || info.Removed {
-			_, err := sink.Apply(parent, events(), consume)
+			_, err := sink.Apply(parent, noEvents, consume)
 			return err
 		}
 	}
@@ -192,7 +192,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 		stage, err = w.stageSnapshot(parent, did, previous)
 		if apiErrorName(err) == "RepoNotFound" {
 			if previous == nil {
-				_, err := sink.Apply(parent, events(), consume)
+				_, err := sink.Apply(parent, noEvents, consume)
 				return err
 			}
 			return w.manager.removeRepoLocked(parent, sink, w.ref, did, "repoEmpty", previous.Rev, consume)

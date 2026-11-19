@@ -373,7 +373,7 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			if m.metrics != nil {
 				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues(reason).Inc()
 			}
-			if _, err := sink.Apply(ctx, events(), mutations); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, mutations); err != nil {
 				return err
 			}
 			m.mu.Lock()
@@ -456,7 +456,7 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 	m.mu.Unlock()
 	if received > applied {
 		m.apply.Lock()
-		_, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(received, 10))}})
+		_, err := sink.Apply(ctx, noEvents, []archive.Mutation{{Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(received, 10))}})
 		m.apply.Unlock()
 		if err != nil {
 			return err

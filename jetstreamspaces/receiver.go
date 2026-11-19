@@ -556,7 +556,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 			}
 		}
 		if !selected {
-			if _, err := sink.Apply(ctx, events(), consume); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 				return err
 			}
 			continue
@@ -587,7 +587,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 			failures = append(failures, err)
 			continue
 		}
-		if _, err := sink.Apply(ctx, events(), consume); err != nil {
+		if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 			return err
 		}
 	}
@@ -602,7 +602,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 		currentWorker := m.workers[id.space]
 		m.mu.Unlock()
 		if deleted {
-			if _, err := sink.Apply(ctx, events(), consume); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 				return err
 			}
 			continue
@@ -652,7 +652,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 					} else if head != nil {
 						err = m.removeRepo(ctx, sink, id.space, id.author, "authorityInventoryWithdrawn", head.Rev, consume)
 					} else {
-						_, err = sink.Apply(ctx, events(), consume)
+						_, err = sink.Apply(ctx, noEvents, consume)
 					}
 				}
 			}

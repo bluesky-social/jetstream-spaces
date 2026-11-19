@@ -214,7 +214,7 @@ func (m *Manager) withdrawSpace(ctx context.Context, sink *archive.Sink, ref syn
 		mutations = append(mutations, archive.Mutation{Key: row.Key, Delete: true})
 	}
 	mutations = append(mutations, archive.Mutation{Key: []byte("source/catalogue/" + encoded(ref.String())), Delete: true})
-	_, err = sink.Apply(ctx, events(), mutations)
+	_, err = sink.Apply(ctx, noEvents, mutations)
 	return err
 }
 

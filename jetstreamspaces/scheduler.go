@@ -370,7 +370,7 @@ func (w *worker) saveInventory(ctx context.Context, sink *archive.Sink, full boo
 	if !w.manager.allowed(w.ref, "", w) {
 		return nil
 	}
-	_, err = sink.Apply(ctx, events(), []archive.Mutation{{Key: key, Value: value}})
+	_, err = sink.Apply(ctx, noEvents, []archive.Mutation{{Key: key, Value: value}})
 	if errors.Is(err, archive.ErrDeletedScope) {
 		return nil
 	}

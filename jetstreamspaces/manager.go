@@ -779,7 +779,7 @@ func (m *Manager) selectSpace(ctx context.Context, sink *archive.Sink, ref synta
 	if !m.allowed(ref, "", w) {
 		return nil
 	}
-	_, err = sink.Apply(ctx, events(), []archive.Mutation{{Key: []byte(spacePrefix(ref) + "discovery"), Value: []byte(ref.String())}, {Key: key, Value: []byte(ref.String())}, {Key: []byte("source/knownSpace/" + encoded(ref.String())), Value: []byte("1")}})
+	_, err = sink.Apply(ctx, noEvents, []archive.Mutation{{Key: []byte(spacePrefix(ref) + "discovery"), Value: []byte(ref.String())}, {Key: key, Value: []byte(ref.String())}, {Key: []byte("source/knownSpace/" + encoded(ref.String())), Value: []byte("1")}})
 	if errors.Is(err, archive.ErrDeletedScope) {
 		return nil
 	}
@@ -933,7 +933,12 @@ func (m *Manager) allowed(ref syntax.SpaceRef, did syntax.DID, w *worker) bool {
 	return !m.deletedSpaces[ref] && !m.deletedAccounts[did] && m.workers[ref] == w && w.ctx.Err() == nil
 }
 
+var noEvents = func(func(segment.Event, error) bool) {}
+
 func events(rows ...segment.Event) func(func(segment.Event, error) bool) {
+	if len(rows) == 0 {
+		return noEvents
+	}
 	return func(yield func(segment.Event, error) bool) {
 		for _, row := range rows {
 			if !yield(row, nil) {
