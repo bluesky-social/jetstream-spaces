@@ -242,7 +242,7 @@ func (a *App) ownSpace(ctx context.Context, did string) (ManagedSpace, error) {
 }
 
 func (a *App) ownSpaceDeleted(ctx context.Context, did string) (bool, error) {
-	space := "at://" + did + "/space/" + a.cfg.SpaceType + "/self"
+	space := a.ownSpaceRef(did).String()
 	var deleted bool
 	err := a.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sync_deleted_spaces WHERE space=?)`, space).Scan(&deleted)
 	return deleted, err

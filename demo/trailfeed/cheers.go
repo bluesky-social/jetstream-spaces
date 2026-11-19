@@ -60,12 +60,9 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 }
 
 func (a *App) deleteCheer(ctx context.Context, api *atclient.APIClient, viewer *Viewer, own ManagedSpace, subject string) error {
-	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, struct {
-		Space      string `json:"space"`
-		Repo       string `json:"repo"`
-		Collection string `json:"collection"`
-		Rkey       string `json:"rkey"`
-	}{own.Space, viewer.DID, a.cfg.CheerCollection, cheerRKey(subject)}, nil)
+	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, deleteRecordInput{
+		Space: own.Space, Repo: viewer.DID, Collection: a.cfg.CheerCollection, Rkey: cheerRKey(subject),
+	}, nil)
 }
 
 // cheerActivityForm toggles the viewer's cheer on one activity. The cheer is a

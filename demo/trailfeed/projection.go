@@ -26,6 +26,10 @@ import (
 
 const projectionUnavailableMessage = "Updates are temporarily unavailable. The app will retry automatically."
 
+// sortableRFC3339Nano formats UTC timestamps with fixed 9-digit fractional
+// seconds so SQLite TEXT ORDER BY sorts chronologically.
+const sortableRFC3339Nano = "2006-01-02T15:04:05.000000000Z"
+
 func projectionTemporary(err error) bool {
 	// Live-tail reconnect churn is recoverable by contract: the SDK only
 	// surfaces this prefix for dial/read failures and keeps retrying, while
@@ -415,7 +419,7 @@ func projectionActivity(raw []byte, recordCID, collection string) (Activity, boo
 	}
 	return Activity{
 		Title: title, Sport: sport, Description: description,
-		StartedAt:       started.Format("2006-01-02T15:04:05.000000000Z"),
+		StartedAt:       started.Format(sortableRFC3339Nano),
 		DurationSeconds: int64(duration), DistanceMeters: distance,
 		ElevationGainMeters: elevation, RouteFormat: format,
 		RouteMIMEType: route.MimeType, RouteSize: route.Size,
@@ -457,7 +461,7 @@ func projectionCheer(raw []byte, recordCID, cheerCollection, activityCollection 
 	return Cheer{
 		SubjectSpace: uri.SpaceRef().String(), SubjectDID: uri.Repo().String(),
 		SubjectCollection: uri.Collection().String(), SubjectRkey: uri.RecordKey().String(),
-		CreatedAt: created.Format("2006-01-02T15:04:05.000000000Z"),
+		CreatedAt: created.Format(sortableRFC3339Nano),
 	}, true
 }
 
@@ -510,6 +514,16 @@ func (a *App) foldProjection(ctx context.Context, tx *sql.Tx, activitiesTable, c
 	deleteActivityCheers := func(space, did, collection, rkey string) error {
 		return exec("DELETE FROM "+cheersTable+" WHERE subject_space=? AND subject_did=? AND subject_collection=? AND subject_rkey=?",
 			space, did, collection, rkey)
+	}
+	clearRepo := func(space, did string) error {
+		if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", space, did); err != nil {
+			return err
+		}
+		if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
+			space, did, space, did); err != nil {
+			return err
+		}
+		return pruneRouteCache()
 	}
 	spaceOwner := func(space string) (string, bool, error) {
 		var owner string
@@ -616,25 +630,11 @@ func (a *App) foldProjection(ctx context.Context, tx *sql.Tx, activitiesTable, c
 		}
 	case jetstream.KindSync:
 		if event.Space != "" {
-			if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", event.Space, event.DID); err != nil {
-				return err
-			}
-			if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
-				event.Space, event.DID, event.Space, event.DID); err != nil {
-				return err
-			}
-			return pruneRouteCache()
+			return clearRepo(event.Space, event.DID)
 		}
 	case jetstream.KindScope:
 		if event.Scope.Operation == "repoRemoved" {
-			if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", event.Space, event.DID); err != nil {
-				return err
-			}
-			if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
-				event.Space, event.DID, event.Space, event.DID); err != nil {
-				return err
-			}
-			return pruneRouteCache()
+			return clearRepo(event.Space, event.DID)
 		}
 		if err := exec("DELETE FROM "+activitiesTable+" WHERE space=?", event.Space); err != nil {
 			return err
