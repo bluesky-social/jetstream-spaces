@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"math/rand/v2"
 	"net/url"
 	"sync"
 	"time"
@@ -101,15 +100,7 @@ func (m *Manager) startScheduler() {
 					}
 					if now.Before(renew) && retry.IsZero() {
 						m.schedule(ref, minTime(renew, expiry))
-						if err := m.recoverSpace(w.ctx, w); err != nil {
-							m.backgroundFailure(ref, err)
-							if retryableSourceFailure(err) && !authorizationStop(err) {
-								m.schedule(ref, time.Now().Add(5*time.Second))
-							}
-						}
-						continue
-					}
-					if err := w.maintain(); err != nil && w.ctx.Err() == nil {
+					} else if err := w.maintain(); err != nil && w.ctx.Err() == nil {
 						if !retryableSourceFailure(err) {
 							m.backgroundFailure(ref, err)
 							continue
@@ -117,7 +108,7 @@ func (m *Manager) startScheduler() {
 						m.log.Debug("space maintenance failed", "space", ref.String(), "err", err)
 						if !authorizationStop(err) {
 							m.sourceError(ref, err)
-							m.schedule(ref, time.Now().Add(time.Duration(float64(5*time.Second)*(0.8+rand.Float64()*0.4))))
+							m.schedule(ref, time.Now().Add(jitteredDuration(5*time.Second)))
 						}
 						continue
 					}
@@ -161,12 +152,7 @@ func (m *Manager) startScheduler() {
 			case <-m.ctx.Done():
 				return
 			case <-s.wake:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+				timer.Stop()
 			case <-timer.C:
 			}
 		}

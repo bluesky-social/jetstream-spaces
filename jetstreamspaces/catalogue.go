@@ -24,12 +24,10 @@ func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
 		cursor := ""
 		seen := make(map[string]bool)
 		previous := ""
-		restart := false
 		for {
 			var page protocol.ListManagedSpacesResult
 			err := app.Call(ctx, protocol.MethodListManagedSpaces, protocol.ListManagedSpacesParams{Limit: 1000, Cursor: cursor}, &page)
 			if failure, ok := errors.AsType[*protocol.Error](err); cursor != "" && ok && failure.Code == protocol.CodeInvalidRequest {
-				restart = true
 				break
 			}
 			if err != nil {
@@ -41,7 +39,6 @@ func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
 			if cursor == "" {
 				result.revision = page.Revision
 			} else if result.revision != page.Revision {
-				restart = true
 				break
 			}
 			for _, raw := range page.Spaces {
@@ -63,9 +60,6 @@ func fetchCatalogue(ctx context.Context, app appCaller) (catalogue, error) {
 			}
 			seen[*page.Cursor] = true
 			cursor = *page.Cursor
-		}
-		if !restart {
-			break
 		}
 	}
 	return catalogue{}, errors.New("app catalogue changed repeatedly during pagination")

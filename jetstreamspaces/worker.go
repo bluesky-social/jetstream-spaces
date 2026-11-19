@@ -61,9 +61,13 @@ type worker struct {
 	hintGeneration, appliedHint uint64
 }
 
+func jitteredDuration(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * (0.8 + rand.Float64()*0.4))
+}
+
 func renewalTime(now, expiry time.Time) time.Time {
 	margin := min(expiry.Sub(now)/2, time.Minute)
-	return expiry.Add(-time.Duration(float64(margin) * (0.8 + rand.Float64()*0.4)))
+	return expiry.Add(-jitteredDuration(margin))
 }
 
 func credentialExpiry(token string) (time.Time, error) {
@@ -111,7 +115,7 @@ func (w *worker) stop(state string) error {
 	w.maintenanceError = sourceFailure(failure)
 	delay := min(5*time.Second<<min(w.stops, 7), 10*time.Minute)
 	w.stops++
-	w.retry = time.Now().Add(time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4)))
+	w.retry = time.Now().Add(jitteredDuration(delay))
 	due := minTime(w.retry, w.registered.expiresAt)
 	retry := w.retry
 	w.mu.Unlock()
@@ -157,10 +161,11 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 	w.mu.Lock()
 	current, failure, retry := w.registered, w.maintenanceError, w.retry
 	w.mu.Unlock()
-	if time.Now().Before(retry) && failure != nil {
+	now := time.Now()
+	if now.Before(retry) && failure != nil {
 		return failure
 	}
-	if current.space != nil && time.Now().Before(current.renewAt) && time.Now().Before(current.expiresAt) && failure == nil {
+	if current.space != nil && now.Before(current.renewAt) && now.Before(current.expiresAt) && failure == nil {
 		return nil
 	}
 	attempted = true
@@ -235,10 +240,6 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 		if err != nil {
 			return localFailureOf(err)
 		}
-		var attestation *string
-		if proof.ClientAttestation != "" {
-			attestation = &proof.ClientAttestation
-		}
 		ctx, cancel = context.WithTimeout(parent, 30*time.Second)
 		release, err := w.manager.authorityPermit(ctx, w.ref)
 		if err != nil {
@@ -254,13 +255,10 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			cancel()
 			return w.stop(authStateAuthorityUnavailable)
 		}
-		credential, err := func() (*spaces.Credential, error) {
-			start := time.Now()
-			credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: attestation, Notify: &spaces.NotifyRegistration{Endpoint: w.manager.notification.origin, Token: w.manager.notificationToken(w.ref)}})
-			w.manager.metrics.observeCredentialExchange(start, err)
-			w.manager.metrics.observeNotificationRegistration(start, err)
-			return credential, err
-		}()
+		exchangeStart := time.Now()
+		credential, err := w.manager.opts.Client.ExchangeCredential(ctx, w.ref, proof.DelegationToken, key, spaces.CredentialExchangeOptions{ClientAttestation: optionalString(proof.ClientAttestation), Notify: &spaces.NotifyRegistration{Endpoint: w.manager.notification.origin, Token: w.manager.notificationToken(w.ref)}})
+		w.manager.metrics.observeCredentialExchange(exchangeStart, err)
+		w.manager.metrics.observeNotificationRegistration(exchangeStart, err)
 		release()
 		if err == nil {
 			err = ctx.Err()

@@ -569,11 +569,9 @@ func (c sourcePhaseCollector) Collect(ch chan<- prometheus.Metric) {
 	c.m.mu.Unlock()
 	known := false
 	for _, candidate := range sourcePhases {
-		if candidate == phase {
-			known = true
-		}
 		value := 0.0
 		if candidate == phase {
+			known = true
 			value = 1
 		}
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, value, candidate)
@@ -849,9 +847,7 @@ func (r *metricsStatusRecorder) WriteHeader(code int) {
 }
 
 func (r *metricsStatusRecorder) Write(data []byte) (int, error) {
-	if !r.wroteHeader {
-		r.wroteHeader = true
-	}
+	r.wroteHeader = true
 	return r.ResponseWriter.Write(data)
 }
 

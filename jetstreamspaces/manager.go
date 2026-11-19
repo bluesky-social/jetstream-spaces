@@ -654,10 +654,9 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 	m.mu.Unlock()
 	m.signalHints()
 	stopDrain := make(chan struct{})
-	drainDone := make(chan struct{})
+	var drainWG sync.WaitGroup
 	drainFailure := make(chan error, 1)
-	go func() {
-		defer close(drainDone)
+	drainWG.Go(func() {
 		timer := time.NewTicker(time.Second)
 		defer timer.Stop()
 		for {
@@ -682,10 +681,10 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 			case <-m.wake:
 			}
 		}
-	}()
+	})
 	// Stop between drains. Canceling an active canonical Apply/Purge during a
 	// successful phase handoff can leave the archive's serving fence closed.
-	defer func() { close(stopDrain); <-drainDone }()
+	defer func() { close(stopDrain); drainWG.Wait() }()
 	for {
 		m.setPhase(phase)
 		err := m.waitAccountReady(ctx)
@@ -1076,6 +1075,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		Sources:   make([]jetstreamspacesapi.JetstreamSpacesGetStatus_Source, 0, end-start),
 		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: strconv.FormatUint(m.accountReceived, 10), AppliedCursor: strconv.FormatUint(m.accountApplied, 10), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
+	now := time.Now()
 	for _, ref := range refs[start:end] {
 		state := authStateIdle
 		if m.deletedSpaces[ref] {
@@ -1087,7 +1087,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 			if w.authorization != "" {
 				state = w.authorization
 			}
-			if w.registered.space != nil && time.Now().Before(w.registered.expiresAt) {
+			if w.registered.space != nil && now.Before(w.registered.expiresAt) {
 				value := w.registered.expiresAt.UTC().Format(time.RFC3339Nano)
 				expiry = &value
 			}
