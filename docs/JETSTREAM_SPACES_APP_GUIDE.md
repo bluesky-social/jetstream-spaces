@@ -12,6 +12,8 @@ Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declarati
 
 The generic examples below use an app that hosts boards with the space type `com.example.board` and stores `com.example.note` records. The app maintains its UI database from the daemon's verified records. These identifiers illustrate the integration contract; they are not trailfeed's schemas.
 
+TypeScript apps can use [`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync) for both the control connection and the event stream; the [Build a Shared Space App tutorial](https://atproto.com/guides/shared-space-tutorial) on atproto.com walks through a complete example. The code samples below use Go, but the rules they illustrate apply to any client.
+
 The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the control connection. The [README](../README.md#run) explains daemon startup, and the [Spaces proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) describes the underlying protocol.
 
 ## Go integration with appclient
@@ -506,6 +508,6 @@ Use controlled OAuth, PDS, and authority fixtures with the real archive for repe
 
 ## Reference implementations
 
-The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../jetstreamspaces) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
+The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration, and the [Build a Shared Space App tutorial](https://atproto.com/guides/shared-space-tutorial) shows a TypeScript integration with `@bsky/space-sync`. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../jetstreamspaces) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
 
 Every implementation still needs grant-generation checks, scoped projection keys, viewer access checks, and recovery fences. Changing the transport or client library does not replace those application policies.
