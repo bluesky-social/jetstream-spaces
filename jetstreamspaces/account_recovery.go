@@ -101,17 +101,20 @@ func (m *Manager) beginAccountRecovery() (retErr error) {
 	return nil
 }
 
+func accountMetricResult(err error) string {
+	if err != nil {
+		return "error"
+	}
+	return "success"
+}
+
 func (m *Manager) currentAccountStatus(ctx context.Context, did syntax.DID) (account jetstream.Account, retErr error) {
 	start := time.Now()
 	defer func() {
 		if m.metrics == nil {
 			return
 		}
-		result := "success"
-		if retErr != nil {
-			result = "error"
-		}
-		m.metrics.AccountStatusChecksTotal.WithLabelValues(result).Inc()
+		m.metrics.AccountStatusChecksTotal.WithLabelValues(accountMetricResult(retErr)).Inc()
 		m.metrics.AccountStatusCheckDuration.Observe(time.Since(start).Seconds())
 	}()
 	account = jetstream.Account{DID: did.String()}
@@ -150,7 +153,7 @@ func (m *Manager) sweepAccounts(ctx context.Context, sink *archive.Sink) (retErr
 	start := time.Now()
 	defer func() {
 		if m.metrics != nil {
-			m.metrics.AccountRecoverySweepsTotal.WithLabelValues(metricResult(retErr)).Inc()
+			m.metrics.AccountRecoverySweepsTotal.WithLabelValues(accountMetricResult(retErr)).Inc()
 			m.metrics.AccountRecoveryDurationSeconds.Observe(time.Since(start).Seconds())
 		}
 		switch {
