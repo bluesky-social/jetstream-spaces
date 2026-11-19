@@ -87,7 +87,7 @@ func (m *Manager) retireHint(ctx context.Context, sink *archive.Sink, hint archi
 		return false, nil
 	}
 	// A subsequent Journal commits after this deletion, even if Apply is not flushed.
-	if _, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: hint.Key, Delete: true}}); err != nil {
+	if _, err := sink.Apply(ctx, noEvents, []archive.Mutation{{Key: hint.Key, Delete: true}}); err != nil {
 		return false, err
 	}
 	m.mu.Lock()

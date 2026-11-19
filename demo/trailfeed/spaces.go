@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/bluesky-social/indigo/api/atproto"
@@ -87,12 +88,12 @@ func nativeRPC(ctx context.Context, api *atclient.APIClient, endpoint string, pa
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	data, err := ioReadAllLimit(resp.Body, 1<<20)
+	if errors.Is(err, errBodyTooLarge) {
+		return errors.New("space host response is too large")
+	}
 	if err != nil {
 		return err
-	}
-	if len(data) > 1<<20 {
-		return errors.New("space host response is too large")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var failure atclient.ErrorBody
@@ -152,12 +153,9 @@ func nativeMembers(ctx context.Context, api *atclient.APIClient, space string) (
 }
 
 func memberCanRead(members []SpaceMember, did string) bool {
-	for _, member := range members {
-		if member.DID == did {
-			return member.Read
-		}
-	}
-	return false
+	return slices.ContainsFunc(members, func(member SpaceMember) bool {
+		return member.DID == did && member.Read
+	})
 }
 
 func (a *App) readerDenied(ctx context.Context, space, did string) (bool, error) {
@@ -242,7 +240,7 @@ func (a *App) ownSpace(ctx context.Context, did string) (ManagedSpace, error) {
 }
 
 func (a *App) ownSpaceDeleted(ctx context.Context, did string) (bool, error) {
-	space := "at://" + did + "/space/" + a.cfg.SpaceType + "/self"
+	space := a.ownSpaceRef(did).String()
 	var deleted bool
 	err := a.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sync_deleted_spaces WHERE space=?)`, space).Scan(&deleted)
 	return deleted, err
@@ -270,8 +268,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 	}
 	err = nativeRPC(ctx, api, "com.atproto.space.createSpace", nil, input, &result)
 	if err != nil {
-		var apiErr *atclient.APIError
-		if !errors.As(err, &apiErr) || apiErr.Name != "SpaceAlreadyExists" {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); !ok || apiErr.Name != "SpaceAlreadyExists" {
 			return err
 		}
 	} else if result.Space != expected {
@@ -301,10 +298,7 @@ func (a *App) createOwnSpace(ctx context.Context, api *atclient.APIClient, viewe
 		return err
 	}
 	_, err = a.store.DB.ExecContext(ctx, `INSERT INTO spaces(space,owner,handle,created_at) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET handle=excluded.handle WHERE spaces.space=excluded.space`, expected, viewer.DID, viewer.Handle, time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 
 // ensureOwnSpace creates the account's trail feed space when it does not exist

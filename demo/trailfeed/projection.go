@@ -26,6 +26,10 @@ import (
 
 const projectionUnavailableMessage = "Updates are temporarily unavailable. The app will retry automatically."
 
+// sortableRFC3339Nano formats UTC timestamps with fixed 9-digit fractional
+// seconds so SQLite TEXT ORDER BY sorts chronologically.
+const sortableRFC3339Nano = "2006-01-02T15:04:05.000000000Z"
+
 func projectionTemporary(err error) bool {
 	// Live-tail reconnect churn is recoverable by contract: the SDK only
 	// surfaces this prefix for dial/read failures and keeps retrying, while
@@ -33,9 +37,9 @@ func projectionTemporary(err error) bool {
 	if strings.HasPrefix(err.Error(), "jetstream: live tail reconnecting: ") {
 		return true
 	}
-	var responseError *xrpc.Error
-	var networkError net.Error
-	if errors.As(err, &responseError) || errors.As(err, &networkError) {
+	_, isResponseErr := errors.AsType[*xrpc.Error](err)
+	_, isNetworkErr := errors.AsType[net.Error](err)
+	if isResponseErr || isNetworkErr {
 		return xrpc.IsTransient(err)
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {
@@ -168,73 +172,27 @@ func (a *App) runProjection(ctx context.Context) error {
 	return err
 }
 
+func (a *App) subscribeProjection(after uint64) (*jetstream.Client, error) {
+	return jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithSpaces(),
+		jetstream.WithAfterSeq(after), jetstream.WithCollections([]string{a.cfg.ActivityCollection, a.cfg.CheerCollection}),
+		jetstream.WithRawRecords(), jetstream.WithRawRecordCIDs(), jetstream.WithDownloadConcurrency(2),
+		jetstream.WithMaxDownloadAttempts(2))
+}
+
 func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error {
 	for {
 		cursor, err := a.projectionCursor(ctx)
 		if err != nil {
 			return errors.New("cannot read projection checkpoint")
 		}
-		client, err := jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithSpaces(),
-			jetstream.WithAfterSeq(cursor), jetstream.WithCollections([]string{a.cfg.ActivityCollection, a.cfg.CheerCollection}),
-			jetstream.WithRawRecords(), jetstream.WithRawRecordCIDs(), jetstream.WithDownloadConcurrency(2),
-			jetstream.WithMaxDownloadAttempts(2))
+		client, err := a.subscribeProjection(cursor)
 		if err != nil {
 			return errors.New("invalid archive client configuration")
 		}
-		monitorCtx, stopMonitor := context.WithCancel(ctx)
-		monitorDone := make(chan struct{})
-		go func() {
-			defer close(monitorDone)
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-monitorCtx.Done():
-					return
-				case <-ticker.C:
-					a.syncMu.Lock()
-					a.syncState.Connected = client.Stats().LiveConnected
-					if a.syncState.Connected && a.syncState.Error == projectionUnavailableMessage {
-						a.syncState.Error = ""
-					}
-					a.syncMu.Unlock()
-				}
-			}
-		}()
-		var streamErr error
-		for batch, eventErr := range client.Events(ctx) {
-			if eventErr != nil {
-				streamErr = eventErr
-				break
-			}
-			if batch == nil {
-				streamErr = errors.New("empty archive batch")
-				break
-			}
-			for _, event := range batch.Events() {
-				if event.Seq < cursor {
-					stopMonitor()
-					<-monitorDone
-					_ = client.Close() // Preserve the archive failure while stopping the client.
-					return errors.New("archive sequence moved backwards")
-				}
-				if err := a.applyProjectionEvent(ctx, event); err != nil {
-					stopMonitor()
-					<-monitorDone
-					_ = client.Close() // Preserve the projection failure while stopping the client.
-					return err
-				}
-				cursor = event.Seq
-				a.projectionState(cursor, client.Stats().LiveConnected, "")
-				select {
-				case wake <- struct{}{}:
-				default:
-				}
-			}
+		cursor, streamErr, fatalErr := a.consumeProjectionSession(ctx, client, cursor, wake)
+		if fatalErr != nil {
+			return fatalErr
 		}
-		stopMonitor()
-		<-monitorDone
-		_ = client.Close() // The stream result determines whether to reconnect.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -251,6 +209,56 @@ func (a *App) projectionStream(ctx context.Context, wake chan<- struct{}) error 
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func (a *App) consumeProjectionSession(ctx context.Context, client *jetstream.Client, cursor uint64, wake chan<- struct{}) (uint64, error, error) {
+	defer func() { _ = client.Close() }() // Preserve any stream or projection failure while stopping the client.
+	monitorCtx, stopMonitor := context.WithCancel(ctx)
+	var monitorWG sync.WaitGroup
+	monitorWG.Go(func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-monitorCtx.Done():
+				return
+			case <-ticker.C:
+				a.syncMu.Lock()
+				a.syncState.Connected = client.Stats().LiveConnected
+				if a.syncState.Connected && a.syncState.Error == projectionUnavailableMessage {
+					a.syncState.Error = ""
+				}
+				a.syncMu.Unlock()
+			}
+		}
+	})
+	defer func() {
+		stopMonitor()
+		monitorWG.Wait()
+	}()
+	for batch, eventErr := range client.Events(ctx) {
+		if eventErr != nil {
+			return cursor, eventErr, nil
+		}
+		if batch == nil {
+			return cursor, errors.New("empty archive batch"), nil
+		}
+		for _, event := range batch.Events() {
+			if event.Seq < cursor {
+				return cursor, nil, errors.New("archive sequence moved backwards")
+			}
+			if err := a.applyProjectionEvent(ctx, event); err != nil {
+				return cursor, nil, err
+			}
+			cursor = event.Seq
+			a.projectionState(cursor, client.Stats().LiveConnected, "")
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return cursor, nil, nil
 }
 
 func validateProjectionEvent(event jetstream.Event) error {
@@ -390,15 +398,15 @@ func projectionActivity(raw []byte, recordCID, collection string) (Activity, boo
 		return Activity{}, false
 	}
 	duration, ok := projectionNumber(value["durationSeconds"])
-	if !ok || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) || duration > 10*365*24*3600 {
+	if !ok || !finite(duration) || duration < 0 || duration > 10*365*24*3600 {
 		return Activity{}, false
 	}
 	distance, ok := projectionNumber(value["distanceMeters"])
-	if !ok || distance < 0 || math.IsNaN(distance) || math.IsInf(distance, 0) || distance > 1e8 {
+	if !ok || !finite(distance) || distance < 0 || distance > 1e8 {
 		return Activity{}, false
 	}
 	elevation, ok := projectionNumber(value["elevationGainMeters"])
-	if !ok || elevation < 0 || math.IsNaN(elevation) || math.IsInf(elevation, 0) || elevation > 1e6 {
+	if !ok || !finite(elevation) || elevation < 0 || elevation > 1e6 {
 		return Activity{}, false
 	}
 	format, ok := value["routeFormat"].(string)
@@ -415,7 +423,7 @@ func projectionActivity(raw []byte, recordCID, collection string) (Activity, boo
 	}
 	return Activity{
 		Title: title, Sport: sport, Description: description,
-		StartedAt:       started.Format("2006-01-02T15:04:05.000000000Z"),
+		StartedAt:       started.Format(sortableRFC3339Nano),
 		DurationSeconds: int64(duration), DistanceMeters: distance,
 		ElevationGainMeters: elevation, RouteFormat: format,
 		RouteMIMEType: route.MimeType, RouteSize: route.Size,
@@ -457,7 +465,7 @@ func projectionCheer(raw []byte, recordCID, cheerCollection, activityCollection 
 	return Cheer{
 		SubjectSpace: uri.SpaceRef().String(), SubjectDID: uri.Repo().String(),
 		SubjectCollection: uri.Collection().String(), SubjectRkey: uri.RecordKey().String(),
-		CreatedAt: created.Format("2006-01-02T15:04:05.000000000Z"),
+		CreatedAt: created.Format(sortableRFC3339Nano),
 	}, true
 }
 
@@ -510,6 +518,16 @@ func (a *App) foldProjection(ctx context.Context, tx *sql.Tx, activitiesTable, c
 	deleteActivityCheers := func(space, did, collection, rkey string) error {
 		return exec("DELETE FROM "+cheersTable+" WHERE subject_space=? AND subject_did=? AND subject_collection=? AND subject_rkey=?",
 			space, did, collection, rkey)
+	}
+	clearRepo := func(space, did string) error {
+		if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", space, did); err != nil {
+			return err
+		}
+		if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
+			space, did, space, did); err != nil {
+			return err
+		}
+		return pruneRouteCache()
 	}
 	spaceOwner := func(space string) (string, bool, error) {
 		var owner string
@@ -616,25 +634,11 @@ func (a *App) foldProjection(ctx context.Context, tx *sql.Tx, activitiesTable, c
 		}
 	case jetstream.KindSync:
 		if event.Space != "" {
-			if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", event.Space, event.DID); err != nil {
-				return err
-			}
-			if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
-				event.Space, event.DID, event.Space, event.DID); err != nil {
-				return err
-			}
-			return pruneRouteCache()
+			return clearRepo(event.Space, event.DID)
 		}
 	case jetstream.KindScope:
 		if event.Scope.Operation == "repoRemoved" {
-			if err := exec("DELETE FROM "+activitiesTable+" WHERE space=? AND did=?", event.Space, event.DID); err != nil {
-				return err
-			}
-			if err := exec("DELETE FROM "+cheersTable+" WHERE (space=? AND did=?) OR (subject_space=? AND subject_did=?)",
-				event.Space, event.DID, event.Space, event.DID); err != nil {
-				return err
-			}
-			return pruneRouteCache()
+			return clearRepo(event.Space, event.DID)
 		}
 		if err := exec("DELETE FROM "+activitiesTable+" WHERE space=?", event.Space); err != nil {
 			return err
@@ -791,10 +795,7 @@ func (a *App) applyRebuildEvent(ctx context.Context, trigger uint64, event jetst
 func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error {
 	// Sealed history alone omits the active segment. Keep the real live cutover
 	// and publish only once delivered coverage catches the moving canonical cursor.
-	client, err := jetstream.Subscribe(a.cfg.SyncURL, jetstream.WithAfterSeq(0), jetstream.WithSpaces(),
-		jetstream.WithCollections([]string{a.cfg.ActivityCollection, a.cfg.CheerCollection}), jetstream.WithRawRecords(),
-		jetstream.WithRawRecordCIDs(), jetstream.WithDownloadConcurrency(2),
-		jetstream.WithMaxDownloadAttempts(2))
+	client, err := a.subscribeProjection(0)
 	if err != nil {
 		return errors.New("cannot create history replay client")
 	}
@@ -803,9 +804,8 @@ func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error
 	defer stop()
 	var covered atomic.Uint64
 	result := make(chan error, 1)
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
+	var monitorWG sync.WaitGroup
+	monitorWG.Go(func() {
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -828,8 +828,8 @@ func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error
 				}
 			}
 		}
-	}()
-	defer func() { stop(); <-monitorDone }()
+	})
+	defer func() { stop(); monitorWG.Wait() }()
 	var streamErr error
 	for batch, eventErr := range client.Events(replayCtx) {
 		if eventErr != nil {
@@ -856,7 +856,7 @@ func (a *App) replayProjectionHistory(ctx context.Context, trigger uint64) error
 		}
 	}
 	stop()
-	<-monitorDone
+	monitorWG.Wait()
 	select {
 	case err := <-result:
 		return err

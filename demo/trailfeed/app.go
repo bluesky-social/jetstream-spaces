@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/appclient"
+	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 )
 
 const (
@@ -105,7 +105,11 @@ func (cfg *Config) validate() error {
 		return err
 	}
 	cfg.OAuthClientMode = mode
-	for name, value := range map[string]*string{"PDS URL": &cfg.PDSURL, "public app URL": &cfg.PublicURL} {
+	for _, endpoint := range []struct {
+		name  string
+		value *string
+	}{{"PDS URL", &cfg.PDSURL}, {"public app URL", &cfg.PublicURL}} {
+		name, value := endpoint.name, endpoint.value
 		u, err := url.Parse(*value)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(*value, "#") {
 			return fmt.Errorf("%s must be an HTTPS root URL without a port, credentials, query, or fragment", name)
@@ -114,7 +118,7 @@ func (cfg *Config) validate() error {
 		u.Host = strings.ToLower(u.Host)
 		*value = u.String()
 	}
-	syncURL, err := parseRootURL(cfg.SyncURL)
+	syncURL, err := appwire.RootURL(cfg.SyncURL)
 	if err != nil {
 		return fmt.Errorf("invalid private jetstream-spaces URL: %w", err)
 	}
@@ -133,30 +137,13 @@ func (cfg *Config) validate() error {
 	return nil
 }
 
-func parseRootURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") || (u.Path != "" && u.Path != "/") || (u.RawPath != "" && u.RawPath != "/") {
-		return nil, errors.New("expected an absolute root http or https URL without credentials, path, query, or fragment")
-	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n == 0 {
-			return nil, errors.New("port must be numeric and between 1 and 65535")
-		}
-	} else if strings.HasSuffix(u.Host, ":") {
-		return nil, errors.New("URL port must not be empty")
-	}
-	u.Path = ""
-	u.RawPath = ""
-	return u, nil
-}
-
 func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	secret, err := os.ReadFile(cfg.BrokerTokenFile)
-	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+	brokerSecret := strings.TrimSpace(string(secret))
+	if err != nil || brokerSecret == "" {
 		return nil, errors.New("broker token file must contain the shared secret accepted by jetstream-spaces")
 	}
 	store, err := openStore(cfg.DataDir)
@@ -187,7 +174,7 @@ func newTrailfeedApp(ctx context.Context, cfg Config) (*App, error) {
 	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	app := &App{
 		cfg: cfg, store: store, oauth: oauthApp, dir: dir,
-		brokerSecret: strings.TrimSpace(string(secret)), client: client,
+		brokerSecret: brokerSecret, client: client,
 		spaceClient: spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: client}),
 	}
 	app.appClient, err = app.newAppClient()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -125,20 +126,7 @@ func (m *Manager) backgroundFailure(ref syntax.SpaceRef, err error) {
 // waits for the potentially hours-long full source reconcile.
 func (m *Manager) refreshCatalogue(ctx context.Context) (old, cat catalogue, retErr error) {
 	start := time.Now()
-	defer func() {
-		if m.metrics == nil {
-			return
-		}
-		result := "ok"
-		if retErr != nil {
-			result = "error"
-		}
-		m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
-		m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
-		if retErr == nil {
-			m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
-		}
-	}()
+	defer func() { m.metrics.observeCatalogueRefresh(start, retErr) }()
 	m.catalogueMu.Lock()
 	cat, err := fetchCatalogue(ctx, m.opts.App)
 	if err != nil {
@@ -199,11 +187,7 @@ func (m *Manager) withdrawSpace(ctx context.Context, sink *archive.Sink, ref syn
 	delete(m.workers, ref)
 	m.setCompleteLocked(ref, false)
 	delete(m.errors, ref.String())
-	for id := range m.retryAt {
-		if id.space == ref {
-			delete(m.retryAt, id)
-		}
-	}
+	maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.space == ref })
 	m.mu.Unlock()
 	if w != nil {
 		w.cancel()
@@ -230,7 +214,7 @@ func (m *Manager) withdrawSpace(ctx context.Context, sink *archive.Sink, ref syn
 		mutations = append(mutations, archive.Mutation{Key: row.Key, Delete: true})
 	}
 	mutations = append(mutations, archive.Mutation{Key: []byte("source/catalogue/" + encoded(ref.String())), Delete: true})
-	_, err = sink.Apply(ctx, events(), mutations)
+	_, err = sink.Apply(ctx, noEvents, mutations)
 	return err
 }
 

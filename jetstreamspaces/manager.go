@@ -10,10 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,7 +28,6 @@ import (
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
-	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,8 +36,6 @@ import (
 
 type Options struct {
 	// Directory resolves identities. If nil, New uses a bounded source-owned cache.
-	// An injected caching directory must fence pre-purge work: later lookups must
-	// neither join that work nor observe cache entries it publishes after Purge.
 	Directory identity.Directory
 	// BrokerSecret authenticates the app on the separate local WebSocket listener.
 	// It is required unless App supplies an existing connection.
@@ -74,23 +75,20 @@ type Manager struct {
 	broker       *appBroker
 	notification notificationConfig
 	opts         Options
+	httpClient   *http.Client
 	mu           sync.Mutex
 	// hintMu precedes mu and serializes hint journaling, snapshots, and retirement.
 	// Catalogue requests and enrollment never hold it.
 	// A single semaphore slot lets waiters stop when their context ends.
-	hintMu                          *semaphore.Weighted
-	nextHintGeneration              uint64 // guarded by hintMu
-	log                             sourceLogger
-	admission                       sync.Mutex
-	accountStages                   map[syntax.DID]int // guarded by admission
-	receiptMu                       sync.Mutex
-	receiptQueue                    []*receiptRequest // guarded by receiptMu
-	receiptLeader                   bool              // guarded by receiptMu
+	hintMu             *semaphore.Weighted
+	nextHintGeneration uint64 // guarded by hintMu
+	log                sourceLogger
+	admission          sync.Mutex
+	receiptBatcher
+	accountStreamState
 	apply                           sync.Mutex
 	work                            sync.Mutex
 	catalogueMu                     sync.Mutex
-	accountDrain                    sync.Mutex
-	drain                           sync.Mutex
 	repoWork                        [1024]sync.Mutex
 	gate                            operationGate
 	scheduler                       *maintenanceScheduler
@@ -124,13 +122,8 @@ type Manager struct {
 	ctx                             context.Context
 	cancel                          context.CancelFunc
 	wg                              sync.WaitGroup
-	accountClient                   *jetstream.Client
 	accountReceived, accountApplied uint64
 	accountError                    string
-	accountReplayCursor             uint64
-	accountRecovery                 accountRecoveryState
-	replayGapAt                     string
-	accountErrorCause               error
 	started                         bool
 	closeOnce                       sync.Once
 	closeErr                        error
@@ -160,16 +153,14 @@ func New(opts Options) (*Manager, error) {
 	if _, err := appwire.RootURL(opts.PublicJetstreamURL); err != nil {
 		return nil, fmt.Errorf("invalid public Jetstream URL: %w", err)
 	}
+	httpClient := DefaultHTTPClient(opts.AllowLoopback)
 	if opts.Directory == nil {
 		directory := identitycache.NewDefaultDirectory(250_000)
-		base := directory.Inner.(*identity.BaseDirectory)
-		client := DefaultHTTPClient(opts.AllowLoopback)
-		base.HTTPClient = *client
-		base.PLCClient = client
+		directory.SetHTTPClient(httpClient)
 		opts.Directory = directory
 	}
 	if opts.Client == nil {
-		opts.Client = spaces.NewClient(spaces.ClientOptions{Directory: opts.Directory, HTTPClient: DefaultHTTPClient(opts.AllowLoopback)})
+		opts.Client = spaces.NewClient(spaces.ClientOptions{Directory: opts.Directory, HTTPClient: httpClient})
 	}
 	if opts.DataDir == "" {
 		return nil, errors.New("archive data directory is required")
@@ -192,10 +183,11 @@ func New(opts Options) (*Manager, error) {
 	if opts.FullInventoryInterval <= 0 {
 		opts.FullInventoryInterval = 24 * time.Hour
 	}
-	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: "starting", errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
+	m := &Manager{opts: opts, workers: make(map[syntax.SpaceRef]*worker), knownSpaces: make(map[syntax.SpaceRef]bool), deletedSpaces: make(map[syntax.SpaceRef]bool), pendingSpaceDeletions: make(map[syntax.SpaceRef]bool), deletedAccounts: make(map[syntax.DID]bool), phase: phaseStarting, errors: make(map[string]string), completed: make(map[syntax.SpaceRef]bool), pendingHints: make(map[syntax.SpaceRef]uint64), retryAt: make(map[repoID]time.Time), wake: make(chan struct{}, 1), hintWake: make(chan struct{}, 1)}
 	m.hintMu = semaphore.NewWeighted(1)
 	m.broker = broker
 	m.notification = notification
+	m.httpClient = httpClient
 	if broker != nil {
 		broker.handler = m.handleAppRequest
 		broker.onConnect = m.appConnected
@@ -208,6 +200,15 @@ func New(opts Options) (*Manager, error) {
 	return m, nil
 }
 
+func (m *Manager) sourceHTTPClient() *http.Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.httpClient == nil {
+		m.httpClient = DefaultHTTPClient(m.opts.AllowLoopback)
+	}
+	return m.httpClient
+}
+
 func encoded(value string) string            { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
 func spacePrefix(ref syntax.SpaceRef) string { return "source/space/" + encoded(ref.String()) + "/" }
 func repoPrefix(ref syntax.SpaceRef, did syntax.DID) string {
@@ -215,6 +216,10 @@ func repoPrefix(ref syntax.SpaceRef, did syntax.DID) string {
 }
 func headIndexKey(ref syntax.SpaceRef, did syntax.DID) string {
 	return spacePrefix(ref) + "heads/" + encoded(did.String())
+}
+func decodeKeySuffix(key []byte, prefix string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(string(key[len(prefix):]))
+	return string(raw), err
 }
 func (m *Manager) signal() {
 	select {
@@ -316,13 +321,13 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 			if !bytes.Equal(row.Value, []byte("1")) {
 				return errors.New("invalid durable accepted deletion flag")
 			}
-			raw, err := base64.RawURLEncoding.DecodeString(string(row.Key[len(scope):]))
+			raw, err := decodeKeySuffix(row.Key, scope)
 			if err != nil {
 				return err
 			}
 			m.mu.Lock()
 			if scope == "source/deletedSpace/" {
-				ref, err := syntax.ParseSpaceRef(string(raw))
+				ref, err := syntax.ParseSpaceRef(raw)
 				if err != nil {
 					m.mu.Unlock()
 					return err
@@ -333,7 +338,7 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 				// the sink suppresses markers whose deletion already completed.
 				m.pendingSpaceDeletions[ref] = true
 			} else {
-				did, err := syntax.ParseDID(string(raw))
+				did, err := syntax.ParseDID(raw)
 				if err != nil {
 					m.mu.Unlock()
 					return err
@@ -348,11 +353,11 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 		return err
 	}
 	for _, row := range known {
-		raw, err := base64.RawURLEncoding.DecodeString(string(row.Key[len("source/knownSpace/"):]))
+		raw, err := decodeKeySuffix(row.Key, "source/knownSpace/")
 		if err != nil {
 			return err
 		}
-		ref, err := syntax.ParseSpaceRef(string(raw))
+		ref, err := syntax.ParseSpaceRef(raw)
 		if err != nil {
 			return err
 		}
@@ -409,7 +414,8 @@ func (m *Manager) Start(ctx context.Context, state *archive.State) error {
 			prefix = repoPrefix(ref, receipt.Repo)
 		}
 		indexPrefix := "source/receipts/" + encoded(ref.String()) + "/" + encoded(receipt.Repo.String()) + "/"
-		if !bytes.HasPrefix(row.Key, []byte(indexPrefix)) || len(row.Key) == len(indexPrefix) || !bytes.Equal(row.Value, []byte(prefix+"receipt/"+string(row.Key[len(indexPrefix):]))) {
+		suffix, ok := bytes.CutPrefix(row.Key, []byte(indexPrefix))
+		if !ok || len(suffix) == 0 || !bytes.Equal(row.Value, []byte(prefix+"receipt/"+string(suffix))) {
 			return errors.New("receipt lookup index does not match durable payload scope")
 		}
 		m.mu.Lock()
@@ -460,40 +466,36 @@ func (m *Manager) ensureWorker(ref syntax.SpaceRef) *worker {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &worker{manager: m, ref: ref, ctx: ctx, cancel: cancel, authorization: "pending"}
+	w := &worker{manager: m, ref: ref, ctx: ctx, cancel: cancel, authorization: authStatePending}
 	m.workers[ref] = w
 	m.setCompleteLocked(ref, false)
 	return w
 }
 
-func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
-	m.log.Info("bootstrap starting", "relay_only", m.opts.RelayOnly)
+func (m *Manager) runCoveragePhase(ctx context.Context, sink *archive.Sink, phase string) error {
+	m.log.Info(phase+" starting", "relay_only", m.opts.RelayOnly)
 	var err error
 	if m.opts.RelayOnly {
-		err = m.relayCoverage(ctx, sink, "bootstrap")
+		err = m.relayCoverage(ctx, sink, phase)
 	} else {
-		err = m.initialCoverage(ctx, sink, "bootstrap")
+		err = m.initialCoverage(ctx, sink, phase)
 	}
-	m.logPhaseResult("bootstrap", err)
+	m.logPhaseResult(phase, err)
 	return err
 }
 
+func (m *Manager) Bootstrap(ctx context.Context, sink *archive.Sink) error {
+	return m.runCoveragePhase(ctx, sink, phaseBootstrap)
+}
+
 func (m *Manager) CatchUp(ctx context.Context, sink *archive.Sink) error {
-	m.log.Info("catchup starting", "relay_only", m.opts.RelayOnly)
-	var err error
-	if m.opts.RelayOnly {
-		err = m.relayCoverage(ctx, sink, "catchup")
-	} else {
-		err = m.initialCoverage(ctx, sink, "catchup")
-	}
-	m.logPhaseResult("catchup", err)
-	return err
+	return m.runCoveragePhase(ctx, sink, phaseCatchup)
 }
 
 func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 	defer func() { m.logPhaseResult("steady run", retErr) }()
 	m.log.Info("steady state starting", "relay_only", m.opts.RelayOnly)
-	m.setPhase("steady")
+	m.setPhase(phaseSteady)
 	if m.opts.RelayOnly {
 		m.relayEnroll(sink)
 	}
@@ -538,9 +540,9 @@ func (m *Manager) Run(ctx context.Context, sink *archive.Sink) (retErr error) {
 			return err
 		}
 		m.mu.Lock()
-		next := "steady"
+		next := phaseSteady
 		if err != nil || len(m.errors) > 0 || m.accountError != "" {
-			next = "degraded"
+			next = phaseDegraded
 			if err != nil {
 				m.globalError = err.Error()
 			}
@@ -576,19 +578,7 @@ func (m *Manager) awaitAccountFeed(ctx context.Context, phase string) error {
 		if !retryableSourceFailure(err) {
 			return err
 		}
-		m.mu.Lock()
-		changed := m.globalError != err.Error()
-		target := phase + "-incomplete"
-		previous := m.setPhaseLocked(target)
-		m.globalError = err.Error()
-		m.mu.Unlock()
-		m.logPhaseChange(previous, target)
-		if changed {
-			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
-		} else {
-			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
-		}
-		if err := m.retryDelay(ctx); err != nil {
+		if err := m.retryIncompletePhase(ctx, phase, err); err != nil {
 			return err
 		}
 	}
@@ -666,10 +656,9 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 	m.mu.Unlock()
 	m.signalHints()
 	stopDrain := make(chan struct{})
-	drainDone := make(chan struct{})
+	var drainWG sync.WaitGroup
 	drainFailure := make(chan error, 1)
-	go func() {
-		defer close(drainDone)
+	drainWG.Go(func() {
 		timer := time.NewTicker(time.Second)
 		defer timer.Stop()
 		for {
@@ -694,10 +683,10 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 			case <-m.wake:
 			}
 		}
-	}()
+	})
 	// Stop between drains. Canceling an active canonical Apply/Purge during a
 	// successful phase handoff can leave the archive's serving fence closed.
-	defer func() { close(stopDrain); <-drainDone }()
+	defer func() { close(stopDrain); drainWG.Wait() }()
 	for {
 		m.setPhase(phase)
 		err := m.waitAccountReady(ctx)
@@ -726,24 +715,27 @@ func (m *Manager) initialCoverage(ctx context.Context, sink *archive.Sink, phase
 		if !retryableSourceFailure(err) {
 			return err
 		}
-		m.mu.Lock()
-		changed := m.globalError != err.Error()
-		target := phase + "-incomplete"
-		previous := m.setPhaseLocked(target)
-		m.globalError = err.Error()
-		m.mu.Unlock()
-		m.logPhaseChange(previous, target)
-		if changed {
-			m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
-		} else {
-			m.log.Debug("phase coverage retry", "phase", phase, "err", err)
-		}
-		if err := m.retryDelay(ctx); err != nil {
+		if err := m.retryIncompletePhase(ctx, phase, err); err != nil {
 			return err
 		}
 	}
 }
 
+func (m *Manager) retryIncompletePhase(ctx context.Context, phase string, err error) error {
+	m.mu.Lock()
+	changed := m.globalError != err.Error()
+	target := phase + "-incomplete"
+	previous := m.setPhaseLocked(target)
+	m.globalError = err.Error()
+	m.mu.Unlock()
+	m.logPhaseChange(previous, target)
+	if changed {
+		m.log.Warn("phase coverage incomplete; retrying", "phase", phase, "err", err)
+	} else {
+		m.log.Debug("phase coverage retry", "phase", phase, "err", err)
+	}
+	return m.retryDelay(ctx)
+}
 func (m *Manager) retryDelay(ctx context.Context) error {
 	timer := time.NewTimer(min(5*time.Second, m.opts.ReconcileInterval))
 	defer timer.Stop()
@@ -759,17 +751,7 @@ func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 	for {
 		start := time.Now()
 		cat, err := fetchCatalogue(ctx, m.opts.App)
-		if m.metrics != nil {
-			result := "ok"
-			if err != nil {
-				result = "error"
-			}
-			m.metrics.CatalogueRefreshTotal.WithLabelValues(result).Inc()
-			m.metrics.CatalogueRefreshDuration.Observe(time.Since(start).Seconds())
-			if err == nil {
-				m.metrics.CatalogueLastRefreshTimestamp.SetToCurrentTime()
-			}
-		}
+		m.metrics.observeCatalogueRefresh(start, err)
 		if err == nil {
 			m.mu.Lock()
 			m.globalError = ""
@@ -781,10 +763,10 @@ func (m *Manager) initialCatalogue(ctx context.Context) (catalogue, error) {
 		}
 		m.mu.Lock()
 		changed := m.globalError != err.Error()
-		previous := m.setPhaseLocked("discovery-incomplete")
+		previous := m.setPhaseLocked(phaseDiscoveryIncomplete)
 		m.globalError = err.Error()
 		m.mu.Unlock()
-		m.logPhaseChange(previous, "discovery-incomplete")
+		m.logPhaseChange(previous, phaseDiscoveryIncomplete)
 		if changed {
 			m.log.Warn("catalogue discovery failed; retrying", "err", err)
 		} else {
@@ -810,7 +792,7 @@ func (m *Manager) selectSpace(ctx context.Context, sink *archive.Sink, ref synta
 	if !m.allowed(ref, "", w) {
 		return nil
 	}
-	_, err = sink.Apply(ctx, events(), []archive.Mutation{{Key: []byte(spacePrefix(ref) + "discovery"), Value: []byte(ref.String())}, {Key: key, Value: []byte(ref.String())}, {Key: []byte("source/knownSpace/" + encoded(ref.String())), Value: []byte("1")}})
+	_, err = sink.Apply(ctx, noEvents, []archive.Mutation{{Key: []byte(spacePrefix(ref) + "discovery"), Value: []byte(ref.String())}, {Key: key, Value: []byte(ref.String())}, {Key: []byte("source/knownSpace/" + encoded(ref.String())), Value: []byte("1")}})
 	if errors.Is(err, archive.ErrDeletedScope) {
 		return nil
 	}
@@ -895,9 +877,9 @@ func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr err
 // withdrawUnlisted retires every previously selected space (old catalogue or
 // durably discovered) that cat no longer lists. Caller holds m.work.
 func (m *Manager) withdrawUnlisted(ctx context.Context, sink *archive.Sink, old, cat catalogue) error {
-	selected := make(map[syntax.SpaceRef]struct{})
-	for ref := range old.spaces {
-		selected[ref] = struct{}{}
+	selected := maps.Clone(old.spaces)
+	if selected == nil {
+		selected = make(map[syntax.SpaceRef]struct{})
 	}
 	discovered, err := m.state.Scan([]byte("source/catalogue/"))
 	if err != nil {
@@ -951,6 +933,12 @@ func (m *Manager) Close() error {
 			m.closeErr = errors.Join(m.closeErr, client.Close())
 		}
 		m.wg.Wait()
+		m.mu.Lock()
+		httpClient := m.httpClient
+		m.mu.Unlock()
+		if httpClient != nil {
+			httpClient.CloseIdleConnections()
+		}
 		if started {
 			m.log.Info("source stopped")
 		}
@@ -964,7 +952,12 @@ func (m *Manager) allowed(ref syntax.SpaceRef, did syntax.DID, w *worker) bool {
 	return !m.deletedSpaces[ref] && !m.deletedAccounts[did] && m.workers[ref] == w && w.ctx.Err() == nil
 }
 
-func events(rows ...segment.Event) func(func(segment.Event, error) bool) {
+var noEvents iter.Seq2[segment.Event, error] = func(func(segment.Event, error) bool) {}
+
+func events(rows ...segment.Event) iter.Seq2[segment.Event, error] {
+	if len(rows) == 0 {
+		return noEvents
+	}
 	return func(yield func(segment.Event, error) bool) {
 		for _, row := range rows {
 			if !yield(row, nil) {
@@ -1057,11 +1050,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 	connected := m.accountClient != nil && m.accountClient.Stats().LiveConnected
 	refs := m.statusSpaces
 	if refs == nil {
-		refs = make([]syntax.SpaceRef, 0, len(m.catalogue.spaces))
-		for ref := range m.catalogue.spaces {
-			refs = append(refs, ref)
-		}
-		sort.Slice(refs, func(i, j int) bool { return refs[i] < refs[j] })
+		refs = slices.Sorted(maps.Keys(m.catalogue.spaces))
 		m.statusSpaces = refs
 	}
 	if !m.statusCountsValid {
@@ -1074,7 +1063,10 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		m.statusCountsValid = true
 	}
 	completed := m.statusCompleted
-	start := sort.Search(len(refs), func(i int) bool { return refs[i].String() > after })
+	start, found := slices.BinarySearch(refs, syntax.SpaceRef(after))
+	if found {
+		start++
+	}
 	end := len(refs)
 	if limit > 0 {
 		end = min(end, start+limit)
@@ -1083,12 +1075,13 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		Phase: m.phase, Error: optionalString(m.globalError), KnownSpaces: int64(len(refs)), CompletedSpaces: completed,
 		ArchiveId: optionalString(m.archiveID),
 		Sources:   make([]jetstreamspacesapi.JetstreamSpacesGetStatus_Source, 0, end-start),
-		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: fmt.Sprint(m.accountReceived), AppliedCursor: fmt.Sprint(m.accountApplied), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
+		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: strconv.FormatUint(m.accountReceived, 10), AppliedCursor: strconv.FormatUint(m.accountApplied, 10), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
+	now := time.Now()
 	for _, ref := range refs[start:end] {
-		state := "idle"
+		state := authStateIdle
 		if m.deletedSpaces[ref] {
-			state = "spaceDeleted"
+			state = authStateSpaceDeleted
 		}
 		var expiry *string
 		if w := m.workers[ref]; w != nil {
@@ -1096,9 +1089,8 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 			if w.authorization != "" {
 				state = w.authorization
 			}
-			if w.registered.space != nil && time.Now().Before(w.registered.expiresAt) {
-				value := w.registered.expiresAt.UTC().Format(time.RFC3339Nano)
-				expiry = &value
+			if w.registered.space != nil && now.Before(w.registered.expiresAt) {
+				expiry = new(w.registered.expiresAt.UTC().Format(time.RFC3339Nano))
 			}
 			w.mu.Unlock()
 		}

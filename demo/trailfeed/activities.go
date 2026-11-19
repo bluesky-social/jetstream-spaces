@@ -41,6 +41,13 @@ type createActivityInput struct {
 	Record     json.RawMessage `json:"record"`
 }
 
+type deleteRecordInput struct {
+	Space      string `json:"space"`
+	Repo       string `json:"repo"`
+	Collection string `json:"collection"`
+	Rkey       string `json:"rkey"`
+}
+
 type routeView struct {
 	Format     string    `json:"-"`
 	Points     []latLng  `json:"points"`
@@ -83,12 +90,12 @@ func (a *App) uploadRouteBlob(ctx context.Context, api *atclient.APIClient, data
 		return blobRef{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	body, err := ioReadAllLimit(resp.Body, 1<<20)
+	if errors.Is(err, errBodyTooLarge) {
+		return blobRef{}, errors.New("blob response is too large")
+	}
 	if err != nil {
 		return blobRef{}, err
-	}
-	if len(body) > 1<<20 {
-		return blobRef{}, errors.New("blob response is too large")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return blobRef{}, &atclient.APIError{StatusCode: resp.StatusCode}
@@ -114,7 +121,8 @@ func (a *App) uploadRouteBlob(ctx context.Context, api *atclient.APIClient, data
 }
 
 func validTitle(title string) bool {
-	return utf8.ValidString(title) && strings.TrimSpace(title) != "" && utf8.RuneCountInString(strings.TrimSpace(title)) <= maxTitleRunes
+	trimmed := strings.TrimSpace(title)
+	return utf8.ValidString(title) && trimmed != "" && utf8.RuneCountInString(trimmed) <= maxTitleRunes
 }
 
 func validDescription(description string) bool {
@@ -133,8 +141,8 @@ func (a *App) createActivity(ctx context.Context, viewer *Viewer, api *atclient.
 		"route":               blob,
 		"routeFormat":         summary.Format,
 	}
-	if strings.TrimSpace(description) != "" {
-		record["description"] = strings.TrimSpace(description)
+	if trimmed := strings.TrimSpace(description); trimmed != "" {
+		record["description"] = trimmed
 	}
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -164,32 +172,29 @@ func (a *App) createActivity(ctx context.Context, viewer *Viewer, api *atclient.
 	return nil
 }
 
-func (a *App) visibleActivity(ctx context.Context, space, did, rkey string) (Activity, error) {
+func scanActivity(row *sql.Row) (Activity, error) {
 	var activity Activity
-	err := a.store.DB.QueryRowContext(ctx, `SELECT a.space,a.did,a.collection,a.rkey,a.title,a.sport,a.description,a.started_at,
+	err := row.Scan(&activity.Space, &activity.DID, &activity.Collection, &activity.Rkey, &activity.Title, &activity.Sport,
+		&activity.Description, &activity.StartedAt, &activity.DurationSeconds, &activity.DistanceMeters,
+		&activity.ElevationGainMeters, &activity.RouteFormat, &activity.RouteMIMEType, &activity.RouteSize,
+		&activity.RouteBlobCID, &activity.RouteRecordCID)
+	return activity, err
+}
+
+func (a *App) visibleActivity(ctx context.Context, space, did, rkey string) (Activity, error) {
+	return scanActivity(a.store.DB.QueryRowContext(ctx, `SELECT a.space,a.did,a.collection,a.rkey,a.title,a.sport,a.description,a.started_at,
 		a.duration_seconds,a.distance_meters,a.elevation_gain_meters,a.route_format,a.route_mime,a.route_size,
 		a.route_blob_cid,a.route_record_cid FROM activities a
 		JOIN author_state s ON s.did=a.did AND s.active=1 AND s.deleted=0
 		WHERE a.space=? AND a.did=? AND a.collection=? AND a.rkey=?`,
-		space, did, a.cfg.ActivityCollection, rkey).
-		Scan(&activity.Space, &activity.DID, &activity.Collection, &activity.Rkey, &activity.Title, &activity.Sport,
-			&activity.Description, &activity.StartedAt, &activity.DurationSeconds, &activity.DistanceMeters,
-			&activity.ElevationGainMeters, &activity.RouteFormat, &activity.RouteMIMEType, &activity.RouteSize,
-			&activity.RouteBlobCID, &activity.RouteRecordCID)
-	return activity, err
+		space, did, a.cfg.ActivityCollection, rkey))
 }
 
 func (a *App) localActivity(ctx context.Context, space, did, rkey string) (Activity, error) {
-	var activity Activity
-	err := a.store.DB.QueryRowContext(ctx, `SELECT space,did,collection,rkey,title,sport,description,started_at,
+	return scanActivity(a.store.DB.QueryRowContext(ctx, `SELECT space,did,collection,rkey,title,sport,description,started_at,
 		duration_seconds,distance_meters,elevation_gain_meters,route_format,route_mime,route_size,
 		route_blob_cid,route_record_cid FROM activities WHERE space=? AND did=? AND collection=? AND rkey=?`,
-		space, did, a.cfg.ActivityCollection, rkey).
-		Scan(&activity.Space, &activity.DID, &activity.Collection, &activity.Rkey, &activity.Title, &activity.Sport,
-			&activity.Description, &activity.StartedAt, &activity.DurationSeconds, &activity.DistanceMeters,
-			&activity.ElevationGainMeters, &activity.RouteFormat, &activity.RouteMIMEType, &activity.RouteSize,
-			&activity.RouteBlobCID, &activity.RouteRecordCID)
-	return activity, err
+		space, did, a.cfg.ActivityCollection, rkey))
 }
 
 func routeBounds(points []latLng) [2]latLng {
@@ -201,18 +206,10 @@ func routeBounds(points []latLng) [2]latLng {
 		{Lat: points[0].Lat, Lng: points[0].Lng},
 	}
 	for _, point := range points[1:] {
-		if point.Lat < bounds[0].Lat {
-			bounds[0].Lat = point.Lat
-		}
-		if point.Lng < bounds[0].Lng {
-			bounds[0].Lng = point.Lng
-		}
-		if point.Lat > bounds[1].Lat {
-			bounds[1].Lat = point.Lat
-		}
-		if point.Lng > bounds[1].Lng {
-			bounds[1].Lng = point.Lng
-		}
+		bounds[0].Lat = min(bounds[0].Lat, point.Lat)
+		bounds[0].Lng = min(bounds[0].Lng, point.Lng)
+		bounds[1].Lat = max(bounds[1].Lat, point.Lat)
+		bounds[1].Lng = max(bounds[1].Lng, point.Lng)
 	}
 	return bounds
 }
@@ -260,7 +257,7 @@ func (a *App) saveCachedRoute(ctx context.Context, blobCID string, view routeVie
 		max_lat=excluded.max_lat,max_lng=excluded.max_lng,cached_at=excluded.cached_at`,
 		blobCID, view.Format, string(pointsJSON), view.PointCount,
 		view.Bounds[0].Lat, view.Bounds[0].Lng, view.Bounds[1].Lat, view.Bounds[1].Lng,
-		time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")); err != nil {
+		time.Now().UTC().Format(sortableRFC3339Nano)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM route_geometry WHERE blob_cid NOT IN
@@ -278,7 +275,7 @@ func (a *App) readRouteBlob(ctx context.Context, activity Activity) (routeView, 
 		activity.RouteMIMEType != routeMIME(activity.RouteFormat) {
 		return routeView{}, errors.New("invalid route reference")
 	}
-	if activity.Space != "at://"+activity.DID+"/space/"+a.cfg.SpaceType+"/self" || activity.Collection != a.cfg.ActivityCollection {
+	if activity.Space != a.ownSpaceRef(activity.DID).String() || activity.Collection != a.cfg.ActivityCollection {
 		return routeView{}, errors.New("invalid activity address")
 	}
 	ref, err := syntax.ParseSpaceRef(activity.Space)
@@ -390,7 +387,7 @@ func (a *App) showRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "The route address is not valid.", http.StatusBadRequest)
 		return
 	}
-	expectedRef := "at://" + did.String() + "/space/" + a.cfg.SpaceType + "/self"
+	expectedRef := a.ownSpaceRef(did.String()).String()
 	if spaceRef.String() != expectedRef {
 		writeJSONError(w, "The route address is not valid.", http.StatusBadRequest)
 		return
@@ -465,19 +462,22 @@ func (a *App) showRoute(w http.ResponseWriter, r *http.Request) {
 	writeRoute(w, view)
 }
 
-func writeRoute(w http.ResponseWriter, view routeView) {
+func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_ = json.NewEncoder(w).Encode(view)
+	if status != 0 {
+		w.WriteHeader(status)
+	}
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeRoute(w http.ResponseWriter, view routeView) {
+	writeJSON(w, http.StatusOK, view)
 }
 
 func writeJSONError(w http.ResponseWriter, message string, status int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 // deleteActivity removes an activity through the owner's PDS. The local view
@@ -486,10 +486,7 @@ func (a *App) deleteActivity(ctx context.Context, viewer *Viewer, api *atclient.
 	if _, err := syntax.ParseRecordKey(rkey); err != nil {
 		return err
 	}
-	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, struct {
-		Space      string `json:"space"`
-		Repo       string `json:"repo"`
-		Collection string `json:"collection"`
-		Rkey       string `json:"rkey"`
-	}{space.Space, viewer.DID, a.cfg.ActivityCollection, rkey}, nil)
+	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, deleteRecordInput{
+		Space: space.Space, Repo: viewer.DID, Collection: a.cfg.ActivityCollection, Rkey: rkey,
+	}, nil)
 }

@@ -36,12 +36,10 @@ type consentContext struct {
 	cookieHash, csrf           string
 }
 
-func randomAuthToken() (string, error) {
+func randomAuthToken() string {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+	_, _ = rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 func authTokenHash(token string) string {
@@ -67,6 +65,17 @@ func canonicalScopes(scopes []string) []string {
 
 func withGrant(ctx context.Context, grant Grant) context.Context {
 	return context.WithValue(ctx, authGrantKey, grant)
+}
+
+func requireSingleRow(result sql.Result, missing error) error {
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return missing
+	}
+	return nil
 }
 
 func initAuthStore(ctx context.Context, s *Store) error {
@@ -118,17 +127,13 @@ func (s *Store) GrantCurrent(ctx context.Context, g Grant) (bool, error) {
 }
 
 func (s *Store) GetSession(ctx context.Context, did syntax.DID, sessionID string) (*oauth.ClientSessionData, error) {
-	var data []byte
-	query := `SELECT data FROM oauth_grants WHERE did=? AND session_id=?`
-	args := []any{did.String(), sessionID}
-	if g, ok := ctx.Value(authGrantKey).(Grant); ok {
-		if g.DID != did.String() || g.SessionID != sessionID {
-			return nil, ErrNoGrant
-		}
-		query += ` AND grant_id=? AND version=?`
-		args = append(args, g.GrantID, g.Version)
+	g, ok := ctx.Value(authGrantKey).(Grant)
+	if !ok || g.DID != did.String() || g.SessionID != sessionID {
+		return nil, ErrNoGrant
 	}
-	err := s.DB.QueryRowContext(ctx, query, args...).Scan(&data)
+	var data []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT data FROM oauth_grants WHERE did=? AND session_id=? AND grant_id=? AND version=?`,
+		did.String(), sessionID, g.GrantID, g.Version).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoGrant
 	}
@@ -205,11 +210,8 @@ func (s *Store) SaveSession(ctx context.Context, sd oauth.ClientSessionData) err
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return err
-		}
-		return ErrNoGrant
+	if err := requireSingleRow(result, ErrNoGrant); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -219,10 +221,7 @@ func (s *Store) saveConsent(ctx context.Context, sd oauth.ClientSessionData, con
 		consent.cookieHash == "" || consent.csrf == "" {
 		return errors.New("OAuth consent does not match this sign-in request")
 	}
-	grantID, err := randomAuthToken()
-	if err != nil {
-		return err
-	}
+	grantID := randomAuthToken()
 	sd.Scopes = canonicalScopes(sd.Scopes)
 	data, err := json.Marshal(sd)
 	if err != nil {
@@ -243,11 +242,8 @@ func (s *Store) saveConsent(ctx context.Context, sd oauth.ClientSessionData, con
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return err
-		}
-		return errors.New("sign-in request expired or was already used")
+	if err := requireSingleRow(result, errors.New("sign-in request expired or was already used")); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO oauth_grants(did,session_id,grant_id,version,scopes,data) VALUES(?,?,?,1,?,?)
 ON CONFLICT(did) DO UPDATE SET session_id=excluded.session_id,grant_id=excluded.grant_id,version=1,scopes=excluded.scopes,data=excluded.data`,
@@ -285,11 +281,8 @@ func (s *Store) DeleteSession(ctx context.Context, did syntax.DID, sessionID str
 		return err
 	}
 	if bound {
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			if err != nil {
-				return err
-			}
-			return ErrNoGrant
+		if err := requireSingleRow(result, ErrNoGrant); err != nil {
+			return err
 		}
 	}
 	// SDK logout also calls this after local-first browser logout. Deleting an
@@ -355,13 +348,7 @@ func (s *Store) claimAuthRequest(ctx context.Context, state, browserHash string)
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return err
-		}
-		return errors.New("sign-in request was already used")
-	}
-	return nil
+	return requireSingleRow(result, errors.New("sign-in request was already used"))
 }
 
 func (s *Store) GetAuthRequestInfo(ctx context.Context, state string) (*oauth.AuthRequestData, error) {
@@ -407,11 +394,8 @@ func (s *Store) endBrowserSession(ctx context.Context, viewer *Viewer) error {
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return err
-		}
-		return ErrNotSignedIn
+	if err := requireSingleRow(result, ErrNotSignedIn); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_browsers WHERE did=? AND session_id=?`, viewer.DID, viewer.SessionID); err != nil {
 		return err

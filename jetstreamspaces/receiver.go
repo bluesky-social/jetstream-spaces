@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -52,10 +54,9 @@ type repoNotification struct {
 
 // Routes returns app control and private status beside the archive stream and replay.
 func (m *Manager) Routes() []archive.Route {
-	routes := make([]archive.Route, 1, 2)
-	routes[0] = archive.Route{Pattern: "/xrpc/network.bsky.jetstream.spaces.getStatus", Handler: http.HandlerFunc(m.getStatus)}
-	for i := range routes {
-		routes[i].Handler = m.instrument(routes[i].Pattern, routes[i].Handler)
+	const statusPattern = "/xrpc/network.bsky.jetstream.spaces.getStatus"
+	routes := []archive.Route{
+		{Pattern: statusPattern, Handler: m.instrument(statusPattern, http.HandlerFunc(m.getStatus))},
 	}
 	if m.broker != nil {
 		routes = append(routes, archive.Route{Pattern: protocol.Path, Handler: m.broker})
@@ -88,11 +89,11 @@ func (m *Manager) notificationAuth(w http.ResponseWriter, r *http.Request, ref s
 	known := selected || m.knownSpaces[ref] || m.deletedSpaces[ref]
 	m.mu.Unlock()
 	if !known {
-		receiverError(w, 400, "SpaceNotFound", "Unknown space")
+		receiverError(w, http.StatusBadRequest, "SpaceNotFound", "Unknown space")
 		return false
 	}
 	if token == "" || !hmac.Equal([]byte(token), []byte(m.notificationToken(ref))) {
-		receiverError(w, 401, "AuthenticationRequired", "Invalid notification token")
+		receiverError(w, http.StatusUnauthorized, "AuthenticationRequired", "Invalid notification token")
 		return false
 	}
 	return true
@@ -108,17 +109,17 @@ func (m *Manager) confirmRegistration(w http.ResponseWriter, r *http.Request) {
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil || input.Challenge == "" {
-		receiverError(w, 400, "InvalidRequest", "Invalid space or challenge")
+		receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid space or challenge")
 		return
 	}
 	if !m.knows(ref) {
-		receiverError(w, 400, "SpaceNotFound", "Unknown space")
+		receiverError(w, http.StatusBadRequest, "SpaceNotFound", "Unknown space")
 		return
 	}
 	if !m.notificationAuth(w, r, ref, input.Token) {
 		return
 	}
-	receiverJSON(w, 200, atproto.SpaceConfirmRegistration_Output{Challenge: input.Challenge})
+	receiverJSON(w, http.StatusOK, atproto.SpaceConfirmRegistration_Output{Challenge: input.Challenge})
 }
 
 func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +132,7 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid space reference")
+		receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid space reference")
 		return
 	}
 	if !m.notificationAuth(w, r, ref, input.Token) {
@@ -177,15 +178,15 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 		valid = false
 	}
 	if !valid {
-		receiverError(w, 400, "InvalidRequest", "Invalid space update")
+		receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid space update")
 		return
 	}
 	if !m.knows(ref) && !receipt.CheckDeletion {
-		receiverError(w, 400, "SpaceNotFound", "Space is no longer managed")
+		receiverError(w, http.StatusBadRequest, "SpaceNotFound", "Space is no longer managed")
 		return
 	}
 	if err := m.receipt(receipt); err != nil {
-		receiverError(w, 503, "Unavailable", "Cannot retain space update")
+		receiverError(w, http.StatusServiceUnavailable, "Unavailable", "Cannot retain space update")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -194,16 +195,16 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 // handleAppRequest accepts authenticated app requests on the local WebSocket.
 // A successful hint response means the hint is durable, not that sync finished.
 func (m *Manager) handleAppRequest(ctx context.Context, method string, raw json.RawMessage, respond func(any) error) error {
-	if method != "notifySpaceAvailable" {
-		return &protocol.Error{Code: "MethodNotFound"}
+	if method != protocol.MethodNotifySpaceAvailable {
+		return &protocol.Error{Code: protocol.CodeMethodNotFound}
 	}
 	var input protocol.NotifySpaceAvailableParams
 	if len(raw) > receiverBodyLimit || appwire.Decode(raw, &input) != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	ref, err := syntax.ParseSpaceRef(input.Space)
 	if err != nil {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	if err := m.acceptHint(ctx, ref); err != nil {
 		return err
@@ -218,48 +219,53 @@ func (m *Manager) getStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		receiverError(w, 400, "InvalidRequest", "Invalid status query")
+		receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid status query")
 		return
 	}
 	limit, after := 100, ""
 	for key, values := range query {
 		if len(values) != 1 {
-			receiverError(w, 400, "InvalidRequest", "Duplicate status parameter")
+			receiverError(w, http.StatusBadRequest, "InvalidRequest", "Duplicate status parameter")
 			return
 		}
 		switch key {
 		case "limit":
 			limit, err = strconv.Atoi(values[0])
 			if err != nil || limit < 1 || limit > 1000 {
-				receiverError(w, 400, "InvalidRequest", "Status limit must be between 1 and 1000")
+				receiverError(w, http.StatusBadRequest, "InvalidRequest", "Status limit must be between 1 and 1000")
 				return
 			}
 		case "cursor":
 			raw, err := base64.RawURLEncoding.DecodeString(values[0])
 			if err != nil {
-				receiverError(w, 400, "InvalidRequest", "Invalid status cursor")
+				receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid status cursor")
 				return
 			}
 			if _, err := syntax.ParseSpaceRef(string(raw)); err != nil {
-				receiverError(w, 400, "InvalidRequest", "Invalid status cursor")
+				receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid status cursor")
 				return
 			}
 			after = string(raw)
 		default:
-			receiverError(w, 400, "InvalidRequest", "Unknown status parameter")
+			receiverError(w, http.StatusBadRequest, "InvalidRequest", "Unknown status parameter")
 			return
 		}
 	}
-	receiverJSON(w, 200, m.statusPage(after, limit))
+	receiverJSON(w, http.StatusOK, m.statusPage(after, limit))
+}
+
+type receiptBatcher struct {
+	receiptMu     sync.Mutex
+	receiptQueue  []*receiptRequest // guarded by receiptMu
+	receiptLeader bool              // guarded by receiptMu
+	drain         sync.Mutex
 }
 
 type receiptRequest struct {
 	receipt sourceReceipt
 	done    chan error
+	lead    chan struct{}
 }
-
-// errReceiptLead hands batch leadership to a waiting receipt caller.
-var errReceiptLead = errors.New("receipt batch leadership")
 
 // receipt durably admits one authenticated notification before it is
 // acknowledged. Concurrent callers share one synced journal commit: one caller
@@ -269,13 +275,15 @@ var errReceiptLead = errors.New("receipt batch leadership")
 func (m *Manager) receipt(receipt sourceReceipt) (retErr error) {
 	start := time.Now()
 	defer func() { m.metrics.observeReceiptDuration(start) }()
-	request := &receiptRequest{receipt: receipt, done: make(chan error, 1)}
+	request := &receiptRequest{receipt: receipt, done: make(chan error, 1), lead: make(chan struct{})}
 	m.receiptMu.Lock()
 	m.receiptQueue = append(m.receiptQueue, request)
 	if m.receiptLeader {
 		m.receiptMu.Unlock()
-		if err := <-request.done; err != errReceiptLead {
+		select {
+		case err := <-request.done:
 			return err
+		case <-request.lead:
 		}
 		m.receiptMu.Lock()
 	}
@@ -286,7 +294,7 @@ func (m *Manager) receipt(receipt sourceReceipt) (retErr error) {
 	m.admitReceipts(batch)
 	m.receiptMu.Lock()
 	if len(m.receiptQueue) > 0 {
-		m.receiptQueue[0].done <- errReceiptLead
+		close(m.receiptQueue[0].lead)
 	} else {
 		m.receiptLeader = false
 	}
@@ -384,9 +392,7 @@ func (m *Manager) admitReceiptsLocked(batch []*receiptRequest) {
 
 func receiptMutations(receipt sourceReceipt) ([]archive.Mutation, error) {
 	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
-	}
+	_, _ = rand.Read(nonce[:])
 	id := fmt.Sprintf("%020d-", time.Now().UnixNano()) + hex.EncodeToString(nonce[:])
 	prefix := spacePrefix(receipt.Space)
 	if receipt.Repo != "" {
@@ -419,11 +425,7 @@ func (m *Manager) acceptSpaceDeletion(space syntax.SpaceRef) {
 		worker.cancel()
 	}
 	delete(m.workers, space)
-	for id := range m.retryAt {
-		if id.space == space {
-			delete(m.retryAt, id)
-		}
-	}
+	maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.space == space })
 	m.mu.Unlock()
 	m.unschedule(space)
 }
@@ -466,10 +468,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 	// Recovery must finish it even when a legacy withdrawal erased the receipt.
 	// Snapshot only under mu; neither admission nor mu spans the streamed Apply.
 	m.mu.Lock()
-	deletions := make([]syntax.SpaceRef, 0, len(m.pendingSpaceDeletions))
-	for ref := range m.pendingSpaceDeletions {
-		deletions = append(deletions, ref)
-	}
+	deletions := slices.Collect(maps.Keys(m.pendingSpaceDeletions))
 	m.mu.Unlock()
 	for _, ref := range deletions {
 		if err := m.applySpaceDeletion(ctx, sink, ref, nil); err != nil {
@@ -555,7 +554,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 			}
 		}
 		if !selected {
-			if _, err := sink.Apply(ctx, events(), consume); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 				return err
 			}
 			continue
@@ -586,7 +585,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 			failures = append(failures, err)
 			continue
 		}
-		if _, err := sink.Apply(ctx, events(), consume); err != nil {
+		if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 			return err
 		}
 	}
@@ -601,7 +600,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 		currentWorker := m.workers[id.space]
 		m.mu.Unlock()
 		if deleted {
-			if _, err := sink.Apply(ctx, events(), consume); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, consume); err != nil {
 				return err
 			}
 			continue
@@ -651,7 +650,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 					} else if head != nil {
 						err = m.removeRepo(ctx, sink, id.space, id.author, "authorityInventoryWithdrawn", head.Rev, consume)
 					} else {
-						_, err = sink.Apply(ctx, events(), consume)
+						_, err = sink.Apply(ctx, noEvents, consume)
 					}
 				}
 			}
@@ -689,20 +688,20 @@ func receiverMethod(w http.ResponseWriter, r *http.Request, method string) bool 
 		return true
 	}
 	w.Header().Set("Allow", method)
-	receiverError(w, 405, "MethodNotAllowed", "Unsupported request method")
+	receiverError(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "Unsupported request method")
 	return false
 }
 func receiverNoQuery(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.RawQuery == "" {
 		return true
 	}
-	receiverError(w, 400, "InvalidRequest", "Query parameters are not supported")
+	receiverError(w, http.StatusBadRequest, "InvalidRequest", "Query parameters are not supported")
 	return false
 }
 func receiverDecode(w http.ResponseWriter, r *http.Request, input any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		receiverError(w, 415, "InvalidRequest", "Expected application/json")
+		receiverError(w, http.StatusUnsupportedMediaType, "InvalidRequest", "Expected application/json")
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, receiverBodyLimit)
@@ -711,8 +710,7 @@ func receiverDecode(w http.ResponseWriter, r *http.Request, input any) bool {
 	decoder.DisallowUnknownFields()
 	err = decoder.Decode(input)
 	if err == nil {
-		var extra any
-		if nextErr := decoder.Decode(&extra); nextErr != io.EOF {
+		if nextErr := decoder.Decode(new(any)); nextErr != io.EOF {
 			if nextErr == nil {
 				err = errors.New("multiple JSON values")
 			} else {
@@ -721,11 +719,10 @@ func receiverDecode(w http.ResponseWriter, r *http.Request, input any) bool {
 		}
 	}
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			receiverError(w, 413, "InvalidRequest", "Request body too large")
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			receiverError(w, http.StatusRequestEntityTooLarge, "InvalidRequest", "Request body too large")
 		} else {
-			receiverError(w, 400, "InvalidRequest", "Invalid JSON body")
+			receiverError(w, http.StatusBadRequest, "InvalidRequest", "Invalid JSON body")
 		}
 		return false
 	}

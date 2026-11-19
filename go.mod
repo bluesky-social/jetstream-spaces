@@ -12,7 +12,6 @@ require (
 	github.com/dunglas/httpsfv v1.1.2
 	github.com/earthboundkid/versioninfo/v2 v2.24.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/ipfs/go-cid v0.6.2
 	github.com/jcalabro/atmos v0.8.0
 	github.com/jcalabro/gloom v0.1.0
@@ -56,6 +55,7 @@ require (
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
+	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/hyphacoop/cbor/v2 v2.0.0-20251007204234-2a4fa83e606e // indirect
 	github.com/hyphacoop/go-dasl v0.8.0 // indirect
 	github.com/ipfs/go-block-format v0.2.0 // indirect

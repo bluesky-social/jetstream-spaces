@@ -21,14 +21,10 @@ const sessionCookieName = "__Host-demo-session"
 const oauthCookieName = "__Host-demo-oauth"
 
 func newOAuth(ctx context.Context, cfg Config, store *Store, dir identity.Directory) (*oauth.ClientApp, error) {
-	if _, err := syntax.ParseNSID(cfg.SpaceType); err != nil {
-		return nil, err
-	}
-	if _, err := syntax.ParseNSID(cfg.ActivityCollection); err != nil {
-		return nil, err
-	}
-	if _, err := syntax.ParseNSID(cfg.CheerCollection); err != nil {
-		return nil, err
+	for _, id := range []string{cfg.SpaceType, cfg.ActivityCollection, cfg.CheerCollection} {
+		if _, err := syntax.ParseNSID(id); err != nil {
+			return nil, err
+		}
 	}
 	config, err := configureOAuthClient(ctx, store, cfg)
 	if err != nil {
@@ -74,11 +70,9 @@ func (a *App) registerAuth(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, r *http.Request) {
 		metadata := a.oauth.Config.ClientMetadata()
 		if a.oauth.Config.IsConfidential() {
-			jwks := a.oauth.Config.PublicJWKS()
-			metadata.JWKS = &jwks
+			metadata.JWKS = new(a.oauth.Config.PublicJWKS())
 		}
-		name := "Trails"
-		metadata.ClientName = &name
+		metadata.ClientName = new("Trails")
 		metadata.ClientURI = &a.cfg.PublicURL
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(metadata)
@@ -137,11 +131,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		webError(w, "Your account provider did not answer. Try signing in again.", http.StatusBadGateway)
 		return
 	}
-	browser, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
+	browser := randomAuthToken()
 	ctx := context.WithValue(r.Context(), authBrowserKey, authTokenHash(browser))
 	if viewer != nil {
 		ctx = context.WithValue(ctx, authInitiatorKey, *viewer)
@@ -179,16 +169,8 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		webError(w, "This browser did not start this sign-in. Start sign-in again.", http.StatusBadRequest)
 		return
 	}
-	cookie, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
-	csrf, err := randomAuthToken()
-	if err != nil {
-		webError(w, "Sign-in failed. Try again.", http.StatusInternalServerError)
-		return
-	}
+	cookie := randomAuthToken()
+	csrf := randomAuthToken()
 	consent := consentContext{
 		state: state, browserHash: authTokenHash(browser), pdsURL: a.cfg.PDSURL,
 		cookieHash: authTokenHash(cookie), csrf: csrf,
@@ -215,8 +197,7 @@ func (a *App) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	a.setAuthCookie(w, oauthCookieName, "", 0)
 	data, err := a.oauth.ProcessCallback(ctx, params)
 	if err != nil {
-		var rejection *oauth.AuthRequestCallbackError
-		if errors.As(err, &rejection) && rejection.ErrorCode == "invalid_scope" {
+		if rejection, ok := errors.AsType[*oauth.AuthRequestCallbackError](err); ok && rejection.ErrorCode == "invalid_scope" {
 			webError(w, "Your account provider rejected the permissions this app needs. Try again.", http.StatusBadRequest)
 			return
 		}

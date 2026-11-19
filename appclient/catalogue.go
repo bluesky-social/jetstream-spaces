@@ -120,26 +120,15 @@ func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMess
 		Limit  *int    `json:"limit,omitempty"`
 		Cursor *string `json:"cursor,omitempty"`
 	}
-	invalid := &protocol.Error{Code: protocol.CodeInvalidRequest}
-	internal := &protocol.Error{Code: protocol.CodeInternalServerError}
 	if appwire.Decode(raw, &input) != nil {
-		return invalid
-	}
-	// Explicit null is not an integer or string.
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if _, ok := fields["limit"]; ok && input.Limit == nil {
-		return invalid
-	}
-	if _, ok := fields["cursor"]; ok && input.Cursor == nil {
-		return invalid
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	limit := 100
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
 	if limit < 1 || limit > 1000 {
-		return invalid
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	select {
 	case c.gate <- struct{}{}:
@@ -165,29 +154,28 @@ func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMess
 		}
 	} else {
 		if len(*input.Cursor) > 8192 {
-			return invalid
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
 		}
 		var cursor catalogueCursor
 		decoded, err := base64.RawURLEncoding.DecodeString(*input.Cursor)
 		if err != nil || appwire.Decode(decoded, &cursor) != nil || cursor.Snapshot == "" || cursor.After == "" {
-			return invalid
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
 		}
 		snapshot, start, generation = c.resume(cursor)
 		if snapshot == nil {
-			return invalid
+			return &protocol.Error{Code: protocol.CodeInvalidRequest}
 		}
 	}
 	end := min(start+limit, len(snapshot.spaces))
 	out := protocol.ListManagedSpacesResult{Spaces: snapshot.spaces[start:end], Revision: snapshot.revision}
 	if end < len(snapshot.spaces) {
 		encoded, _ := json.Marshal(catalogueCursor{Snapshot: snapshot.id, Revision: snapshot.revision, After: snapshot.spaces[end-1]})
-		cursor := base64.RawURLEncoding.EncodeToString(encoded)
-		out.Cursor = &cursor
+		out.Cursor = new(base64.RawURLEncoding.EncodeToString(encoded))
 	}
 	body, err := json.Marshal(out)
 	if err != nil || len(body) > catalogueResponseLimit {
 		c.clear()
-		return internal
+		return &protocol.Error{Code: protocol.CodeInternalServerError}
 	}
 	if ctx.Err() != nil {
 		c.clear()
@@ -213,15 +201,14 @@ func (c *cataloguePages) listManagedSpaces(ctx context.Context, raw json.RawMess
 }
 
 func (c *cataloguePages) loadSnapshot(ctx context.Context) (*catalogueSnapshot, error) {
-	internal := &protocol.Error{Code: protocol.CodeInternalServerError}
 	managed, err := c.list(ctx)
 	if err != nil {
-		return nil, internal
+		return nil, &protocol.Error{Code: protocol.CodeInternalServerError}
 	}
 	all := make([]string, len(managed))
 	for i, ref := range managed {
 		if _, err := syntax.ParseSpaceRef(ref.String()); err != nil {
-			return nil, internal
+			return nil, &protocol.Error{Code: protocol.CodeInternalServerError}
 		}
 		all[i] = ref.String()
 	}
@@ -229,7 +216,7 @@ func (c *cataloguePages) loadSnapshot(ctx context.Context) (*catalogueSnapshot, 
 	hash := sha256.New()
 	for i, ref := range all {
 		if i > 0 && all[i-1] == ref {
-			return nil, internal
+			return nil, &protocol.Error{Code: protocol.CodeInternalServerError}
 		}
 		_, _ = hash.Write([]byte{0})
 		_, _ = hash.Write([]byte(ref))

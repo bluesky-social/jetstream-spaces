@@ -45,8 +45,7 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 	}
 	var result atproto.SpaceCreateRecord_Output
 	if err := nativeRPC(ctx, api, "com.atproto.space.createRecord", nil, input, &result); err != nil {
-		var apiErr *atclient.APIError
-		if errors.As(err, &apiErr) && apiErr.Name == "RecordAlreadyExists" {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.Name == "RecordAlreadyExists" {
 			return nil
 		}
 		return err
@@ -60,12 +59,9 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 }
 
 func (a *App) deleteCheer(ctx context.Context, api *atclient.APIClient, viewer *Viewer, own ManagedSpace, subject string) error {
-	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, struct {
-		Space      string `json:"space"`
-		Repo       string `json:"repo"`
-		Collection string `json:"collection"`
-		Rkey       string `json:"rkey"`
-	}{own.Space, viewer.DID, a.cfg.CheerCollection, cheerRKey(subject)}, nil)
+	return nativeRPC(ctx, api, "com.atproto.space.deleteRecord", nil, deleteRecordInput{
+		Space: own.Space, Repo: viewer.DID, Collection: a.cfg.CheerCollection, Rkey: cheerRKey(subject),
+	}, nil)
 }
 
 // cheerActivityForm toggles the viewer's cheer on one activity. The cheer is a
@@ -136,26 +132,22 @@ func (a *App) cheerActivityForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subject := syntax.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
-	switch action {
-	case "add":
-		if err := a.createCheer(r.Context(), api, viewer, own, subject); err != nil {
-			message := "We could not save your cheer. Reload and try again."
-			if detail := spaceCreateDetail(err); detail != "" {
-				message += " " + detail
-			}
-			webError(w, message, http.StatusBadGateway)
-			return
-		}
-		http.Redirect(w, r, "/?notice=cheered", http.StatusSeeOther)
-	case "remove":
-		if err := a.deleteCheer(r.Context(), api, viewer, own, subject); err != nil {
-			message := "We could not remove your cheer. Reload and try again."
-			if detail := spaceCreateDetail(err); detail != "" {
-				message += " " + detail
-			}
-			webError(w, message, http.StatusBadGateway)
-			return
-		}
-		http.Redirect(w, r, "/?notice=uncheered", http.StatusSeeOther)
+	var opErr error
+	var verb, notice string
+	if action == "add" {
+		opErr = a.createCheer(r.Context(), api, viewer, own, subject)
+		verb, notice = "save", "cheered"
+	} else {
+		opErr = a.deleteCheer(r.Context(), api, viewer, own, subject)
+		verb, notice = "remove", "uncheered"
 	}
+	if opErr != nil {
+		message := "We could not " + verb + " your cheer. Reload and try again."
+		if detail := spaceCreateDetail(opErr); detail != "" {
+			message += " " + detail
+		}
+		webError(w, message, http.StatusBadGateway)
+		return
+	}
+	http.Redirect(w, r, "/?notice="+notice, http.StatusSeeOther)
 }

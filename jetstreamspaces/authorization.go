@@ -43,44 +43,66 @@ var ErrInvalidProviderResponse = errors.New("jetstreamspaces: invalid provider r
 
 const authorizationResponseLimit = 64 << 10
 
+const (
+	authStateIdle                    = "idle"
+	authStatePending                 = "pending"
+	authStateRenewing                = "renewing"
+	authStateAuthorized              = "authorized"
+	authStateProviderUnavailable     = "providerUnavailable"
+	authStateProviderInvalidResponse = "providerInvalidResponse"
+	authStateNoEligibleGrant         = "noEligibleGrant"
+	authStateInsufficientScope       = "insufficientScope"
+	authStateSpaceNotManaged         = "spaceNotManaged"
+	authStateAuthorityUnavailable    = "authorityUnavailable"
+	authStateAuthorityRefused        = "authorityRefused"
+	authStateCredentialInvalid       = "credentialInvalid"
+	authStateCredentialRejected      = "credentialRejected"
+	authStateUserNotAuthorized       = "userNotAuthorized"
+	authStateAppNotAuthorized        = "appNotAuthorized"
+	authStateNotAuthorized           = "notAuthorized"
+	authStateDelegationInvalid       = "delegationInvalid"
+	authStateAttestationInvalid      = "attestationInvalid"
+	authStateSpaceNotFound           = "spaceNotFound"
+	authStateSpaceDeleted            = "spaceDeleted"
+)
+
 // NewAuthorizationSource requests fresh proofs over the connected app channel.
 // The worker checks the proof values before every credential exchange.
 func NewAuthorizationSource(app appCaller) AuthorizationSource {
 	return func(ctx context.Context, req AuthorizationRequest) (*Authorization, error) {
 		if len(req.ExcludeGrantIDs) > 8 {
-			return nil, &AuthorizationError{State: "providerInvalidResponse"}
+			return nil, &AuthorizationError{State: authStateProviderInvalidResponse}
 		}
 		for _, id := range req.ExcludeGrantIDs {
 			if !utf8.ValidString(id) || utf8.RuneCountInString(id) > 256 {
-				return nil, &AuthorizationError{State: "providerInvalidResponse"}
+				return nil, &AuthorizationError{State: authStateProviderInvalidResponse}
 			}
 		}
 		var body json.RawMessage
-		err := app.Call(ctx, "getAuthorization", protocol.GetAuthorizationParams{
+		err := app.Call(ctx, protocol.MethodGetAuthorization, protocol.GetAuthorizationParams{
 			Space: req.Space.String(), ExcludeGrantIDs: req.ExcludeGrantIDs,
 		}, &body)
 		if err != nil {
-			var failure *protocol.Error
-			if errors.As(err, &failure) {
-				state := "providerInvalidResponse"
+			if failure, ok := errors.AsType[*protocol.Error](err); ok {
+				state := authStateProviderInvalidResponse
 				switch failure.Code {
-				case "Unavailable", "InternalServerError":
-					state = "providerUnavailable"
-				case "NoEligibleGrant":
-					state = "noEligibleGrant"
-				case "InsufficientScope":
-					state = "insufficientScope"
-				case "SpaceNotManaged":
-					state = "spaceNotManaged"
+				case protocol.CodeUnavailable, protocol.CodeInternalServerError:
+					state = authStateProviderUnavailable
+				case protocol.CodeNoEligibleGrant:
+					state = authStateNoEligibleGrant
+				case protocol.CodeInsufficientScope:
+					state = authStateInsufficientScope
+				case protocol.CodeSpaceNotManaged:
+					state = authStateSpaceNotManaged
 				}
 				return nil, &AuthorizationError{State: state}
 			}
-			var malformed *json.UnmarshalTypeError
-			var syntaxError *json.SyntaxError
-			if errors.As(err, &malformed) || errors.As(err, &syntaxError) || errors.Is(err, ErrInvalidProviderResponse) {
+			_, isTypeErr := errors.AsType[*json.UnmarshalTypeError](err)
+			_, isSyntaxErr := errors.AsType[*json.SyntaxError](err)
+			if isTypeErr || isSyntaxErr || errors.Is(err, ErrInvalidProviderResponse) {
 				return nil, ErrInvalidProviderResponse
 			}
-			return nil, &AuthorizationError{State: "providerUnavailable", Err: ctx.Err()}
+			return nil, &AuthorizationError{State: authStateProviderUnavailable, Err: ctx.Err()}
 		}
 		var out protocol.GetAuthorizationResult
 		trimmed := bytes.TrimSpace(body)

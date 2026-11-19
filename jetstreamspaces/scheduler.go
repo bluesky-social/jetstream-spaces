@@ -1,11 +1,11 @@
 package jetstreamspaces
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"encoding/binary"
 	"errors"
-	"math/rand/v2"
 	"net/url"
 	"sync"
 	"time"
@@ -44,6 +44,15 @@ type maintenanceScheduler struct {
 	wake    chan struct{}
 }
 
+func (s *maintenanceScheduler) len() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.heap)
+}
+
 func (m *Manager) startScheduler() {
 	m.mu.Lock()
 	if m.scheduler != nil {
@@ -80,7 +89,7 @@ func (m *Manager) startScheduler() {
 						w.registered.renewAt = time.Time{}
 						w.rejectedReplacement = false
 						if w.maintenanceError == nil {
-							w.authorization = "idle"
+							w.authorization = authStateIdle
 						}
 					}
 					renew, retry, expiry := w.registered.renewAt, w.retry, w.registered.expiresAt
@@ -91,15 +100,7 @@ func (m *Manager) startScheduler() {
 					}
 					if now.Before(renew) && retry.IsZero() {
 						m.schedule(ref, minTime(renew, expiry))
-						if err := m.recoverSpace(w.ctx, w); err != nil {
-							m.backgroundFailure(ref, err)
-							if retryableSourceFailure(err) && !authorizationStop(err) {
-								m.schedule(ref, time.Now().Add(5*time.Second))
-							}
-						}
-						continue
-					}
-					if err := w.maintain(); err != nil && w.ctx.Err() == nil {
+					} else if err := w.maintain(); err != nil && w.ctx.Err() == nil {
 						if !retryableSourceFailure(err) {
 							m.backgroundFailure(ref, err)
 							continue
@@ -107,7 +108,7 @@ func (m *Manager) startScheduler() {
 						m.log.Debug("space maintenance failed", "space", ref.String(), "err", err)
 						if !authorizationStop(err) {
 							m.sourceError(ref, err)
-							m.schedule(ref, time.Now().Add(time.Duration(float64(5*time.Second)*(0.8+rand.Float64()*0.4))))
+							m.schedule(ref, time.Now().Add(jitteredDuration(5*time.Second)))
 						}
 						continue
 					}
@@ -151,12 +152,7 @@ func (m *Manager) startScheduler() {
 			case <-m.ctx.Done():
 				return
 			case <-s.wake:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
+				timer.Stop()
 			case <-timer.C:
 			}
 		}
@@ -220,15 +216,19 @@ type operationGate struct {
 	hosts  map[string]*hostGate
 }
 
+func (g *operationGate) initLocked(maxSpaces int) {
+	if g.global == nil {
+		g.global = make(chan struct{}, max(1, maxSpaces))
+		g.hosts = make(map[string]*hostGate)
+	}
+}
+
 func (m *Manager) globalPermit(ctx context.Context) (func(), error) {
 	start := time.Now()
 	defer func() { m.metrics.observePermitWait("global", start) }()
 	g := &m.gate
 	g.mu.Lock()
-	if g.global == nil {
-		g.global = make(chan struct{}, max(1, m.opts.MaxConcurrentSpaces))
-		g.hosts = make(map[string]*hostGate)
-	}
+	g.initLocked(m.opts.MaxConcurrentSpaces)
 	global := g.global
 	g.mu.Unlock()
 	select {
@@ -248,10 +248,7 @@ func (m *Manager) permit(ctx context.Context, host string) (func(), error) {
 	key := parsed.Host
 	g := &m.gate
 	g.mu.Lock()
-	if g.global == nil {
-		g.global = make(chan struct{}, max(1, m.opts.MaxConcurrentSpaces))
-		g.hosts = make(map[string]*hostGate)
-	}
+	g.initLocked(m.opts.MaxConcurrentSpaces)
 	h := g.hosts[key]
 	if h == nil {
 		h = &hostGate{sem: make(chan struct{}, max(1, m.opts.MaxConcurrentPerHost))}
@@ -282,32 +279,30 @@ func (m *Manager) permit(ctx context.Context, host string) (func(), error) {
 	}
 	return func() { <-g.global; <-h.sem; drop() }, nil
 }
-func (m *Manager) authorityPermit(ctx context.Context, ref syntax.SpaceRef) (func(), error) {
+func (m *Manager) resolveHostPermit(ctx context.Context, errMsg string, resolve func(context.Context) (string, error)) (func(), error) {
 	resolved, err := m.globalPermit(ctx)
 	if err != nil {
 		return nil, err
 	}
-	host, err := m.opts.Client.ResolveSpaceHost(ctx, ref)
+	host, err := resolve(ctx)
 	resolved()
 	if err != nil {
-		return nil, sourceFailure(errors.New("cannot resolve current space authority"))
+		return nil, sourceFailure(errors.New(errMsg))
 	}
 	return m.permit(ctx, host)
+}
+func (m *Manager) authorityPermit(ctx context.Context, ref syntax.SpaceRef) (func(), error) {
+	return m.resolveHostPermit(ctx, "cannot resolve current space authority", func(ctx context.Context) (string, error) {
+		return m.opts.Client.ResolveSpaceHost(ctx, ref)
+	})
 }
 func (m *Manager) readPermit(ctx context.Context, ref syntax.SpaceRef, did syntax.DID) (func(), error) {
 	if did == "" {
 		return m.authorityPermit(ctx, ref)
 	}
-	resolved, err := m.globalPermit(ctx)
-	if err != nil {
-		return nil, err
-	}
-	host, err := m.opts.Client.ResolveRepoHost(ctx, did)
-	resolved()
-	if err != nil {
-		return nil, sourceFailure(errors.New("cannot resolve current repo host"))
-	}
-	return m.permit(ctx, host)
+	return m.resolveHostPermit(ctx, "cannot resolve current repo host", func(ctx context.Context) (string, error) {
+		return m.opts.Client.ResolveRepoHost(ctx, did)
+	})
 }
 
 type inventoryCheckpoint struct {
@@ -353,7 +348,7 @@ func (w *worker) saveInventory(ctx context.Context, sink *archive.Sink, full boo
 		checkpoint.Revision = revision
 	}
 	value := checkpoint.encode()
-	if exists && string(value) == string(raw) {
+	if exists && bytes.Equal(value, raw) {
 		return nil
 	}
 	w.manager.apply.Lock()
@@ -361,7 +356,7 @@ func (w *worker) saveInventory(ctx context.Context, sink *archive.Sink, full boo
 	if !w.manager.allowed(w.ref, "", w) {
 		return nil
 	}
-	_, err = sink.Apply(ctx, events(), []archive.Mutation{{Key: key, Value: value}})
+	_, err = sink.Apply(ctx, noEvents, []archive.Mutation{{Key: key, Value: value}})
 	if errors.Is(err, archive.ErrDeletedScope) {
 		return nil
 	}

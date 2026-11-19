@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
@@ -26,7 +25,7 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	context.AfterFunc(ctx, stop)
+	context.AfterFunc(ctx, stop) // Unregister signal handling after first interrupt so a second signal exits immediately.
 	if err := newApp().Run(ctx, os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "jetstream-spaces: %v\n", err)
 		os.Exit(1)
@@ -102,7 +101,8 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	const brokerFileError = "--broker-token-file (JETSTREAM_SPACES_BROKER_TOKEN_FILE) must name a file that contains the broker secret"
 	secret, err := os.ReadFile(cmd.String("broker-token-file"))
-	if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
+	brokerSecret := strings.TrimSpace(string(secret))
+	if err != nil || brokerSecret == "" {
 		return errors.New(brokerFileError)
 	}
 	client := jetstreamspaces.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
@@ -120,21 +120,19 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	registry := prometheus.NewRegistry()
 	dir := identitycache.NewDefaultDirectory(cmd.Int("did-cache-size"))
-	base := dir.Inner.(*identity.BaseDirectory)
 	// Keep the default resolver and cache, but apply the source network policy to
 	// DID, handle and PLC HTTP traffic too, including the explicit fixture opt-in.
-	base.HTTPClient = *client
-	base.PLCClient = client
+	dir.SetHTTPClient(client)
 	if configured := cmd.String("plc-url"); configured != "" {
 		plcURL, err := appwire.RootURL(configured)
 		if err != nil {
 			return fmt.Errorf("invalid --plc-url: %w", err)
 		}
-		base.PLCURL = plcURL.String()
+		dir.SetPLCURL(plcURL.String())
 	}
 	source, err := jetstreamspaces.New(jetstreamspaces.Options{
 		Directory:                dir,
-		BrokerSecret:             strings.TrimSpace(string(secret)),
+		BrokerSecret:             brokerSecret,
 		PublicOrigin:             cmd.String("public-origin"),
 		Client:                   spaces.NewClient(spaces.ClientOptions{Directory: dir, HTTPClient: client}),
 		DataDir:                  cmd.String("data-dir"),

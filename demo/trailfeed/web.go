@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -12,7 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -268,7 +269,7 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title, pageName string
 		Page: pageName, Title: title, Sync: syncView{Connected: status.Connected, Error: status.Error},
 		Rebuilding: rebuilding, MaxUploadBytes: maxRouteBytes,
 		Spaces: []spaceView{}, Activities: []activityView{}, Members: []memberView{},
-		Sports: []string{"run", "ride", "hike", "walk", "swim", "workout", "other"},
+		Sports: slices.Clone(supportedSports),
 	}
 	if viewer != nil {
 		page.Viewer = &viewerView{DID: viewer.DID, Handle: viewer.Handle, CSRF: viewer.CSRF}
@@ -277,9 +278,8 @@ func (a *App) newWebPage(r *http.Request, viewer *Viewer, title, pageName string
 			return page, err
 		}
 		if err == nil {
-			page.OwnSpace = &spaceView{Space: space.Space, Owner: space.Owner, Handle: space.Handle}
-		}
-		if page.OwnSpace == nil {
+			page.OwnSpace = new(spaceView(space))
+		} else {
 			page.SpaceDeleted, err = a.ownSpaceDeleted(r.Context(), viewer.DID)
 			if err != nil {
 				return page, err
@@ -428,14 +428,12 @@ func (a *App) showFeed(w http.ResponseWriter, r *http.Request) {
 		page.Spaces = append(page.Spaces, spaceView(space))
 		page.Activities = append(page.Activities, activities...)
 	}
-	sort.Slice(page.Activities, func(i, j int) bool {
-		if page.Activities[i].StartedAt != page.Activities[j].StartedAt {
-			return page.Activities[i].StartedAt > page.Activities[j].StartedAt
-		}
-		if page.Activities[i].Space != page.Activities[j].Space {
-			return page.Activities[i].Space < page.Activities[j].Space
-		}
-		return page.Activities[i].Rkey > page.Activities[j].Rkey
+	slices.SortFunc(page.Activities, func(a, b activityView) int {
+		return cmp.Or(
+			cmp.Compare(b.StartedAt, a.StartedAt),
+			cmp.Compare(a.Space, b.Space),
+			cmp.Compare(b.Rkey, a.Rkey),
+		)
 	})
 	if len(page.Activities) > 100 {
 		page.Activities = page.Activities[:100]
@@ -501,8 +499,7 @@ func (a *App) showAuthor(w http.ResponseWriter, r *http.Request) {
 		webError(w, "We could not load activities. Try again.", http.StatusServiceUnavailable)
 		return
 	}
-	author := spaceView(space)
-	page.Author = &author
+	page.Author = new(spaceView(space))
 	switch {
 	case space.Owner == viewer.DID:
 		page.Title = "Your activities"
@@ -607,7 +604,7 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 			webError(w, "We could not load your access list. Try again.", http.StatusServiceUnavailable)
 			return
 		}
-		sort.Slice(page.Members, func(i, j int) bool { return page.Members[i].DID < page.Members[j].DID })
+		slices.SortFunc(page.Members, func(a, b memberView) int { return cmp.Compare(a.DID, b.DID) })
 	}
 	if a.webGrantCurrent(w, r, viewer, grant) {
 		a.renderWeb(w, page)
@@ -648,8 +645,7 @@ func (a *App) createSpace(w http.ResponseWriter, r *http.Request) {
 // spaceCreateDetail gives the one actionable permission failure without
 // exposing response bodies, provider names, or credentials.
 func spaceCreateDetail(err error) string {
-	var apiError *atclient.APIError
-	if errors.As(err, &apiError) &&
+	if apiError, ok := errors.AsType[*atclient.APIError](err); ok &&
 		(apiError.StatusCode == http.StatusForbidden || apiError.Name == "ScopeMissingError" || apiError.Name == "InsufficientScope") {
 		return "Sign out and sign in again to grant the updated permissions."
 	}
@@ -661,11 +657,7 @@ func (a *App) createActivityForm(w http.ResponseWriter, r *http.Request) {
 	defer a.policyMu.Unlock()
 	webHeaders(w)
 	r.Body = http.MaxBytesReader(w, r.Body, maxRouteBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxRouteBytes); err != nil {
-		webError(w, "That upload could not be read. Try again.", http.StatusBadRequest)
-		return
-	}
-	if r.MultipartForm == nil {
+	if err := r.ParseMultipartForm(maxRouteBytes); err != nil || r.MultipartForm == nil {
 		webError(w, "That upload could not be read. Try again.", http.StatusBadRequest)
 		return
 	}
@@ -674,14 +666,12 @@ func (a *App) createActivityForm(w http.ResponseWriter, r *http.Request) {
 	for field, values := range r.MultipartForm.Value {
 		switch field {
 		case "csrf", "title", "sport", "description":
-			if len(values) != 1 {
-				webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
-				return
+			if len(values) == 1 {
+				continue
 			}
-		default:
-			webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
-			return
 		}
+		webError(w, "Something in the form was not valid. Reload and try again.", http.StatusBadRequest)
+		return
 	}
 	if len(r.MultipartForm.File) != 1 || len(r.MultipartForm.File["route"]) != 1 {
 		webError(w, "Choose exactly one GPX, TCX, or FIT file.", http.StatusBadRequest)
@@ -875,13 +865,15 @@ func (a *App) serveLexicon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+var errBodyTooLarge = errors.New("file is too large")
+
 func ioReadAllLimit(reader io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("file is too large")
+		return nil, errBodyTooLarge
 	}
 	return data, nil
 }

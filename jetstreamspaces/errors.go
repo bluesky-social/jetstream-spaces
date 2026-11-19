@@ -29,7 +29,7 @@ func localFailureOf(err error) error {
 	}
 	return &localFailure{err}
 }
-func isLocalFailure(err error) bool { var failure *localFailure; return errors.As(err, &failure) }
+func isLocalFailure(err error) bool { _, ok := errors.AsType[*localFailure](err); return ok }
 
 func retryableSourceFailure(err error) bool {
 	if err == nil {

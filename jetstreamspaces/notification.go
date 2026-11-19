@@ -55,9 +55,7 @@ func newNotificationConfig(origin string, allowLoopback bool) (notificationConfi
 		origin = "https://" + host
 	}
 	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return notificationConfig{}, err
-	}
+	_, _ = rand.Read(secret)
 	return notificationConfig{origin: origin, secret: secret}, nil
 }
 
@@ -75,9 +73,7 @@ func (m *Manager) restoreNotificationSecret(state *archive.State) error {
 		m.mu.Unlock()
 		if len(secret) != 32 {
 			secret = make([]byte, 32)
-			if _, err := rand.Read(secret); err != nil {
-				return err
-			}
+			_, _ = rand.Read(secret)
 		}
 		if err := state.Journal([]archive.Mutation{{Key: key, Value: secret}}); err != nil {
 			return err

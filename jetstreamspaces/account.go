@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -14,6 +16,16 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 )
+
+type accountStreamState struct {
+	accountStages       map[syntax.DID]int // guarded by admission
+	accountDrain        sync.Mutex
+	accountClient       *jetstream.Client
+	accountReplayCursor uint64
+	accountRecovery     accountRecoveryState
+	replayGapAt         string
+	accountErrorCause   error
+}
 
 type accountReceipt struct {
 	Cursor  uint64            `json:"cursor"`
@@ -113,7 +125,7 @@ func (m *Manager) consumeAccounts(ctx context.Context) {
 		m.mu.Lock()
 		resume := m.accountReplayCursor
 		m.mu.Unlock()
-		client, err := jetstream.Subscribe(m.opts.PublicJetstreamURL, jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithLiveCursor(resume), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(DefaultHTTPClient(m.opts.AllowLoopback)))
+		client, err := jetstream.Subscribe(m.opts.PublicJetstreamURL, jetstream.WithKinds([]jetstream.Kind{jetstream.KindAccount}), jetstream.WithLiveCursor(resume), jetstream.WithBatchSize(1), jetstream.WithHTTPClient(m.sourceHTTPClient()))
 		if err != nil {
 			m.accountFailure(err)
 			return
@@ -357,17 +369,23 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 		applied := m.accountApplied
 		m.mu.Unlock()
 		mutations := []archive.Mutation{{Key: row.Key, Delete: true}, {Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(max(applied, receipt.Cursor), 10))}}
-		isDeletion := !receipt.Account.Active && receipt.Account.Status == "deleted"
-		if receipt.Cursor <= applied || (deleted && !isDeletion) {
+		retireReceipt := func(reason string, cursor uint64) error {
 			if m.metrics != nil {
-				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("stale").Inc()
+				m.metrics.AccountReceiptsDroppedTotal.WithLabelValues(reason).Inc()
 			}
-			if _, err := sink.Apply(ctx, events(), mutations); err != nil {
+			if _, err := sink.Apply(ctx, noEvents, mutations); err != nil {
 				return err
 			}
 			m.mu.Lock()
-			m.accountApplied = max(applied, receipt.Cursor)
+			m.accountApplied = cursor
 			m.mu.Unlock()
+			return nil
+		}
+		isDeletion := !receipt.Account.Active && receipt.Account.Status == "deleted"
+		if receipt.Cursor <= applied || (deleted && !isDeletion) {
+			if err := retireReceipt("stale", max(applied, receipt.Cursor)); err != nil {
+				return err
+			}
 			continue
 		}
 		if isDeletion && !deleted {
@@ -379,15 +397,9 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			if !confirmed {
 				// An old-host deletion is superseded, not an archive-wide lifecycle fact.
 				// Retire its receipt without fabricating a replacement account event.
-				if m.metrics != nil {
-					m.metrics.AccountReceiptsDroppedTotal.WithLabelValues("superseded").Inc()
-				}
-				if _, err := sink.Apply(ctx, events(), mutations); err != nil {
+				if err := retireReceipt("superseded", receipt.Cursor); err != nil {
 					return err
 				}
-				m.mu.Lock()
-				m.accountApplied = receipt.Cursor
-				m.mu.Unlock()
 				continue
 			}
 		}
@@ -404,11 +416,7 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			}
 			m.mu.Lock()
 			m.deletedAccounts[did] = true
-			for id := range m.retryAt {
-				if id.author == did {
-					delete(m.retryAt, id)
-				}
-			}
+			maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.author == did })
 			m.mu.Unlock()
 			m.admission.Unlock()
 			mutations = append(mutations, flag, archive.Mutation{Key: []byte("source/account/status/" + encoded(did.String())), Delete: true})
@@ -448,7 +456,7 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 	m.mu.Unlock()
 	if received > applied {
 		m.apply.Lock()
-		_, err := sink.Apply(ctx, events(), []archive.Mutation{{Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(received, 10))}})
+		_, err := sink.Apply(ctx, noEvents, []archive.Mutation{{Key: []byte(accountAppliedKey), Value: []byte(strconv.FormatUint(received, 10))}})
 		m.apply.Unlock()
 		if err != nil {
 			return err

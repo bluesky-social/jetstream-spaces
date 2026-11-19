@@ -138,11 +138,6 @@ func Run(ctx context.Context, rootURL, secret string, handler Handler, onConnect
 			return ctx.Err()
 		case <-timer.C:
 		}
-		if delay < 5*time.Second {
-			delay *= 2
-			if delay > 5*time.Second {
-				delay = 5 * time.Second
-			}
-		}
+		delay = min(delay*2, 5*time.Second)
 	}
 }

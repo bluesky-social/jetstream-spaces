@@ -40,8 +40,8 @@ func retrySpaceHint(ctx context.Context, ref syntax.SpaceRef, notify func(contex
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		var failure *protocol.Error
-		retryable := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &failure) && failure.Code == protocol.CodeUnavailable)
+		failure, isProtocolErr := errors.AsType[*protocol.Error](err)
+		retryable := errors.Is(err, context.DeadlineExceeded) || (isProtocolErr && failure.Code == protocol.CodeUnavailable)
 		if !retryable {
 			return err
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,12 +25,9 @@ const (
 	fitAbsoluteMin = 0x10000000
 )
 
-var sportNames = map[string]bool{
-	"run": true, "ride": true, "hike": true, "walk": true,
-	"swim": true, "workout": true, "other": true,
-}
+var supportedSports = []string{"run", "ride", "hike", "walk", "swim", "workout", "other"}
 
-func validSport(sport string) bool { return sportNames[sport] }
+func validSport(sport string) bool { return slices.Contains(supportedSports, sport) }
 
 func validRouteFormat(format string) bool {
 	return format == "gpx" || format == "tcx" || format == "fit"
@@ -196,21 +194,20 @@ func parseGPX(data []byte, now time.Time) (routeSummary, error) {
 		return routeSummary{}, fmt.Errorf("read GPX: %w", err)
 	}
 	var points []trackPoint
-	for _, track := range document.Tracks {
-		for _, segment := range track.Segments {
-			for index, raw := range segment.Points {
-				point := gpxTrackPoint(raw)
-				point.Break = index == 0
-				points = append(points, point)
-			}
-		}
-	}
-	for _, route := range document.Routes {
-		for index, raw := range route.Points {
+	appendPoints := func(rawPoints []gpxPoint) {
+		for index, raw := range rawPoints {
 			point := gpxTrackPoint(raw)
 			point.Break = index == 0
 			points = append(points, point)
 		}
+	}
+	for _, track := range document.Tracks {
+		for _, segment := range track.Segments {
+			appendPoints(segment.Points)
+		}
+	}
+	for _, route := range document.Routes {
+		appendPoints(route.Points)
 	}
 	var fallbackStart time.Time
 	if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(document.Metadata.Time)); err == nil {
@@ -448,9 +445,7 @@ func elevationGain(elevations []float64) float64 {
 // full high-frequency GPS trace to the browser.
 func simplifyPositions(points []latLng, limit int) []latLng {
 	if len(points) <= limit {
-		out := make([]latLng, len(points))
-		copy(out, points)
-		return out
+		return slices.Clone(points)
 	}
 	stride := int(math.Ceil(float64(len(points)) / float64(limit)))
 	out := make([]latLng, 0, limit)
@@ -475,9 +470,7 @@ func simplifyPositions(points []latLng, limit int) []latLng {
 // draws a straight line across a pause or a gap between segments.
 func simplifySegments(points []latLng, limit int) []latLng {
 	if len(points) <= limit {
-		out := make([]latLng, len(points))
-		copy(out, points)
-		return out
+		return slices.Clone(points)
 	}
 	var segments [][]latLng
 	start := 0
@@ -488,9 +481,7 @@ func simplifySegments(points []latLng, limit int) []latLng {
 		}
 	}
 	segments = append(segments, points[start:])
-	if limit < len(segments) {
-		limit = len(segments)
-	}
+	limit = max(limit, len(segments))
 	budgets := make([]int, len(segments))
 	used := len(segments)
 	for i := range budgets {
@@ -578,17 +569,15 @@ func parseFIT(data []byte, now time.Time) (routeSummary, error) {
 	if dataSize <= 0 || dataEnd+2 > len(data) {
 		return routeSummary{}, errors.New("the FIT data size is invalid")
 	}
+	crcStart := 0
 	if headerSize == 14 {
 		if stored := binary.LittleEndian.Uint16(data[12:14]); stored != 0 && fitCRC(data[:12]) != stored {
 			return routeSummary{}, errors.New("the FIT header checksum does not match")
 		}
-		if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[headerSize:dataEnd]) != stored {
-			return routeSummary{}, errors.New("the FIT file checksum does not match")
-		}
-	} else {
-		if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[:dataEnd]) != stored {
-			return routeSummary{}, errors.New("the FIT file checksum does not match")
-		}
+		crcStart = headerSize
+	}
+	if stored := binary.LittleEndian.Uint16(data[dataEnd : dataEnd+2]); stored != 0 && fitCRC(data[crcStart:dataEnd]) != stored {
+		return routeSummary{}, errors.New("the FIT file checksum does not match")
 	}
 	// Keep every message inside the declared data section, not the CRC or any
 	// concatenated bytes after this FIT sequence.
@@ -675,30 +664,33 @@ func fitDefinitionMessage(data []byte, offset int, developer bool) (fitDefinitio
 	}
 	offset += 2 // global message number; only record messages are interpreted
 	global := order.Uint16(data[offset-2 : offset])
-	fieldCount := int(data[offset])
-	offset++
-	if offset+fieldCount*3 > len(data) {
-		return fitDefinition{}, 0, errors.New("the FIT field definitions are truncated")
-	}
-	definition := fitDefinition{global: global, order: order, fields: make([]fitFieldDef, 0, fieldCount)}
-	for range fieldCount {
-		definition.fields = append(definition.fields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
-		offset += 3
-	}
-	if developer {
+	readFields := func() ([]fitFieldDef, error) {
 		if offset >= len(data) {
-			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+			return nil, errors.New("the FIT field definitions are truncated")
 		}
-		devCount := int(data[offset])
+		count := int(data[offset])
 		offset++
-		if offset+devCount*3 > len(data) {
-			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+		if offset+count*3 > len(data) {
+			return nil, errors.New("the FIT field definitions are truncated")
 		}
-		definition.devFields = make([]fitFieldDef, 0, devCount)
-		for range devCount {
-			definition.devFields = append(definition.devFields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
+		fields := make([]fitFieldDef, 0, count)
+		for range count {
+			fields = append(fields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
 			offset += 3
 		}
+		return fields, nil
+	}
+	fields, err := readFields()
+	if err != nil {
+		return fitDefinition{}, 0, err
+	}
+	definition := fitDefinition{global: global, order: order, fields: fields}
+	if developer {
+		devFields, err := readFields()
+		if err != nil {
+			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+		}
+		definition.devFields = devFields
 	}
 	return definition, offset, nil
 }
@@ -850,30 +842,33 @@ func fitFieldValue(data []byte, baseType byte, order binary.ByteOrder) (any, boo
 		value := order.Uint32(data)
 		return value, value != 0xFFFFFFFF && ((baseType&0x1F) != 12 || value != 0)
 	case 8:
-		if len(data) != 4 || order.Uint32(data) == 0xFFFFFFFF {
+		if len(data) != 4 {
 			return nil, false
 		}
-		return math.Float32frombits(order.Uint32(data)), true
+		bits := order.Uint32(data)
+		return math.Float32frombits(bits), bits != 0xFFFFFFFF
 	case 9:
-		if len(data) != 8 || order.Uint64(data) == 0xFFFFFFFFFFFFFFFF {
+		if len(data) != 8 {
 			return nil, false
 		}
-		return math.Float64frombits(order.Uint64(data)), true
+		bits := order.Uint64(data)
+		return math.Float64frombits(bits), bits != 0xFFFFFFFFFFFFFFFF
 	default:
 		return nil, false
 	}
 }
 
+var fitCRCTable = [16]uint16{0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400}
+
 func fitCRC(data []byte) uint16 {
-	table := [16]uint16{0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400}
 	var crc uint16
 	for _, b := range data {
-		tmp := table[crc&0xF]
+		tmp := fitCRCTable[crc&0xF]
 		crc = (crc >> 4) & 0x0FFF
-		crc = crc ^ tmp ^ table[b&0xF]
-		tmp = table[crc&0xF]
+		crc = crc ^ tmp ^ fitCRCTable[b&0xF]
+		tmp = fitCRCTable[crc&0xF]
 		crc = (crc >> 4) & 0x0FFF
-		crc = crc ^ tmp ^ table[(b>>4)&0xF]
+		crc = crc ^ tmp ^ fitCRCTable[(b>>4)&0xF]
 	}
 	return crc
 }

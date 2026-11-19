@@ -171,22 +171,24 @@ func decodeMigratingHead(raw []byte) (repoHead, bool, error) {
 		decoder.DisallowUnknownFields()
 		err = decoder.Decode(&head)
 		if err == nil {
-			var extra any
-			if decoder.Decode(&extra) != io.EOF {
+			if decoder.Decode(new(any)) != io.EOF {
 				err = errors.New("multiple legacy head values")
 			}
 		}
+		if err != nil {
+			return head, legacy, err
+		}
+		if _, err := syntax.ParseDID(head.Author.String()); err != nil {
+			return head, legacy, err
+		}
+		if _, err := syntax.ParseTID(head.Rev); err != nil {
+			return head, legacy, err
+		}
 	} else {
 		head, err = unmarshalRepoHead(raw)
-	}
-	if err != nil {
-		return head, legacy, err
-	}
-	if _, err := syntax.ParseDID(head.Author.String()); err != nil {
-		return head, legacy, err
-	}
-	if _, err := syntax.ParseTID(head.Rev); err != nil {
-		return head, legacy, err
+		if err != nil {
+			return head, legacy, err
+		}
 	}
 	digest := lthash.Load(head.Lanes)
 	if head.Epoch == 0 || digest.Sum256() != head.Hash {
@@ -196,11 +198,15 @@ func decodeMigratingHead(raw []byte) (repoHead, bool, error) {
 }
 
 func parseHeadMigrationCursor(raw []byte) (syntax.SpaceRef, syntax.DID, error) {
-	parts := strings.Split(string(raw), "/")
-	if len(parts) != 5 || parts[0] != "source" || parts[1] != "space" || parts[3] != "heads" {
+	rest, ok := strings.CutPrefix(string(raw), "source/space/")
+	if !ok {
 		return "", "", errors.New("invalid repo head migration cursor")
 	}
-	space, err := base64.RawURLEncoding.DecodeString(parts[2])
+	spacePart, authorPart, ok := strings.Cut(rest, "/heads/")
+	if !ok || strings.Contains(spacePart, "/") || strings.Contains(authorPart, "/") {
+		return "", "", errors.New("invalid repo head migration cursor")
+	}
+	space, err := base64.RawURLEncoding.DecodeString(spacePart)
 	if err != nil {
 		return "", "", errors.New("invalid repo head migration space cursor")
 	}
@@ -211,7 +217,7 @@ func parseHeadMigrationCursor(raw []byte) (syntax.SpaceRef, syntax.DID, error) {
 	if _, err := syntax.ParseDID(ref.SpaceAuthority().String()); err != nil {
 		return "", "", errors.New("invalid repo head migration authority cursor")
 	}
-	author, err := base64.RawURLEncoding.DecodeString(parts[4])
+	author, err := base64.RawURLEncoding.DecodeString(authorPart)
 	if err != nil {
 		return "", "", errors.New("invalid repo head migration author cursor")
 	}

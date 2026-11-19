@@ -118,10 +118,10 @@ func (p *Peer) Call(ctx context.Context, method string, params any, result any) 
 	}
 	encoded, err := json.Marshal(params)
 	if err != nil || !isObject(encoded) || method == "" {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	if len(encoded) > protocol.MaxMessageBytes {
-		return &protocol.Error{Code: "InvalidRequest"}
+		return &protocol.Error{Code: protocol.CodeInvalidRequest}
 	}
 	request := &outbound{ctx: ctx, method: method, params: encoded, reply: make(chan reply, 1)}
 	defer func() {
@@ -224,7 +224,7 @@ func (p *Peer) writeRequest(request *outbound) bool {
 	data, err := json.Marshal(protocol.Request{ID: strconv.FormatUint(id, 10), Method: request.method, Params: request.params})
 	if err != nil || len(data) > protocol.MaxMessageBytes {
 		p.mu.Unlock()
-		request.reply <- reply{err: &protocol.Error{Code: "InvalidRequest"}}
+		request.reply <- reply{err: &protocol.Error{Code: protocol.CodeInvalidRequest}}
 		return true
 	}
 	p.lastSent = id
@@ -251,7 +251,7 @@ func (p *Peer) sendReply(ctx context.Context, data []byte) error {
 		return err
 	}
 	if len(data) > protocol.MaxMessageBytes {
-		return &protocol.Error{Code: "InternalServerError"}
+		return &protocol.Error{Code: protocol.CodeInternalServerError}
 	}
 	task := writeTask{ctx: ctx, data: data, done: make(chan error, 1)}
 	select {
@@ -333,7 +333,7 @@ func (p *Peer) readLoop() {
 			p.handlers.Go(func() { p.handle(message) })
 		default:
 			// Do not block the reader or launch a goroutine for a rejected call.
-			data, _ := json.Marshal(protocol.ErrorResponse{ID: strconv.FormatUint(message.id, 10), Error: "Unavailable"})
+			data, _ := json.Marshal(protocol.ErrorResponse{ID: strconv.FormatUint(message.id, 10), Error: protocol.CodeUnavailable})
 			ctx, cancel := context.WithTimeout(p.ctx, protocol.RequestTimeout)
 			task := writeTask{ctx: ctx, data: data, cancel: cancel}
 			select {
@@ -361,18 +361,18 @@ func (p *Peer) handle(message envelope) {
 		}
 		encoded, err := json.Marshal(value)
 		if err != nil || !isObject(encoded) {
-			return &protocol.Error{Code: "InternalServerError"}
+			return &protocol.Error{Code: protocol.CodeInternalServerError}
 		}
 		data, err := json.Marshal(protocol.SuccessResponse{ID: strconv.FormatUint(message.id, 10), Result: encoded})
 		if err != nil || len(data) > protocol.MaxMessageBytes {
-			return &protocol.Error{Code: "InternalServerError"}
+			return &protocol.Error{Code: protocol.CodeInternalServerError}
 		}
 		responded = true
 		return p.sendReply(ctx, data)
 	}
 	var err error
 	if p.handler == nil {
-		err = &protocol.Error{Code: "MethodNotFound"}
+		err = &protocol.Error{Code: protocol.CodeMethodNotFound}
 	} else {
 		err = invokeHandler(p.handler, ctx, message.method, message.params, respond)
 	}
@@ -389,7 +389,7 @@ func (p *Peer) handle(message envelope) {
 func invokeHandler(handler Handler, ctx context.Context, method string, params json.RawMessage, respond func(any) error) (err error) {
 	defer func() {
 		if recover() != nil {
-			err = &protocol.Error{Code: "InternalServerError"}
+			err = &protocol.Error{Code: protocol.CodeInternalServerError}
 		}
 	}()
 	return handler(ctx, method, params, respond)

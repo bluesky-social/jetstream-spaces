@@ -6,14 +6,10 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-// Use the same cache invalidation boundary for hosting-scoped account deletion
-// and authority-deletion retries. The source-owned identitycache directory fences
-// pre-purge DID and handle work so later lookups cannot join that work or observe
-// obsolete cache entries it publishes. Injected caching directories must do likewise.
+// refreshDID evicts a cached DID entry before re-checking account or authority
+// deletion. Complex in-flight purge fencing is unnecessary: deletion checks run
+// only after contacting a cached host endpoint, and any transient or racing
+// resolution error yields a retryable sourceFailure handled by the retry loop.
 func (m *Manager) refreshDID(ctx context.Context, did syntax.DID) error {
-	atid, err := syntax.ParseAtIdentifier(did.String())
-	if err != nil {
-		return localFailureOf(err)
-	}
-	return sourceFailure(m.opts.Directory.Purge(ctx, atid))
+	return sourceFailure(m.opts.Directory.Purge(ctx, did.AtIdentifier()))
 }

@@ -1,14 +1,16 @@
 package jetstreamspaces
 
 import (
+	"cmp"
 	"context"
 	"encoding/gob"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -135,7 +137,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 			if len(consume) == 0 {
 				return nil
 			}
-			_, err := sink.Apply(parent, events(), consume)
+			_, err := sink.Apply(parent, noEvents, consume)
 			return err
 		}
 		// The fence is retired together with the verified replacement head,
@@ -155,7 +157,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 			return err
 		}
 		if info, present := inventory[did]; !present || info.Removed {
-			_, err := sink.Apply(parent, events(), consume)
+			_, err := sink.Apply(parent, noEvents, consume)
 			return err
 		}
 	}
@@ -191,7 +193,7 @@ func (w *worker) refresh(parent context.Context, sink *archive.Sink, did syntax.
 		stage, err = w.stageSnapshot(parent, did, previous)
 		if apiErrorName(err) == "RepoNotFound" {
 			if previous == nil {
-				_, err := sink.Apply(parent, events(), consume)
+				_, err := sink.Apply(parent, noEvents, consume)
 				return err
 			}
 			return w.manager.removeRepoLocked(parent, sink, w.ref, did, "repoEmpty", previous.Rev, consume)
@@ -249,7 +251,7 @@ func (stage *stagedRepo) countEvent(kind segment.Kind) {
 	}
 }
 
-func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(segment.Event, error) bool) {
+func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) iter.Seq2[segment.Event, error] {
 	return func(yield func(segment.Event, error) bool) {
 		witnessed := time.Now().UnixMicro()
 		if stage.reset {
@@ -285,7 +287,6 @@ func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(seg
 		}
 	}
 }
-
 func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous *repoHead) (result *stagedRepo, retErr error) {
 	stage, err := w.newStage(did)
 	if err != nil {
@@ -379,6 +380,18 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		deletion spaces.Operation
 	}
 	changed := make(map[string]pathChange)
+	type stagedSpan struct {
+		offset int64
+		size   int
+	}
+	spans := make(map[cid.Cid]stagedSpan)
+	var valuesFile *os.File
+	var valuesOffset int64
+	defer func() {
+		if valuesFile != nil {
+			_ = valuesFile.Close()
+		}
+	}()
 	seen := make(map[string]bool)
 	since, err := syntax.ParseTID(previous.Rev)
 	if err != nil {
@@ -440,8 +453,18 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 					if err != nil {
 						return nil, err
 					}
-					if err := os.WriteFile(filepath.Join(stage.directory, op.CID.String()), value, 0600); err != nil {
-						return nil, localFailureOf(err)
+					if _, exists := spans[*op.CID]; !exists {
+						if valuesFile == nil {
+							valuesFile, err = os.OpenFile(filepath.Join(stage.directory, "values"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+							if err != nil {
+								return nil, localFailureOf(err)
+							}
+						}
+						if _, err := valuesFile.Write(value); err != nil {
+							return nil, localFailureOf(err)
+						}
+						spans[*op.CID] = stagedSpan{offset: valuesOffset, size: len(value)}
+						valuesOffset += int64(len(value))
 					}
 				}
 			}
@@ -493,23 +516,36 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		}
 		stage.mutations = append(stage.mutations, mutation)
 	}
-	sort.Slice(operations, func(i, j int) bool {
-		a, b := operations[i], operations[j]
-		if a.op.Revision != b.op.Revision {
-			return a.op.Revision < b.op.Revision
+	slices.SortFunc(operations, func(a, b stagedOperation) int {
+		if c := cmp.Compare(a.op.Revision, b.op.Revision); c != 0 {
+			return c
 		}
-		if a.path != b.path {
-			return a.path < b.path
+		if c := cmp.Compare(a.path, b.path); c != 0 {
+			return c
 		}
-		return a.op.CID == nil && b.op.CID != nil
+		if a.op.CID == nil && b.op.CID != nil {
+			return -1
+		}
+		if a.op.CID != nil && b.op.CID == nil {
+			return 1
+		}
+		return 0
 	})
 	encoder := gob.NewEncoder(stage.file)
 	for _, operation := range operations {
 		op := operation.op
 		row := segment.Event{Space: w.ref.String(), DID: did.String(), Collection: op.Collection.String(), Rkey: op.Rkey.String(), Rev: op.Revision.String(), Kind: segment.KindDelete}
 		if op.CID != nil {
-			value, err := os.ReadFile(filepath.Join(stage.directory, op.CID.String()))
-			if errors.Is(err, os.ErrNotExist) {
+			var value []byte
+			if span, ok := spans[*op.CID]; ok {
+				value = make([]byte, span.size)
+				if _, err := valuesFile.ReadAt(value, span.offset); err != nil {
+					return nil, localFailureOf(err)
+				}
+				if err := spaces.VerifyRecord(value, *op.CID); err != nil {
+					return nil, localFailureOf(err)
+				}
+			} else {
 				if err := w.prepareOperation(parent); err != nil {
 					return nil, err
 				}
@@ -527,11 +563,6 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 				if err != nil {
 					return nil, err
 				}
-			} else if err != nil {
-				return nil, localFailureOf(err)
-			}
-			if err := spaces.VerifyRecord(value, *op.CID); err != nil {
-				return nil, localFailureOf(err)
 			}
 			row.Payload = value
 			row.Kind = segment.KindUpdate

@@ -7,15 +7,6 @@ import (
 	"log/slog"
 )
 
-// managerLogWriter serializes writes to the diagnostics writer captured at
-// construction. Set Options.Diagnostics before New; swapping it later has no
-// effect and is not safe while logging is active.
-type managerLogWriter struct{ writer io.Writer }
-
-func (w managerLogWriter) Write(data []byte) (int, error) {
-	return w.writer.Write(data)
-}
-
 // sourceLogger is nil-safe so tests and embedders can construct a Manager
 // literal without touching logging.
 type sourceLogger struct{ logger *slog.Logger }
@@ -58,7 +49,11 @@ func (m *Manager) initLogging() {
 		m.log.logger = m.opts.Logger.With("component", "jetstreamspaces")
 		return
 	}
-	m.log.logger = slog.New(slog.NewJSONHandler(managerLogWriter{writer: m.opts.Diagnostics}, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if m.opts.Diagnostics == nil || m.opts.Diagnostics == io.Discard {
+		m.log.logger = slog.New(slog.DiscardHandler)
+		return
+	}
+	m.log.logger = slog.New(slog.NewJSONHandler(m.opts.Diagnostics, &slog.HandlerOptions{Level: slog.LevelInfo}))
 }
 
 func (m *Manager) logPhaseChange(from, to string) {
