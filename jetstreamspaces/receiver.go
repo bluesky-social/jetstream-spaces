@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -418,11 +420,7 @@ func (m *Manager) acceptSpaceDeletion(space syntax.SpaceRef) {
 		worker.cancel()
 	}
 	delete(m.workers, space)
-	for id := range m.retryAt {
-		if id.space == space {
-			delete(m.retryAt, id)
-		}
-	}
+	maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.space == space })
 	m.mu.Unlock()
 	m.unschedule(space)
 }
@@ -465,10 +463,7 @@ func (m *Manager) drainReceipts(ctx context.Context, sink *archive.Sink) error {
 	// Recovery must finish it even when a legacy withdrawal erased the receipt.
 	// Snapshot only under mu; neither admission nor mu spans the streamed Apply.
 	m.mu.Lock()
-	deletions := make([]syntax.SpaceRef, 0, len(m.pendingSpaceDeletions))
-	for ref := range m.pendingSpaceDeletions {
-		deletions = append(deletions, ref)
-	}
+	deletions := slices.Collect(maps.Keys(m.pendingSpaceDeletions))
 	m.mu.Unlock()
 	for _, ref := range deletions {
 		if err := m.applySpaceDeletion(ctx, sink, ref, nil); err != nil {

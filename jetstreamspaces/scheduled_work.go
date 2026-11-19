@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -186,11 +187,7 @@ func (m *Manager) withdrawSpace(ctx context.Context, sink *archive.Sink, ref syn
 	delete(m.workers, ref)
 	m.setCompleteLocked(ref, false)
 	delete(m.errors, ref.String())
-	for id := range m.retryAt {
-		if id.space == ref {
-			delete(m.retryAt, id)
-		}
-	}
+	maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.space == ref })
 	m.mu.Unlock()
 	if w != nil {
 		w.cancel()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -404,11 +405,7 @@ func (m *Manager) drainAccountReceipts(ctx context.Context, sink *archive.Sink) 
 			}
 			m.mu.Lock()
 			m.deletedAccounts[did] = true
-			for id := range m.retryAt {
-				if id.author == did {
-					delete(m.retryAt, id)
-				}
-			}
+			maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.author == did })
 			m.mu.Unlock()
 			m.admission.Unlock()
 			mutations = append(mutations, flag, archive.Mutation{Key: []byte("source/account/status/" + encoded(did.String())), Delete: true})

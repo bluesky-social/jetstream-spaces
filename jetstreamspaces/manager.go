@@ -11,9 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -876,9 +877,9 @@ func (m *Manager) reconcile(ctx context.Context, sink *archive.Sink) (retErr err
 // withdrawUnlisted retires every previously selected space (old catalogue or
 // durably discovered) that cat no longer lists. Caller holds m.work.
 func (m *Manager) withdrawUnlisted(ctx context.Context, sink *archive.Sink, old, cat catalogue) error {
-	selected := make(map[syntax.SpaceRef]struct{})
-	for ref := range old.spaces {
-		selected[ref] = struct{}{}
+	selected := maps.Clone(old.spaces)
+	if selected == nil {
+		selected = make(map[syntax.SpaceRef]struct{})
 	}
 	discovered, err := m.state.Scan([]byte("source/catalogue/"))
 	if err != nil {
@@ -1038,11 +1039,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 	connected := m.accountClient != nil && m.accountClient.Stats().LiveConnected
 	refs := m.statusSpaces
 	if refs == nil {
-		refs = make([]syntax.SpaceRef, 0, len(m.catalogue.spaces))
-		for ref := range m.catalogue.spaces {
-			refs = append(refs, ref)
-		}
-		sort.Slice(refs, func(i, j int) bool { return refs[i] < refs[j] })
+		refs = slices.Sorted(maps.Keys(m.catalogue.spaces))
 		m.statusSpaces = refs
 	}
 	if !m.statusCountsValid {
@@ -1055,7 +1052,10 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 		m.statusCountsValid = true
 	}
 	completed := m.statusCompleted
-	start := sort.Search(len(refs), func(i int) bool { return refs[i].String() > after })
+	start, found := slices.BinarySearch(refs, syntax.SpaceRef(after))
+	if found {
+		start++
+	}
 	end := len(refs)
 	if limit > 0 {
 		end = min(end, start+limit)

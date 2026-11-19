@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -187,59 +188,53 @@ func (m *Manager) sweepAccounts(ctx context.Context, sink *archive.Sink) (retErr
 		m.mu.Lock()
 		deleted := m.deletedAccounts[did]
 		m.mu.Unlock()
-		{
-			account := jetstream.Account{DID: raw, Status: "deleted"}
-			if !deleted {
-				account, err = m.currentAccountStatus(ctx, did)
-				if err != nil {
-					return err
-				}
+		account := jetstream.Account{DID: raw, Status: "deleted"}
+		if !deleted {
+			account, err = m.currentAccountStatus(ctx, did)
+			if err != nil {
+				return err
 			}
-			m.admission.Lock()
-			m.mu.Lock()
-			current := m.accountRecovery.GapAt == recovery.GapAt
-			m.mu.Unlock()
-			if !current {
-				m.admission.Unlock()
-				return sourceFailure(errors.New("account recovery capture changed during sweep"))
-			}
-			if !account.Active && account.Status == "deleted" {
-				flag := archive.Mutation{Key: []byte("source/deletedAccount/" + encoded(raw)), Value: []byte("1")}
-				if err := m.state.Journal([]archive.Mutation{flag}); err != nil {
-					m.admission.Unlock()
-					return err
-				}
-				m.mu.Lock()
-				m.deletedAccounts[did] = true
-				for id := range m.retryAt {
-					if id.author == did {
-						delete(m.retryAt, id)
-					}
-				}
-				m.mu.Unlock()
-			}
+		}
+		m.admission.Lock()
+		m.mu.Lock()
+		current := m.accountRecovery.GapAt == recovery.GapAt
+		m.mu.Unlock()
+		if !current {
 			m.admission.Unlock()
-			// This is a present observation, not a reconstruction of lost relay
-			// history: the payload intentionally has no upstream seq or time.
-			object := map[string]any{"did": raw, "active": account.Active}
-			if account.Status != "" {
-				object["status"] = account.Status
-			}
-			payload, err := atdata.MarshalCBOR(object)
-			if err != nil {
+			return sourceFailure(errors.New("account recovery capture changed during sweep"))
+		}
+		if !account.Active && account.Status == "deleted" {
+			flag := archive.Mutation{Key: []byte("source/deletedAccount/" + encoded(raw)), Value: []byte("1")}
+			if err := m.state.Journal([]archive.Mutation{flag}); err != nil {
+				m.admission.Unlock()
 				return err
 			}
-			value, err := json.Marshal(account)
-			if err != nil {
-				return err
-			}
-			status := archive.Mutation{Key: []byte("source/account/status/" + encoded(raw)), Value: value, Delete: !account.Active && account.Status == "deleted"}
-			m.apply.Lock()
-			_, err = sink.Apply(ctx, events(segment.Event{Kind: segment.KindAccount, DID: raw, WitnessedAt: time.Now().UnixMicro(), Payload: payload}), []archive.Mutation{status})
-			m.apply.Unlock()
-			if err != nil {
-				return err
-			}
+			m.mu.Lock()
+			m.deletedAccounts[did] = true
+			maps.DeleteFunc(m.retryAt, func(id repoID, _ time.Time) bool { return id.author == did })
+			m.mu.Unlock()
+		}
+		m.admission.Unlock()
+		// This is a present observation, not a reconstruction of lost relay
+		// history: the payload intentionally has no upstream seq or time.
+		object := map[string]any{"did": raw, "active": account.Active}
+		if account.Status != "" {
+			object["status"] = account.Status
+		}
+		payload, err := atdata.MarshalCBOR(object)
+		if err != nil {
+			return err
+		}
+		value, err := json.Marshal(account)
+		if err != nil {
+			return err
+		}
+		status := archive.Mutation{Key: []byte("source/account/status/" + encoded(raw)), Value: value, Delete: !account.Active && account.Status == "deleted"}
+		m.apply.Lock()
+		_, err = sink.Apply(ctx, events(segment.Event{Kind: segment.KindAccount, DID: raw, WitnessedAt: time.Now().UnixMicro(), Payload: payload}), []archive.Mutation{status})
+		m.apply.Unlock()
+		if err != nil {
+			return err
 		}
 		// Durable sweep progress must not lead the admitted status row: a crash
 		// would otherwise skip this author on restart.

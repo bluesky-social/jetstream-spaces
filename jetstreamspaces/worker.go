@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -109,10 +110,7 @@ func (w *worker) stop(state string) error {
 	previous := w.authorization
 	w.authorization = state
 	w.maintenanceError = sourceFailure(failure)
-	delay := 5 * time.Second << min(w.stops, 7)
-	if delay > 10*time.Minute {
-		delay = 10 * time.Minute
-	}
+	delay := min(5*time.Second<<min(w.stops, 7), 10*time.Minute)
 	w.stops++
 	w.retry = time.Now().Add(time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4)))
 	due := minTime(w.retry, w.registered.expiresAt)
@@ -132,10 +130,8 @@ func validAuthorization(value *Authorization, ref syntax.SpaceRef, excluded []st
 	if value == nil || value.Space != ref || value.GrantID == "" || !utf8.ValidString(value.GrantID) || utf8.RuneCountInString(value.GrantID) > 256 || len(value.DelegationToken) > 8192 || len(value.ClientAttestation) > 8192 {
 		return false
 	}
-	for _, id := range excluded {
-		if id == value.GrantID {
-			return false
-		}
+	if slices.Contains(excluded, value.GrantID) {
+		return false
 	}
 	expiry, err := credentialExpiry(value.DelegationToken)
 	return err == nil && time.Until(expiry) >= 10*time.Second
@@ -184,7 +180,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 	for {
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		providerStart := time.Now()
-		proof, err := w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: append([]string(nil), excluded...)})
+		proof, err := w.manager.opts.Authorization(ctx, AuthorizationRequest{Space: w.ref, ExcludeGrantIDs: slices.Clone(excluded)})
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -202,6 +198,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 			}
 			state := "providerUnavailable"
 			var failure *AuthorizationError
+			var apiFailure *atclient.APIError
 			if errors.As(err, &failure) {
 				switch failure.State {
 				case "noEligibleGrant", "insufficientScope", "spaceNotManaged", "providerUnavailable", "providerInvalidResponse":
@@ -209,9 +206,7 @@ func (w *worker) acquire(parent context.Context) (retErr error) {
 				default:
 					state = "providerInvalidResponse"
 				}
-			}
-			var apiFailure *atclient.APIError
-			if !errors.As(err, &failure) && errors.As(err, &apiFailure) {
+			} else if errors.As(err, &apiFailure) {
 				switch {
 				case apiFailure.StatusCode == http.StatusNotFound || apiFailure.StatusCode == http.StatusTooManyRequests || apiFailure.StatusCode >= 500:
 					state = "providerUnavailable"

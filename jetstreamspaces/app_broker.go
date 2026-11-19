@@ -107,7 +107,7 @@ func (b *appBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func appBrokerOffersSubprotocol(r *http.Request) bool {
 	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for _, offered := range strings.Split(value, ",") {
+		for offered := range strings.SplitSeq(value, ",") {
 			if strings.TrimSpace(offered) == protocol.Subprotocol {
 				return true
 			}

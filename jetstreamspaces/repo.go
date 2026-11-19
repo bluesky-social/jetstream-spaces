@@ -1,6 +1,7 @@
 package jetstreamspaces
 
 import (
+	"cmp"
 	"context"
 	"encoding/gob"
 	"errors"
@@ -8,7 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -493,15 +494,20 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		}
 		stage.mutations = append(stage.mutations, mutation)
 	}
-	sort.Slice(operations, func(i, j int) bool {
-		a, b := operations[i], operations[j]
-		if a.op.Revision != b.op.Revision {
-			return a.op.Revision < b.op.Revision
+	slices.SortFunc(operations, func(a, b stagedOperation) int {
+		if c := cmp.Compare(a.op.Revision, b.op.Revision); c != 0 {
+			return c
 		}
-		if a.path != b.path {
-			return a.path < b.path
+		if c := cmp.Compare(a.path, b.path); c != 0 {
+			return c
 		}
-		return a.op.CID == nil && b.op.CID != nil
+		if a.op.CID == nil && b.op.CID != nil {
+			return -1
+		}
+		if a.op.CID != nil && b.op.CID == nil {
+			return 1
+		}
+		return 0
 	})
 	encoder := gob.NewEncoder(stage.file)
 	for _, operation := range operations {
