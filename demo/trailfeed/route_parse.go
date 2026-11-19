@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -196,21 +197,20 @@ func parseGPX(data []byte, now time.Time) (routeSummary, error) {
 		return routeSummary{}, fmt.Errorf("read GPX: %w", err)
 	}
 	var points []trackPoint
-	for _, track := range document.Tracks {
-		for _, segment := range track.Segments {
-			for index, raw := range segment.Points {
-				point := gpxTrackPoint(raw)
-				point.Break = index == 0
-				points = append(points, point)
-			}
-		}
-	}
-	for _, route := range document.Routes {
-		for index, raw := range route.Points {
+	appendPoints := func(rawPoints []gpxPoint) {
+		for index, raw := range rawPoints {
 			point := gpxTrackPoint(raw)
 			point.Break = index == 0
 			points = append(points, point)
 		}
+	}
+	for _, track := range document.Tracks {
+		for _, segment := range track.Segments {
+			appendPoints(segment.Points)
+		}
+	}
+	for _, route := range document.Routes {
+		appendPoints(route.Points)
 	}
 	var fallbackStart time.Time
 	if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(document.Metadata.Time)); err == nil {
@@ -448,9 +448,7 @@ func elevationGain(elevations []float64) float64 {
 // full high-frequency GPS trace to the browser.
 func simplifyPositions(points []latLng, limit int) []latLng {
 	if len(points) <= limit {
-		out := make([]latLng, len(points))
-		copy(out, points)
-		return out
+		return slices.Clone(points)
 	}
 	stride := int(math.Ceil(float64(len(points)) / float64(limit)))
 	out := make([]latLng, 0, limit)
@@ -475,9 +473,7 @@ func simplifyPositions(points []latLng, limit int) []latLng {
 // draws a straight line across a pause or a gap between segments.
 func simplifySegments(points []latLng, limit int) []latLng {
 	if len(points) <= limit {
-		out := make([]latLng, len(points))
-		copy(out, points)
-		return out
+		return slices.Clone(points)
 	}
 	var segments [][]latLng
 	start := 0
@@ -488,9 +484,7 @@ func simplifySegments(points []latLng, limit int) []latLng {
 		}
 	}
 	segments = append(segments, points[start:])
-	if limit < len(segments) {
-		limit = len(segments)
-	}
+	limit = max(limit, len(segments))
 	budgets := make([]int, len(segments))
 	used := len(segments)
 	for i := range budgets {
@@ -675,30 +669,33 @@ func fitDefinitionMessage(data []byte, offset int, developer bool) (fitDefinitio
 	}
 	offset += 2 // global message number; only record messages are interpreted
 	global := order.Uint16(data[offset-2 : offset])
-	fieldCount := int(data[offset])
-	offset++
-	if offset+fieldCount*3 > len(data) {
-		return fitDefinition{}, 0, errors.New("the FIT field definitions are truncated")
-	}
-	definition := fitDefinition{global: global, order: order, fields: make([]fitFieldDef, 0, fieldCount)}
-	for range fieldCount {
-		definition.fields = append(definition.fields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
-		offset += 3
-	}
-	if developer {
+	readFields := func() ([]fitFieldDef, error) {
 		if offset >= len(data) {
-			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+			return nil, errors.New("the FIT field definitions are truncated")
 		}
-		devCount := int(data[offset])
+		count := int(data[offset])
 		offset++
-		if offset+devCount*3 > len(data) {
-			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+		if offset+count*3 > len(data) {
+			return nil, errors.New("the FIT field definitions are truncated")
 		}
-		definition.devFields = make([]fitFieldDef, 0, devCount)
-		for range devCount {
-			definition.devFields = append(definition.devFields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
+		fields := make([]fitFieldDef, 0, count)
+		for range count {
+			fields = append(fields, fitFieldDef{num: data[offset], size: data[offset+1], baseType: data[offset+2]})
 			offset += 3
 		}
+		return fields, nil
+	}
+	fields, err := readFields()
+	if err != nil {
+		return fitDefinition{}, 0, err
+	}
+	definition := fitDefinition{global: global, order: order, fields: fields}
+	if developer {
+		devFields, err := readFields()
+		if err != nil {
+			return fitDefinition{}, 0, errors.New("the FIT developer definitions are truncated")
+		}
+		definition.devFields = devFields
 	}
 	return definition, offset, nil
 }

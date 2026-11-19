@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -12,7 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -428,14 +429,12 @@ func (a *App) showFeed(w http.ResponseWriter, r *http.Request) {
 		page.Spaces = append(page.Spaces, spaceView(space))
 		page.Activities = append(page.Activities, activities...)
 	}
-	sort.Slice(page.Activities, func(i, j int) bool {
-		if page.Activities[i].StartedAt != page.Activities[j].StartedAt {
-			return page.Activities[i].StartedAt > page.Activities[j].StartedAt
-		}
-		if page.Activities[i].Space != page.Activities[j].Space {
-			return page.Activities[i].Space < page.Activities[j].Space
-		}
-		return page.Activities[i].Rkey > page.Activities[j].Rkey
+	slices.SortFunc(page.Activities, func(a, b activityView) int {
+		return cmp.Or(
+			cmp.Compare(b.StartedAt, a.StartedAt),
+			cmp.Compare(a.Space, b.Space),
+			cmp.Compare(b.Rkey, a.Rkey),
+		)
 	})
 	if len(page.Activities) > 100 {
 		page.Activities = page.Activities[:100]
@@ -607,7 +606,7 @@ func (a *App) showAllowlist(w http.ResponseWriter, r *http.Request) {
 			webError(w, "We could not load your access list. Try again.", http.StatusServiceUnavailable)
 			return
 		}
-		sort.Slice(page.Members, func(i, j int) bool { return page.Members[i].DID < page.Members[j].DID })
+		slices.SortFunc(page.Members, func(a, b memberView) int { return cmp.Compare(a.DID, b.DID) })
 	}
 	if a.webGrantCurrent(w, r, viewer, grant) {
 		a.renderWeb(w, page)

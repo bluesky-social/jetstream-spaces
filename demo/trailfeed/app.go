@@ -105,7 +105,11 @@ func (cfg *Config) validate() error {
 		return err
 	}
 	cfg.OAuthClientMode = mode
-	for name, value := range map[string]*string{"PDS URL": &cfg.PDSURL, "public app URL": &cfg.PublicURL} {
+	for _, endpoint := range []struct {
+		name  string
+		value *string
+	}{{"PDS URL", &cfg.PDSURL}, {"public app URL", &cfg.PublicURL}} {
+		name, value := endpoint.name, endpoint.value
 		u, err := url.Parse(*value)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(*value, "#") {
 			return fmt.Errorf("%s must be an HTTPS root URL without a port, credentials, query, or fragment", name)

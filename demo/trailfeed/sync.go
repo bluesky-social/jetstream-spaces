@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net"
+	"slices"
 
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
@@ -74,10 +75,8 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	if err != nil {
 		return syncGrantError(err)
 	}
-	for _, excluded := range input.ExcludeGrantIDs {
-		if excluded == grant.GrantID {
-			return appclient.ErrNoEligibleGrant
-		}
+	if slices.Contains(input.ExcludeGrantIDs, grant.GrantID) {
+		return appclient.ErrNoEligibleGrant
 	}
 	if len(grant.GrantID) == 0 || len(grant.GrantID) > 256 {
 		return errors.New("invalid saved grant ID")

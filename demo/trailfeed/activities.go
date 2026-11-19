@@ -205,18 +205,10 @@ func routeBounds(points []latLng) [2]latLng {
 		{Lat: points[0].Lat, Lng: points[0].Lng},
 	}
 	for _, point := range points[1:] {
-		if point.Lat < bounds[0].Lat {
-			bounds[0].Lat = point.Lat
-		}
-		if point.Lng < bounds[0].Lng {
-			bounds[0].Lng = point.Lng
-		}
-		if point.Lat > bounds[1].Lat {
-			bounds[1].Lat = point.Lat
-		}
-		if point.Lng > bounds[1].Lng {
-			bounds[1].Lng = point.Lng
-		}
+		bounds[0].Lat = min(bounds[0].Lat, point.Lat)
+		bounds[0].Lng = min(bounds[0].Lng, point.Lng)
+		bounds[1].Lat = max(bounds[1].Lat, point.Lat)
+		bounds[1].Lng = max(bounds[1].Lng, point.Lng)
 	}
 	return bounds
 }
