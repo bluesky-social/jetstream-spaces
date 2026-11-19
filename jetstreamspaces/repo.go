@@ -286,7 +286,6 @@ func (stage *stagedRepo) rows(ref syntax.SpaceRef, did syntax.DID) func(func(seg
 		}
 	}
 }
-
 func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous *repoHead) (result *stagedRepo, retErr error) {
 	stage, err := w.newStage(did)
 	if err != nil {
@@ -380,6 +379,18 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		deletion spaces.Operation
 	}
 	changed := make(map[string]pathChange)
+	type stagedSpan struct {
+		offset int64
+		size   int
+	}
+	spans := make(map[cid.Cid]stagedSpan)
+	var valuesFile *os.File
+	var valuesOffset int64
+	defer func() {
+		if valuesFile != nil {
+			_ = valuesFile.Close()
+		}
+	}()
 	seen := make(map[string]bool)
 	since, err := syntax.ParseTID(previous.Rev)
 	if err != nil {
@@ -441,8 +452,18 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 					if err != nil {
 						return nil, err
 					}
-					if err := os.WriteFile(filepath.Join(stage.directory, op.CID.String()), value, 0600); err != nil {
-						return nil, localFailureOf(err)
+					if _, exists := spans[*op.CID]; !exists {
+						if valuesFile == nil {
+							valuesFile, err = os.OpenFile(filepath.Join(stage.directory, "values"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+							if err != nil {
+								return nil, localFailureOf(err)
+							}
+						}
+						if _, err := valuesFile.Write(value); err != nil {
+							return nil, localFailureOf(err)
+						}
+						spans[*op.CID] = stagedSpan{offset: valuesOffset, size: len(value)}
+						valuesOffset += int64(len(value))
 					}
 				}
 			}
@@ -514,8 +535,16 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 		op := operation.op
 		row := segment.Event{Space: w.ref.String(), DID: did.String(), Collection: op.Collection.String(), Rkey: op.Rkey.String(), Rev: op.Revision.String(), Kind: segment.KindDelete}
 		if op.CID != nil {
-			value, err := os.ReadFile(filepath.Join(stage.directory, op.CID.String()))
-			if errors.Is(err, os.ErrNotExist) {
+			var value []byte
+			if span, ok := spans[*op.CID]; ok {
+				value = make([]byte, span.size)
+				if _, err := valuesFile.ReadAt(value, span.offset); err != nil {
+					return nil, localFailureOf(err)
+				}
+				if err := spaces.VerifyRecord(value, *op.CID); err != nil {
+					return nil, localFailureOf(err)
+				}
+			} else {
 				if err := w.prepareOperation(parent); err != nil {
 					return nil, err
 				}
@@ -533,10 +562,6 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 				if err != nil {
 					return nil, err
 				}
-			} else if err != nil {
-				return nil, localFailureOf(err)
-			} else if err := spaces.VerifyRecord(value, *op.CID); err != nil {
-				return nil, localFailureOf(err)
 			}
 			row.Payload = value
 			row.Kind = segment.KindUpdate
