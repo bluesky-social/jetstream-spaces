@@ -292,3 +292,18 @@ func NewDefaultDirectory(capacity int) *Directory {
 	base.PLCClient = &base.HTTPClient
 	return NewCacheDirectory(base, capacity, 24*time.Hour, 2*time.Minute, 5*time.Minute)
 }
+
+// SetHTTPClient configures the HTTP and PLC client on the underlying BaseDirectory.
+func (d *Directory) SetHTTPClient(client *http.Client) {
+	if base, ok := d.Inner.(*identity.BaseDirectory); ok && client != nil {
+		base.HTTPClient = *client
+		base.PLCClient = client
+	}
+}
+
+// SetPLCURL configures the PLC directory root URL on the underlying BaseDirectory.
+func (d *Directory) SetPLCURL(plcURL string) {
+	if base, ok := d.Inner.(*identity.BaseDirectory); ok {
+		base.PLCURL = plcURL
+	}
+}

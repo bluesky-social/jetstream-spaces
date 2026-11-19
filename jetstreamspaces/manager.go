@@ -153,10 +153,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	if opts.Directory == nil {
 		directory := identitycache.NewDefaultDirectory(250_000)
-		base := directory.Inner.(*identity.BaseDirectory)
-		client := DefaultHTTPClient(opts.AllowLoopback)
-		base.HTTPClient = *client
-		base.PLCClient = client
+		directory.SetHTTPClient(DefaultHTTPClient(opts.AllowLoopback))
 		opts.Directory = directory
 	}
 	if opts.Client == nil {

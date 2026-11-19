@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
@@ -120,17 +119,15 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	}
 	registry := prometheus.NewRegistry()
 	dir := identitycache.NewDefaultDirectory(cmd.Int("did-cache-size"))
-	base := dir.Inner.(*identity.BaseDirectory)
 	// Keep the default resolver and cache, but apply the source network policy to
 	// DID, handle and PLC HTTP traffic too, including the explicit fixture opt-in.
-	base.HTTPClient = *client
-	base.PLCClient = client
+	dir.SetHTTPClient(client)
 	if configured := cmd.String("plc-url"); configured != "" {
 		plcURL, err := appwire.RootURL(configured)
 		if err != nil {
 			return fmt.Errorf("invalid --plc-url: %w", err)
 		}
-		base.PLCURL = plcURL.String()
+		dir.SetPLCURL(plcURL.String())
 	}
 	source, err := jetstreamspaces.New(jetstreamspaces.Options{
 		Directory:                dir,
