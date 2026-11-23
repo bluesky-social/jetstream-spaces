@@ -14,7 +14,7 @@
 
 | Flag / Env | Default | Exposure | Purpose |
 | --- | --- | --- | --- |
-| `--addr` (`JETSTREAM_SPACES_ADDR`; formerly `--listen`) | `127.0.0.1:3002` | Private (backend only) | `/app` control WebSocket, archive HTTP routes, `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`, and `/xrpc/network.bsky.jetstream.spaces.getStatus`. |
+| `--addr` (`JETSTREAM_SPACES_ADDR`) | `127.0.0.1:3002` | Private (backend only) | `/app` control WebSocket, archive HTTP routes, `/xrpc/network.bsky.jetstream.spaces.subscribeEvents`, and `/xrpc/network.bsky.jetstream.spaces.getStatus`. |
 | `--notification-listen` (`JETSTREAM_SPACES_NOTIFICATION_LISTEN`) | `:3004` | Public (behind HTTPS reverse proxy) | Registration confirmation and token-authenticated callbacks from space authorities. |
 | `--debug-addr` (`JETSTREAM_SPACES_DEBUG_ADDR`) | disabled | Private (backend only) | Prometheus `/metrics` endpoint. |
 
