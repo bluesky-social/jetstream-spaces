@@ -1,5 +1,5 @@
 {
-  "name": "@bsky/space-sync",
+  "name": "@bsky/jetstream-spaces",
   "version": "0.0.0",
   "private": true,
   "license": "MIT OR Apache-2.0",

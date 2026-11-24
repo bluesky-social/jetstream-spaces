@@ -1,4 +1,4 @@
-# @bsky/space-sync
+# @bsky/jetstream-spaces
 
 TypeScript clients for a [space-sync](../../README.md) daemon, for the Node.js app that manages its spaces:
 
@@ -26,7 +26,7 @@ const board = l.space('any', 'com.example.board', ['com.example.note'], {
 
 ```ts
 import { readFileSync } from 'node:fs'
-import { SpaceSyncController } from '@bsky/space-sync'
+import { SpaceSyncController } from '@bsky/jetstream-spaces'
 
 const controller = await SpaceSyncController.start({
   // The daemon's private --listen address.
@@ -110,7 +110,7 @@ As the daemon's Go client (`appclient`):
 ## Event stream
 
 ```ts
-import { SpaceSyncStream, isPut } from '@bsky/space-sync'
+import { SpaceSyncStream, isPut } from '@bsky/jetstream-spaces'
 
 const stream = new SpaceSyncStream('http://127.0.0.1:3002')
 
@@ -149,7 +149,7 @@ Archive and dictionary requests are made with `xrpc()` from `@atproto/lex-client
 For a projection in the app's database, an indexer receives validated records and the lifecycle events that change which records exist; a runner drives it and keeps the cursor.
 
 ```ts
-import { type CursorStore, SpaceSyncIndexer } from '@bsky/space-sync'
+import { type CursorStore, SpaceSyncIndexer } from '@bsky/jetstream-spaces'
 
 const indexer = new SpaceSyncIndexer(board)
   .commit(note, {

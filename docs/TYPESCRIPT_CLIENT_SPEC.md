@@ -1,6 +1,6 @@
-# TypeScript client specification (`@bsky/space-sync`)
+# TypeScript client specification (`@bsky/jetstream-spaces`)
 
-This document specifies `@bsky/space-sync`, a Node.js-only TypeScript package that backend apps use to work with a space-sync daemon.
+This document specifies `@bsky/jetstream-spaces`, a Node.js-only TypeScript package that backend apps use to work with a space-sync daemon.
 
 The package contains two independent clients:
 
@@ -13,9 +13,9 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 ## References
 
-- **Daemon** (wire contract and behavior): `bluesky-social/space-sync`. Paths in this document are relative to that tree. The control protocol is `docs/APP_WEBSOCKET_PROTOCOL.md`; app obligations are in `docs/SPACE_SYNC_APP_GUIDE.md`.
-- **API model for the stream client**: Inspired by `@bsky/jetstream` (repo: `bluesky-social/bsky`, folder: `packages/jetstream`). `@bsky/space-sync` must not depend on it though. Its behaviors are restated below wherever they matter. there is no `mode: "spaces"` in that package, and repository docs that suggest one are wrong (issue #14).
-- **atproto packages** (branch `msi/lex-space` of `bluesky-social/atproto`): `@atproto/lex-schema`, `lex-data`, `lex-json`, `lex-cbor`, `lex-client`, `lex-space`, `space`, `syntax`, `ws-client`, and `oauth-client` (peer).
+- **Daemon** (wire contract and behavior): `bluesky-social/jetstream-spaces`. Paths in this document are relative to that tree. The control protocol is `docs/APP_WEBSOCKET_PROTOCOL.md`; app obligations are in `docs/SPACE_SYNC_APP_GUIDE.md`.
+- **API model for the stream client**: Inspired by `@bsky/jetstream` (repo: `bluesky-social/bsky`, folder: `packages/jetstream`). `@bsky/jetstream-spaces` must not depend on it though. Its behaviors are restated below wherever they matter. there is no `mode: "spaces"` in that package, and repository docs that suggest one are wrong (issue #14).
+- **atproto packages** (branch `permissioned-data` of `bluesky-social/atproto`): `@atproto/lex-schema`, `lex-data`, `lex-json`, `lex-cbor`, `lex-client`, `lex-space`, `space`, `syntax`, `ws-client`, and `oauth-client` (peer).
 
 ## Design decisions
 
@@ -35,7 +35,7 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 ## Package
 
-- **Name and module**: `@bsky/space-sync`, ESM only (`"type": "module"`), one entry point (`exports["."]` → `dist/index.js`), `sideEffects: false`, `engines.node >= 22.19.0`.
+- **Name and module**: `@bsky/jetstream-spaces`, ESM only (`"type": "module"`), one entry point (`exports["."]` → `dist/index.js`), `sideEffects: false`, `engines.node >= 22.19.0`.
 - **Runtime**: Node.js 22.19 or newer, only. The code imports Node built-ins where it needs them:
   - `node:dns`: the control connection's `lookup`, a `dns.lookup` wrapper that fails with `"<hostname> resolves outside the local network"` unless every resolved address is in one of the ranges the `service` host check accepts (loopback, private, IPv6 unique-local, link-local);
   - `node:zlib`: `zstdDecompressSync(frame, { maxOutputLength })` for archive blocks (added in Node 22.15.0 and 23.8.0), and with `{ dictionary }` for compressed live frames (dictionaries since Node 22.19.0 and 24.6.0, nodejs/node#59240); still experimental;
@@ -345,7 +345,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 Conventions:
 
-- **Server references** are `path:line` in `bluesky-social/space-sync` at commit `ccdfebd`, relative to the repository root. The client needs a daemon at least that recent: before `5a0a127` the Spaces endpoints required `protocolVersion=2`, which the client no longer sends, and before `1c303a7` `subscribeEvents` did not accept `spaceTypes`.
+- **Server references** are `path:line` in `bluesky-social/jetstream-spaces` at commit `ccdfebd`, relative to the repository root. The client needs a daemon at least that recent: before `5a0a127` the Spaces endpoints required `protocolVersion=2`, which the client no longer sends, and before `1c303a7` `subscribeEvents` did not accept `spaceTypes`.
 - Section numbers in this part ("section 4.4", "§9") refer to this part.
 - **Dependency references** name `@atproto/*` packages (the versions this package links).
 - "The client" means this package. MUST/MUST NOT are requirements on a rebuild.
@@ -469,13 +469,13 @@ Known causes are listed below. Others MUST be accepted.
 
 Request: `xrpc(agent, planSnapshot, { body, validateResponse: false })` (`POST`, `content-type: application/json`). The body is a JSON object with only these fields (`spaces/planSnapshot.json:8-57`; unknown fields → 400, `protocol.go:74-91`). It carries no `$type`: the daemon accepts one only for the public `network.bsky.jetstream.planSnapshot`, and rejects `null` filter values:
 
-| Field             | Sent when                                         |
-| ----------------- | ------------------------------------------------- |
-| `kinds`           | non-empty list                                    |
-| `dids`            | non-empty list                                    |
-| `collections`     | non-empty list                                    |
-| `afterSeq`        | non-zero (exclusive lower bound; omitted means 0) |
-| `beforeSeq`       | defined (inclusive upper bound)                   |
+| Field         | Sent when                                         |
+| ------------- | ------------------------------------------------- |
+| `kinds`       | non-empty list                                    |
+| `dids`        | non-empty list                                    |
+| `collections` | non-empty list                                    |
+| `afterSeq`    | non-zero (exclusive lower bound; omitted means 0) |
+| `beforeSeq`   | defined (inclusive upper bound)                   |
 
 Response (`lexicons/network/bsky/jetstream/spaces/planSnapshot.json:58-92`; the segment and block-range definitions it references are in `jetstream/lexicons/network/bsky/jetstream/planSnapshot.json:69-98`):
 
@@ -501,10 +501,10 @@ The response is trusted: the client does not validate it against the schema.
 
 #### 2.4 `getSegment` and `getBlock`
 
-|              | Query                                                  | Success                                                           |
-| ------------ | ------------------------------------------------------ | ----------------------------------------------------------------- |
-| `getSegment` | `name`                                                 | 200 with the whole sealed `.jss` file                             |
-| `getBlock`   | `segment`, `blockIndex` (decimal)                      | 200 with exactly one stored zstd frame, without its length prefix |
+|              | Query                             | Success                                                           |
+| ------------ | --------------------------------- | ----------------------------------------------------------------- |
+| `getSegment` | `name`                            | 200 with the whole sealed `.jss` file                             |
+| `getBlock`   | `segment`, `blockIndex` (decimal) | 200 with exactly one stored zstd frame, without its length prefix |
 
 `getBlock` is called with `xrpc()`; its `application/octet-stream` output arrives buffered as a `Uint8Array`. `getSegment` is fetched with the agent's `fetch` and streamed (the exception in [Package](#package)). **NOTE**: switch `getSegment` to `xrpc()` if and when it supports streaming responses.
 
@@ -808,13 +808,13 @@ The default transport is `websocket(getUrl, {...resolved, signal})` from `@atpro
 
 | Option                | Default                                                                                                                                                            | Reason                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `dataMode`            | the read's mode (forced): `'binary'` when compressed, `'text'` with `compress: false` | a frame of the other kind is a fatal `DataModeError` |
+| `dataMode`            | the read's mode (forced): `'binary'` when compressed, `'text'` with `compress: false`                                                                              | a frame of the other kind is a fatal `DataModeError`                                                |
 | `idleTimeoutMs`       | `false` (disabled); if a number, it must be `> 0`, else `RangeError`                                                                                               | the daemon's stream is legitimately silent while nothing changes; liveness comes from the heartbeat |
 | `heartbeat`           | ws-client default: protocol ping every 10 000 ms (`DEFAULT_HEARTBEAT_INTERVAL_MS`), timeout capped at the interval                                                 |                                                                                                     |
 | `shouldReconnect`     | `liveShouldReconnect`                                                                                                                                              |                                                                                                     |
 | `maxReconnectSeconds` | ws-client default 64. Backoff before retry `n` (counter reset after a connection lived `stableConnectionMs`, default 0) is `min(1000·(2^n + U(-0.5, 0.5)), maxMs)` |                                                                                                     |
 | `maxPayload`          | ws-client default (100 MiB)                                                                                                                                        |                                                                                                     |
-| `headers`             | none; the caller's upgrade headers are passed through (Node) | |
+| `headers`             | none; the caller's upgrade headers are passed through (Node)                                                                                                       |                                                                                                     |
 
 `liveShouldReconnect(error)`:
 
@@ -1203,7 +1203,7 @@ Getters:
 | `deleted`       | `{ space, seq, cause?, lastKnownRev? }` — from `scope` `spaceDeleted`                                                  |
 | `authorRemoved` | `{ space, did, seq, cause?, lastKnownRev? }` — from `scope` `repoRemoved` (`did` = `scope.did`)                        |
 | `authorReset`   | `{ space, did, seq, rev }` — from `sync` (`rev` = `sync.rev`); replacement records follow as creates                   |
-| account handler | `AccountUpdate`: `{ did, active, status?, time?, seq }` — the `account` payload's fields; unscoped |
+| account handler | `AccountUpdate`: `{ did, active, status?, time?, seq }` — the `account` payload's fields; unscoped                     |
 
 `uri` is a lazy getter, `` `${space}/${did}/${collection}/${rkey}` `` (`at://<authority>/space/<type>/<skey>/<author>/<collection>/<rkey>`), not validated. `cid` is a getter that delegates to the commit's (lazy for the archive).
 
@@ -1378,19 +1378,19 @@ Not offered: wire records in what reads yield (every record is converted to atpr
 
 ### 12. Errors
 
-| Error                                           | Shape                                                                                 | Thrown or reported when                                                                                                                                                                                                                          | Fatal?                             |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| `TypeError`                                     | —                                                                                     | `new SpaceSyncStream` with an unparsable or non-http(s) service; an undeclared collection or wildcard filter (synchronously at the call); `collections` with `kinds` lacking `commit` (first pull); indexer registration and completeness (§9.1) | yes                                |
-| `RangeError`                                    | —                                                                                     | filter limits; cursor outside `[0, 1e15)`; invalid `afterSeq`/`beforeSeq`; `snapshotBufferBytes <= 0`; `blockConcurrency` not a positive integer; `idleTimeoutMs <= 0`                                                                                                                      | yes                                |
-| `MalformedError` | `extends Error`, name `MalformedError` | live: an undecodable frame → `onError`, the frame is skipped. Archive: undecodable segment, block, zstd frame or row, or an unknown plan entry mode → thrown. A fetched dictionary that is not a zstd structured dictionary → thrown. Records: the `cause` of a `RecordValidationError` (section 8.3) | live frames no; archive and dictionary yes |
-| `XrpcSubscriptionError`                         | `extends LexError` (`error` code, `message`)                                          | an error frame (`ConsumerTooSlow`, `InternalError`) → `onError`; the connection is redialed                                                                                                                                                      | no                                 |
-| `ArchiveChangedError`                           | `{ expectedSeq, receivedSeq }`                                                        | §7                                                                                                                                                                                                                                               | yes                                |
-| `RecordValidationError` | `{ did, collection, rkey, seq, cause }` | a put skipped because its record is not valid atproto data or not a `$type`'d object (§8.3) → `onError`. A record failing its schema is not an error here: it is yielded as an `InvalidPutCommit` | no |
-| `DownloadError`                                 | `{ entry?: PlanEntry, status?: number, cause? }`                                      | a segment or block download failed after retries → `onError`, then a re-plan                                                                                                                                                                     | no, until `maxReplans` is exceeded |
-| `DictionaryFetchError`                          | `{ status?: number, cause? }`                                                         | the dictionary fetch before a dial failed permanently, or kept failing past the `retry` policy's `maxAttempts` (§2.2, Compression)                                                                                                               | yes                                |
-| `Error` (plain)                                 | message prefix `space-sync:`                                                          | planSnapshot made no progress; archive or replay re-plan budget exhausted (`cause` = the last error)                                                                                                                                             | yes                                |
-| `HandshakeRejectedError` (`@atproto/ws-client`) | `{ status, headers }`                                                                 | live upgrade refused with 4xx (in `replay()`, 400 is CursorTooOld first, §6.3)                                                                                                                                                                   | yes                                |
-| `XrpcFailure` (`@atproto/lex-client`)           | `XrpcResponseError` (`status`, `error`), `XrpcFetchError`, `XrpcInvalidResponseError` | planSnapshot failure (thrown); the `cause` of a `DownloadError` or a `DictionaryFetchError`                                                                                                                                                      | planSnapshot: yes                  |
+| Error                                           | Shape                                                                                 | Thrown or reported when                                                                                                                                                                                                                                                                               | Fatal?                                     |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `TypeError`                                     | —                                                                                     | `new SpaceSyncStream` with an unparsable or non-http(s) service; an undeclared collection or wildcard filter (synchronously at the call); `collections` with `kinds` lacking `commit` (first pull); indexer registration and completeness (§9.1)                                                      | yes                                        |
+| `RangeError`                                    | —                                                                                     | filter limits; cursor outside `[0, 1e15)`; invalid `afterSeq`/`beforeSeq`; `snapshotBufferBytes <= 0`; `blockConcurrency` not a positive integer; `idleTimeoutMs <= 0`                                                                                                                                | yes                                        |
+| `MalformedError`                                | `extends Error`, name `MalformedError`                                                | live: an undecodable frame → `onError`, the frame is skipped. Archive: undecodable segment, block, zstd frame or row, or an unknown plan entry mode → thrown. A fetched dictionary that is not a zstd structured dictionary → thrown. Records: the `cause` of a `RecordValidationError` (section 8.3) | live frames no; archive and dictionary yes |
+| `XrpcSubscriptionError`                         | `extends LexError` (`error` code, `message`)                                          | an error frame (`ConsumerTooSlow`, `InternalError`) → `onError`; the connection is redialed                                                                                                                                                                                                           | no                                         |
+| `ArchiveChangedError`                           | `{ expectedSeq, receivedSeq }`                                                        | §7                                                                                                                                                                                                                                                                                                    | yes                                        |
+| `RecordValidationError`                         | `{ did, collection, rkey, seq, cause }`                                               | a put skipped because its record is not valid atproto data or not a `$type`'d object (§8.3) → `onError`. A record failing its schema is not an error here: it is yielded as an `InvalidPutCommit`                                                                                                     | no                                         |
+| `DownloadError`                                 | `{ entry?: PlanEntry, status?: number, cause? }`                                      | a segment or block download failed after retries → `onError`, then a re-plan                                                                                                                                                                                                                          | no, until `maxReplans` is exceeded         |
+| `DictionaryFetchError`                          | `{ status?: number, cause? }`                                                         | the dictionary fetch before a dial failed permanently, or kept failing past the `retry` policy's `maxAttempts` (§2.2, Compression)                                                                                                                                                                    | yes                                        |
+| `Error` (plain)                                 | message prefix `space-sync:`                                                          | planSnapshot made no progress; archive or replay re-plan budget exhausted (`cause` = the last error)                                                                                                                                                                                                  | yes                                        |
+| `HandshakeRejectedError` (`@atproto/ws-client`) | `{ status, headers }`                                                                 | live upgrade refused with 4xx (in `replay()`, 400 is CursorTooOld first, §6.3)                                                                                                                                                                                                                        | yes                                        |
+| `XrpcFailure` (`@atproto/lex-client`)           | `XrpcResponseError` (`status`, `error`), `XrpcFetchError`, `XrpcInvalidResponseError` | planSnapshot failure (thrown); the `cause` of a `DownloadError` or a `DictionaryFetchError`                                                                                                                                                                                                           | planSnapshot: yes                          |
 
 All fatal errors reject the iterator, or the runner, after everything already yielded. An abort never rejects: reads return normally once `signal.aborted`.
 
