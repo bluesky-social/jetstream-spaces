@@ -25,7 +25,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 	require.NoError(t, err)
 	app.appClient = client
 	owner := webOwnerDID
-	space := "at://" + owner + "/space/com.example.trailfeed/self"
+	space := "at:space/" + owner + "/com.example.trailfeed/self"
 	var created, got, put bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -60,7 +60,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			assert.False(t, input.Space != space || input.Members[0].Did != owner || !input.Members[0].Read || !input.Members[0].Write, "unexpected putMember input: %+v", input)
+			assert.False(t, input.Space != space || input.Members[0].DID != owner || !input.Members[0].Read || !input.Members[0].Write, "unexpected putMember input: %+v", input)
 			put = true
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:
@@ -87,7 +87,7 @@ func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	app.appClient = client
-	space := "at://" + webOwnerDID + "/space/com.example.trailfeed/self"
+	space := "at:space/" + webOwnerDID + "/com.example.trailfeed/self"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/xrpc/com.atproto.space.createSpace":

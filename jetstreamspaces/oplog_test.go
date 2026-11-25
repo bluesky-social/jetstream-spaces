@@ -16,12 +16,12 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,7 +157,7 @@ func TestOpaqueSplitOpsSparseValuesRepairAndDurableReceipts(t *testing.T) {
 					if mode != "incremental" {
 						returnedCID, raw = c4, raw4
 					}
-					assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw}))
+					assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": spaces.NewSpaceURI(ref, did, collection, "same").String(), "cid": returnedCID.String(), "value": raw}))
 				default:
 					t.Errorf("unexpected source request: %s", request.URL.Path)
 					response.WriteHeader(404)
@@ -347,7 +347,7 @@ func TestSignedDeleteRecreateCompactsOriginalWithinSpace(t *testing.T) {
 		case "/xrpc/com.atproto.space.getRecord":
 			fetchedFinal.Add(1)
 			assert.Equal(t, "same", request.URL.Query().Get("rkey"), "superseded sparse value was fetched")
-			assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": syntax.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew}))
+			assert.NoError(t, json.NewEncoder(response).Encode(map[string]any{"uri": spaces.NewSpaceURI(ref, did, collection, "same").String(), "cid": newCID.String(), "value": rawNew}))
 		default:
 			t.Errorf("unexpected delete/recreate source request: %s", request.URL.Path)
 			response.WriteHeader(http.StatusNotFound)

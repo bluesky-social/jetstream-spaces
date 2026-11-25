@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
-	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/ipfs/go-cid"
 )
 
@@ -555,7 +555,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 				if err != nil {
 					return nil, err
 				}
-				expectedURI := syntax.NewSpaceURI(w.ref, did, op.Collection, op.Rkey)
+				expectedURI := spaces.NewSpaceURI(w.ref, did, op.Collection, op.Rkey)
 				if record.URI != expectedURI || !record.CID.Equals(*op.CID) {
 					return nil, errors.New("getRecord returned newer or different final value")
 				}

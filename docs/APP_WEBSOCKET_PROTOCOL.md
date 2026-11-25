@@ -90,7 +90,7 @@ The daemon requests a page of managed space references:
 ```
 
 ```json
-{"id":"1","result":{"spaces":["at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/one","at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/two"],"revision":"catalogue-42","cursor":"opaque-page-2"}}
+{"id":"1","result":{"spaces":["at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/one","at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/two"],"revision":"catalogue-42","cursor":"opaque-page-2"}}
 ```
 
 The next request supplies the returned cursor:
@@ -100,7 +100,7 @@ The next request supplies the returned cursor:
 ```
 
 ```json
-{"id":"2","result":{"spaces":["at://did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/space/com.example.board/self"],"revision":"catalogue-42"}}
+{"id":"2","result":{"spaces":["at:space/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.board/self"],"revision":"catalogue-42"}}
 ```
 
 `limit` is optional. Its default is 100, and its integer range is 1 through 1000. `cursor` is an optional opaque string. `spaces` is a sorted, unique array across the entire catalogue, not just within each page. `revision` identifies the consistent snapshot. Omit the result cursor on the final page.
@@ -118,11 +118,11 @@ The daemon restarts pagination rather than accepting a partial stale catalogue. 
 ## Daemon to app: getAuthorization
 
 ```json
-{"id":"3","method":"getAuthorization","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","excludeGrantIds":["grant-old"]}}
+{"id":"3","method":"getAuthorization","params":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self","excludeGrantIds":["grant-old"]}}
 ```
 
 ```json
-{"id":"3","result":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"grant-current","clientAttestation":"<fresh confidential-client attestation JWT>"}}
+{"id":"3","result":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"grant-current","clientAttestation":"<fresh confidential-client attestation JWT>"}}
 ```
 
 `space` is required and must use a DID authority. It must exactly match a managed space. `excludeGrantIds` is optional. It contains at most eight strings, each at most 256 characters. Each element must be a JSON string. A `null` element or another element type returns `InvalidRequest`.
@@ -150,7 +150,7 @@ Commit a newly created space to the app catalogue before sending this request:
 The raw hint `params` object cannot exceed 32 KiB.
 
 ```json
-{"id":"1","method":"notifySpaceAvailable","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}}
+{"id":"1","method":"notifySpaceAvailable","params":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self"}}
 ```
 
 ```json

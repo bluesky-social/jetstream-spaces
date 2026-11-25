@@ -15,11 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )
@@ -31,6 +30,11 @@ type blobRef struct {
 	} `json:"ref"`
 	MIMEType string `json:"mimeType"`
 	Size     int64  `json:"size"`
+}
+
+type createRecordOutput struct {
+	URI string `json:"uri"`
+	CID string `json:"cid"`
 }
 
 type createActivityInput struct {
@@ -148,12 +152,12 @@ func (a *App) createActivity(ctx context.Context, viewer *Viewer, api *atclient.
 	if err != nil {
 		return err
 	}
-	var result atproto.SpaceCreateRecord_Output
+	var result createRecordOutput
 	input := createActivityInput{Space: space.Space, Repo: viewer.DID, Collection: a.cfg.ActivityCollection, Record: raw}
 	if err := nativeRPC(ctx, api, "com.atproto.space.createRecord", nil, input, &result); err != nil {
 		return err
 	}
-	uri, err := syntax.ParseSpaceURI(result.Uri)
+	uri, err := syntax.ParseSpaceURI(result.URI)
 	if err != nil {
 		return errors.New("host returned an invalid record address")
 	}
@@ -161,7 +165,7 @@ func (a *App) createActivity(ctx context.Context, viewer *Viewer, api *atclient.
 		uri.Collection().String() != a.cfg.ActivityCollection || uri.RecordKey().String() == "" {
 		return errors.New("host returned a different record address")
 	}
-	recordCID, err := cid.Decode(result.Cid)
+	recordCID, err := cid.Decode(result.CID)
 	if err != nil {
 		return errors.New("host returned an invalid record CID")
 	}
@@ -306,7 +310,7 @@ func (a *App) readRouteBlob(ctx context.Context, activity Activity) (routeView, 
 	}
 	options := spaces.CredentialExchangeOptions{}
 	if a.oauth.Config.IsConfidential() {
-		attestation, err := a.oauth.Config.NewClientAttestation(ref.SpaceAuthority())
+		attestation, err := spaces.NewClientAttestation(a.oauth.Config, ref.SpaceAuthority())
 		if err != nil {
 			return routeView{}, err
 		}

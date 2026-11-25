@@ -11,14 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -194,7 +193,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/xrpc/com.atproto.space.authorizeSpaceSync":
-			var input atproto.SpaceAuthorizeSpaceSync_Input
+			var input spaces.AuthorizeSpaceSyncInput
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.DelegationToken == nil || input.CredentialKey == "" {
 				t.Errorf("invalid renewal credential body: %+v %v", input, err)
 			}

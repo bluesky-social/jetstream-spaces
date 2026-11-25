@@ -16,12 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
@@ -29,6 +26,8 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/assert"
@@ -83,7 +82,7 @@ func fixtureWorker(t *testing.T, ref syntax.SpaceRef, did syntax.DID, signer atc
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(atproto.SpaceListWriters_Output{Repos: []atproto.SpaceListWriters_Output_Repos_Elem{{SpaceDefs_RepoWrite: &atproto.SpaceDefs_RepoWrite{Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1).String(), SpaceRev: syntax.NewTIDNow(0).String(), Data: make([]byte, 32)}}}})
+		_ = json.NewEncoder(w).Encode(spaces.ListWritersOutput{Repos: []spaces.ListWritersReposElem{{RepoWrite: &spaces.DefsRepoWrite{Repo: did.String(), RepoRev: syntax.NewTIDFromInteger(1).String(), SpaceRev: syntax.NewTIDNow(0).String(), Data: make([]byte, 32)}}}})
 	}))
 	t.Cleanup(authority.Close)
 	if ref.SpaceAuthority() != did {

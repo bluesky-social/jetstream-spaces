@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 )
 
 const receiverBodyLimit = 32 * 1024
@@ -103,7 +103,7 @@ func (m *Manager) confirmRegistration(w http.ResponseWriter, r *http.Request) {
 	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
 		return
 	}
-	var input atproto.SpaceConfirmRegistration_Input
+	var input spaces.ConfirmRegistrationInput
 	if !receiverDecode(w, r, &input) {
 		return
 	}
@@ -119,14 +119,14 @@ func (m *Manager) confirmRegistration(w http.ResponseWriter, r *http.Request) {
 	if !m.notificationAuth(w, r, ref, input.Token) {
 		return
 	}
-	receiverJSON(w, http.StatusOK, atproto.SpaceConfirmRegistration_Output{Challenge: input.Challenge})
+	receiverJSON(w, http.StatusOK, spaces.ConfirmRegistrationOutput{Challenge: input.Challenge})
 }
 
 func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 	if !receiverMethod(w, r, http.MethodPost) || !receiverNoQuery(w, r) {
 		return
 	}
-	var input atproto.SpaceNotifySpaceUpdate_Input
+	var input spaces.NotifySpaceUpdateInput
 	if !receiverDecode(w, r, &input) {
 		return
 	}
@@ -141,8 +141,8 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 	receipt := sourceReceipt{Space: ref}
 	valid := true
 	switch {
-	case input.Update.SpaceDefs_RepoWrite != nil:
-		update := input.Update.SpaceDefs_RepoWrite
+	case input.Update.RepoWrite != nil:
+		update := input.Update.RepoWrite
 		did, didErr := syntax.ParseDID(update.Repo)
 		_, revErr := syntax.ParseTID(update.RepoRev)
 		_, spaceErr := syntax.ParseTID(update.SpaceRev)
@@ -155,8 +155,8 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 		valid = valid && didErr == nil && revErr == nil && spaceErr == nil && len(update.Data) == sha256.Size
 		receipt.Repo = did
 		receipt.Notification = &repoNotification{Space: ref.String(), Repo: update.Repo, RepoRev: update.RepoRev, Data: update.Data, SpaceRev: &update.SpaceRev, PrevSpaceRev: update.PrevSpaceRev}
-	case input.Update.SpaceDefs_RepoRemoved != nil:
-		update := input.Update.SpaceDefs_RepoRemoved
+	case input.Update.RepoRemoved != nil:
+		update := input.Update.RepoRemoved
 		_, didErr := syntax.ParseDID(update.Repo)
 		_, revErr := syntax.ParseTID(update.SpaceRev)
 		if update.PrevSpaceRev != nil {
@@ -167,11 +167,11 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		valid = valid && didErr == nil && revErr == nil
 		receipt.Reconcile = true
-	case input.Update.SpaceNotifySpaceUpdate_SpaceDeleted != nil:
+	case input.Update.SpaceDeleted != nil:
 		receipt.Reauthorize = true
 		receipt.CheckDeletion = true
-	case input.Update.SpaceNotifySpaceUpdate_RegistrationExpired != nil:
-		_, err := syntax.ParseTID(input.Update.SpaceNotifySpaceUpdate_RegistrationExpired.SpaceRev)
+	case input.Update.RegistrationExpired != nil:
+		_, err := syntax.ParseTID(input.Update.RegistrationExpired.SpaceRev)
 		valid = err == nil
 		receipt.Reauthorize = true
 	default:

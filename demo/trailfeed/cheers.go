@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 )
 
 // cheerRKey makes one cheer per account and activity. Retries cannot create a
@@ -43,14 +43,14 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 		Space: own.Space, Repo: viewer.DID, Collection: a.cfg.CheerCollection,
 		Rkey: rkey, Record: raw,
 	}
-	var result atproto.SpaceCreateRecord_Output
+	var result createRecordOutput
 	if err := nativeRPC(ctx, api, "com.atproto.space.createRecord", nil, input, &result); err != nil {
 		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.Name == "RecordAlreadyExists" {
 			return nil
 		}
 		return err
 	}
-	uri, err := syntax.ParseSpaceURI(result.Uri)
+	uri, err := syntax.ParseSpaceURI(result.URI)
 	if err != nil || uri.SpaceRef().String() != own.Space || uri.Repo().String() != viewer.DID ||
 		uri.Collection().String() != a.cfg.CheerCollection || uri.RecordKey().String() != rkey {
 		return errors.New("host returned a different cheer address")
@@ -131,7 +131,7 @@ func (a *App) cheerActivityForm(w http.ResponseWriter, r *http.Request) {
 		webError(w, "This activity is not available.", http.StatusNotFound)
 		return
 	}
-	subject := syntax.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
+	subject := spaces.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
 	var opErr error
 	var verb, notice string
 	if action == "add" {

@@ -18,19 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -233,7 +232,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		delegation := f.signedToken(f.userKey, jwt.MapClaims{"iss": "did:web:user.example", "aud": "did:web:authority.example", "space": input.Space, "exp": time.Now().Add(lifetime).Unix(), "jti": fmt.Sprint(f.serial)})
 		out := protocol.GetAuthorizationResult{Space: input.Space, DelegationToken: delegation, GrantID: grant}
 		if f.confidential {
-			attestation, err := f.config.NewClientAttestation("did:web:authority.example")
+			attestation, err := spaces.NewClientAttestation(&f.config, "did:web:authority.example")
 			if err != nil {
 				f.t.Error(err)
 				authorizationFixtureError(w, 500, "InternalError")
@@ -250,7 +249,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 			authorizationFixtureError(w, 400, "InvalidRequest")
 			return
 		}
-		var input atproto.SpaceAuthorizeSpaceSync_Input
+		var input spaces.AuthorizeSpaceSyncInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.DelegationToken == nil {
 			f.t.Error("credential issuance omitted delegation body")
 			authorizationFixtureError(w, 400, "InvalidRequest")
@@ -328,12 +327,12 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		if f.credentialOverride != nil {
 			f.secrets = append(f.secrets, *f.credentialOverride)
-			_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: *f.credentialOverride})
+			_ = json.NewEncoder(w).Encode(spaces.AuthorizeSpaceSyncOutput{Credential: *f.credentialOverride})
 			return
 		}
 		credential := f.signedToken(f.authorityKey, jwt.MapClaims{"exp": time.Now().Add(f.credentialLifetime).Unix(), "jti": fmt.Sprint(f.exchanges), "space": input.Space})
 		f.credentialKeys[credential] = boundKey
-		_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: credential})
+		_ = json.NewEncoder(w).Encode(spaces.AuthorizeSpaceSyncOutput{Credential: credential})
 	case "/xrpc/com.atproto.space.listWriters", "/xrpc/com.atproto.space.getRepo", "/xrpc/com.atproto.space.listRepoOps":
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Atproto-Space-Credential ") {
 			f.t.Error("wrong credential authorization scheme")
@@ -404,7 +403,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 				_ = json.NewEncoder(w).Encode(ops)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepoOps_Output{Ops: []atproto.SpaceListRepoOps_OpEntry{}})
+			_ = json.NewEncoder(w).Encode(spaces.ListRepoOpsOutput{Ops: []spaces.ListRepoOpsOpEntry{}})
 		}
 	default:
 		http.NotFound(w, r)

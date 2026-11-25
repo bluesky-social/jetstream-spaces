@@ -8,7 +8,7 @@ For an introductory walkthrough, read [how jetstream-spaces fits into your app](
 
 This checkout follows the [November 12 Spaces proposal](https://github.com/bluesky-social/proposals/blob/2755e73a31511c54729921b50340944ba8b02c93/0016-permissioned-data/README.md). It uses STAR repository snapshots and HTTP Message Signatures for response authentication. Each request derives a shared secret with HPKE export-only P-256.
 
-Each writer must publish a dedicated P-256 `#atproto_kem` key. The key declaration must use `Multikey`, its full DID URL, and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. Each operation-log page carries an authenticated commit. These requirements depend on the protocol version, so use PDS and authority services that support it.
+Each writer must publish a dedicated P-256 `#atproto_kem` key with type `Multikey` and the writer DID as its controller. Repository commits contain their data digest, not embedded signatures or response secrets. Each operation-log page carries an authenticated commit. These requirements depend on the protocol version, so use PDS and authority services that support it.
 
 The generic examples below use an app that hosts boards with the space type `com.example.board` and stores `com.example.note` records. The app maintains its UI database from the daemon's verified records. These identifiers illustrate the integration contract; they are not trailfeed's schemas.
 
@@ -124,10 +124,10 @@ Use the full scoped address as the projection key:
 
 ```text
 Space:
-at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self
+at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self
 
 Record:
-at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.note/note-1
+at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.note/note-1
 
 Database key:
 (space, authorDid, collection, rkey)
@@ -190,7 +190,7 @@ Handle the daemon's `listManagedSpaces` request over the authenticated control W
 ```
 
 ```json
-{"id":"1","result":{"spaces":["at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"],"revision":"catalogue-42"}}
+{"id":"1","result":{"spaces":["at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self"],"revision":"catalogue-42"}}
 ```
 
 The result has no `service` field because the daemon owns the notification endpoint.
@@ -202,7 +202,7 @@ Change the revision when catalogue membership changes, and never combine pages f
 After successful upstream creation, commit the space to your catalogue before sending `notifySpaceAvailable` over the same WebSocket:
 
 ```json
-{"id":"1","method":"notifySpaceAvailable","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"}}
+{"id":"1","method":"notifySpaceAvailable","params":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self"}}
 ```
 
 ```json
@@ -230,11 +230,11 @@ With default backfill enabled, re-adding a withdrawn space starts a full invento
 Handle `getAuthorization` over the same authenticated control WebSocket. Its handshake uses the broker secret, which authenticates the app-daemon connection. User OAuth tokens authorize work at a user's PDS, and per-space body tokens authenticate public callbacks; neither replaces the broker secret.
 
 ```json
-{"id":"2","method":"getAuthorization","params":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","excludeGrantIds":["previously-tried-grant"]}}
+{"id":"2","method":"getAuthorization","params":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self","excludeGrantIds":["previously-tried-grant"]}}
 ```
 
 ```json
-{"id":"2","result":{"space":"at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"<opaque consent identifier>"}}
+{"id":"2","result":{"space":"at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self","delegationToken":"<fresh delegation JWT>","grantId":"<opaque consent identifier>"}}
 ```
 
 Require a DID authority in `space` and an exact match in the catalogue. Accept at most eight excluded grant IDs, with at most 256 characters per ID. Authenticate the WebSocket upgrade before handling any application request. Browser cookies and forwarded IP headers do not authenticate this connection.

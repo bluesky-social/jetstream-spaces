@@ -13,13 +13,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-// These views describe the app's memberspace policy. Mutation inputs use the
-// current generated batch-member API types.
+// These views describe the app's memberspace policy and batch-member mutation
+// inputs.
 const memberSpacePolicyType = "com.atproto.memberspace.policy"
 
 var errSpaceDeleted = errors.New("this account's trail feed space was permanently deleted")
@@ -50,10 +49,24 @@ type SpaceMember struct {
 	Write bool
 }
 
-type putMembersInput = atproto.MemberspacePutMembers_Input
+type memberspaceMember struct {
+	DID   string `json:"did"`
+	Read  bool   `json:"read"`
+	Write bool   `json:"write"`
+}
+
+type putMembersInput struct {
+	Space   string              `json:"space"`
+	Members []memberspaceMember `json:"members"`
+}
+
+type removeMembersInput struct {
+	Space string   `json:"space"`
+	DIDs  []string `json:"dids"`
+}
 
 func memberInput(space, did string, read, write bool) putMembersInput {
-	return putMembersInput{Space: space, Members: []atproto.MemberspaceDefs_Member{{Did: did, Read: read, Write: write}}}
+	return putMembersInput{Space: space, Members: []memberspaceMember{{DID: did, Read: read, Write: write}}}
 }
 
 func initWebStore(ctx context.Context, store *Store) error {
@@ -208,7 +221,7 @@ func (a *App) changeReader(ctx context.Context, api *atclient.APIClient, space M
 		return err
 	}
 	if !add {
-		return nativeRPC(ctx, api, "com.atproto.memberspace.removeMembers", nil, atproto.MemberspaceRemoveMembers_Input{Space: space.Space, Dids: []string{did}}, nil)
+		return nativeRPC(ctx, api, "com.atproto.memberspace.removeMembers", nil, removeMembersInput{Space: space.Space, DIDs: []string{did}}, nil)
 	}
 	if err := nativeRPC(ctx, api, "com.atproto.memberspace.putMembers", nil, memberInput(space.Space, did, true, false), nil); err != nil {
 		return err

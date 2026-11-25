@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/hmac"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,13 +17,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/dunglas/httpsfv"
 	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/assert"
@@ -74,8 +74,8 @@ func fixtureMACFault(w http.ResponseWriter, fault string) {
 	w.Header().Set(fixtureMACFaultHeader, fault)
 }
 
-// Compute the host side independently: P-256 ECDH, RFC 9180 labeled HKDF
-// extract/expand, then the protocol HMAC. No SDK MAC or shared-secret helpers.
+// Compute the host side independently using stdlib crypto/hpke recipient
+// export and the protocol HMAC, without production MAC helpers.
 func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind string, message []byte) {
 	h.t.Helper()
 	fault := w.Header().Get(fixtureMACFaultHeader)
@@ -94,15 +94,26 @@ func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind stri
 	}
 	params := member.(httpsfv.InnerList)
 	tag, _ := params.Params.Get("tag")
-	require.Equal(h.t, kind, tag)
+	if !assert.Equal(h.t, kind, tag) {
+		return
+	}
 	keyID, _ := params.Params.Get("keyid")
 	key, err := atcrypto.ParsePublicDIDKey(keyID.(string))
-	require.NoError(h.t, err)
-	public, err := ecdh.P256().NewPublicKey(key.UncompressedBytes())
-	require.NoError(h.t, err)
-	dh, err := h.kem.ECDH(public)
-	require.NoError(h.t, err)
-	secret := fixtureHPKEExport(dh, public.Bytes(), h.kem.PublicKey().Bytes())
+	if !assert.NoError(h.t, err) {
+		return
+	}
+	priv, err := hpke.NewDHKEMPrivateKey(h.kem)
+	if !assert.NoError(h.t, err) {
+		return
+	}
+	recipient, err := hpke.NewRecipient(key.UncompressedBytes(), priv, hpke.HKDFSHA256(), hpke.ExportOnly(), []byte("atproto-mac"))
+	if !assert.NoError(h.t, err) {
+		return
+	}
+	secret, err := recipient.Export("", 32)
+	if !assert.NoError(h.t, err) {
+		return
+	}
 	signatureParams := strings.TrimPrefix(req.Header.Get("Accept-Signature"), "mac=")
 	base := `"` + kind + `";sf: ` + string(message) + "\n\"@signature-params\": " + signatureParams
 	mac := hmac.New(sha256.New, secret)
@@ -115,30 +126,6 @@ func (h *fixtureHost) setMAC(w http.ResponseWriter, req *http.Request, kind stri
 	w.Header().Set("Signature-Input", "fixture-mac="+signatureParams)
 	w.Header().Set("Signature", "fixture-mac=:"+base64.StdEncoding.EncodeToString(value)+":")
 	w.Header().Set("Vary", "Accept-Signature")
-}
-
-func fixtureHPKEExport(dh, enc, author []byte) []byte {
-	extract := func(id string, salt []byte, label string, value []byte) []byte {
-		mac := hmac.New(sha256.New, salt)
-		mac.Write([]byte("HPKE-v1" + id + label))
-		mac.Write(value)
-		return mac.Sum(nil)
-	}
-	expand := func(id string, key []byte, label string, info []byte) []byte {
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte{0, 32})
-		mac.Write([]byte("HPKE-v1" + id + label))
-		mac.Write(info)
-		mac.Write([]byte{1})
-		return mac.Sum(nil)
-	}
-	const kem = "KEM\x00\x10"
-	const suite = "HPKE\x00\x10\x00\x01\xff\xff"
-	kemSecret := expand(kem, extract(kem, nil, "eae_prk", dh), "shared_secret", append(append([]byte(nil), enc...), author...))
-	context := append([]byte{0}, extract(suite, nil, "psk_id_hash", nil)...)
-	context = append(context, extract(suite, nil, "info_hash", []byte("atproto-mac"))...)
-	exporter := expand(suite, extract(suite, kemSecret, "secret", nil), "exp", context)
-	return expand(suite, exporter, "sec", nil)
 }
 
 func fixtureSTARSnapshot(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID, digest [32]byte, records []fixtureRecord) ([]byte, error) {
@@ -296,13 +283,13 @@ type fixtureWriterPage struct {
 }
 
 func (p fixtureWriterPage) MarshalJSON() ([]byte, error) {
-	out := atproto.SpaceListWriters_Output{Repos: make([]atproto.SpaceListWriters_Output_Repos_Elem, 0, len(p.Repos)), Cursor: p.Cursor}
+	out := spaces.ListWritersOutput{Repos: make([]spaces.ListWritersReposElem, 0, len(p.Repos)), Cursor: p.Cursor}
 	for _, entry := range p.Repos {
-		var update atproto.SpaceListWriters_Output_Repos_Elem
+		var update spaces.ListWritersReposElem
 		if entry.Removed {
-			update.SpaceDefs_RepoRemoved = &atproto.SpaceDefs_RepoRemoved{Repo: entry.Did, SpaceRev: entry.SpaceRev}
+			update.RepoRemoved = &spaces.DefsRepoRemoved{Repo: entry.Did, SpaceRev: entry.SpaceRev}
 		} else {
-			update.SpaceDefs_RepoWrite = &atproto.SpaceDefs_RepoWrite{Repo: entry.Did, RepoRev: entry.RepoRev, SpaceRev: entry.SpaceRev, Data: entry.Data}
+			update.RepoWrite = &spaces.DefsRepoWrite{Repo: entry.Did, RepoRev: entry.RepoRev, SpaceRev: entry.SpaceRev, Data: entry.Data}
 		}
 		out.Repos = append(out.Repos, update)
 	}

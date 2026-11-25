@@ -23,13 +23,13 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/semaphore"
 )

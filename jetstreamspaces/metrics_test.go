@@ -25,7 +25,7 @@ func TestMetricsExposeManagerStateAndReceiverTraffic(t *testing.T) {
 		AllowLoopback:      true,
 		MetricsRegisterer:  reg})
 	require.NoError(t, err)
-	ref := syntax.SpaceRef("at://did:plc:abcdefghijklmnopqrstuvwx/space/com.example.board/test")
+	ref := syntax.SpaceRef("at:space/did:plc:abcdefghijklmnopqrstuvwx/com.example.board/test")
 	manager.mu.Lock()
 	manager.phase = "steady"
 	manager.catalogue.spaces = make(map[syntax.SpaceRef]struct{})

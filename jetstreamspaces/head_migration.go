@@ -9,9 +9,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 )
 
 const (

@@ -14,7 +14,7 @@ import (
 func TestCheerRKeyIsStableAndValid(t *testing.T) {
 	t.Parallel()
 
-	subject := "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.trailfeed/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.trailactivity/3abc"
+	subject := "at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.trailfeed/self/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/com.example.trailactivity/3abc"
 	first := cheerRKey(subject)
 	require.False(t, len(first) != 32 || strings.Trim(first, "0123456789abcdef") != "", "rkey = %q", first)
 	if second := cheerRKey(subject); second != first {
@@ -30,7 +30,7 @@ func TestCreateAndDeleteCheerUseOwnSpace(t *testing.T) {
 
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
-	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}
+	own := ManagedSpace{Space: "at:space/" + webReaderDID + "/com.example.trailfeed/self", Owner: webReaderDID}
 	subject := webSpaceRef + "/" + webOwnerDID + "/" + app.cfg.ActivityCollection + "/3abc"
 	var created, deleted bool
 	api := webNativeClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +82,7 @@ func TestCreateCheerWritesOnlyTheSpaceRecord(t *testing.T) {
 
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
-	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}
+	own := ManagedSpace{Space: "at:space/" + webReaderDID + "/com.example.trailfeed/self", Owner: webReaderDID}
 	subject := webSpaceRef + "/" + webOwnerDID + "/" + app.cfg.ActivityCollection + "/3abc"
 	api := webNativeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/com.atproto.space.createRecord" {
@@ -112,7 +112,7 @@ func TestCreateCheerTreatsExistingRecordAsCheered(t *testing.T) {
 
 	app := webTestApp(t)
 	viewer := &Viewer{DID: webReaderDID}
-	own := ManagedSpace{Space: "at://" + webReaderDID + "/space/com.example.trailfeed/self", Owner: webReaderDID}
+	own := ManagedSpace{Space: "at:space/" + webReaderDID + "/com.example.trailfeed/self", Owner: webReaderDID}
 	subject := webSpaceRef + "/" + webOwnerDID + "/" + app.cfg.ActivityCollection + "/3abc"
 	api := webNativeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/com.atproto.space.createRecord" {

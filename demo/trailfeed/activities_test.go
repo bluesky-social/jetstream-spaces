@@ -11,6 +11,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/assert"
@@ -103,7 +104,7 @@ func TestCreateActivityRecordShape(t *testing.T) {
 		if !ok || route["$type"] != "blob" || route["mimeType"] != gpxMIME {
 			t.Errorf("unexpected route: %+v", record["route"])
 		}
-		uri := syntax.NewSpaceURI(syntax.SpaceRef(projSpace), syntax.DID(owner), syntax.NSID(projCollection), syntax.RecordKey(rkey))
+		uri := spaces.NewSpaceURI(syntax.SpaceRef(projSpace), syntax.DID(owner), syntax.NSID(projCollection), syntax.RecordKey(rkey))
 		_ = json.NewEncoder(w).Encode(map[string]string{"uri": uri.String(), "cid": recordCID.String()})
 	}))
 	t.Cleanup(server.Close)

@@ -17,7 +17,7 @@ import (
 const (
 	webOwnerDID  = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 	webReaderDID = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
-	webSpaceRef  = "at://" + webOwnerDID + "/space/com.example.trailfeed/self"
+	webSpaceRef  = "at:space/" + webOwnerDID + "/com.example.trailfeed/self"
 )
 
 func webTestApp(t *testing.T) *App {
@@ -117,7 +117,7 @@ func TestWebUncertainRevocationStaysDeniedUntilConfirmedAdd(t *testing.T) {
 		case "/xrpc/com.atproto.memberspace.putMembers":
 			var input putMembersInput
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&input))
-			assert.False(t, input.Space != webSpaceRef || input.Members[0].Did != webReaderDID || !input.Members[0].Read || input.Members[0].Write, "bad reader policy: %+v", input)
+			assert.False(t, input.Space != webSpaceRef || input.Members[0].DID != webReaderDID || !input.Members[0].Read || input.Members[0].Write, "bad reader policy: %+v", input)
 			w.WriteHeader(http.StatusOK)
 		case "/xrpc/com.atproto.memberspace.listMembers":
 			_, _ = w.Write([]byte(`{"members":[{"did":"` + webOwnerDID + `","read":true,"write":true},{"did":"` + webReaderDID + `","read":true,"write":false}]}`))

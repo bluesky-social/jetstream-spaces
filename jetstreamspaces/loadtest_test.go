@@ -24,18 +24,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
-	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
@@ -745,7 +744,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/xrpc/com.atproto.space.authorizeSpaceSync":
-		var input atproto.SpaceAuthorizeSpaceSync_Input
+		var input spaces.AuthorizeSpaceSyncInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			f.fail(w, err)
 			return
@@ -795,7 +794,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 		}
 		f.notifyTokens.Store(ref, input.Notify.Token)
 		f.registrations.Add(1)
-		_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: token})
+		_ = json.NewEncoder(w).Encode(spaces.AuthorizeSpaceSyncOutput{Credential: token})
 	case "/xrpc/com.atproto.space.listWriters":
 		f.inventories.Add(1)
 		ref, err := syntax.ParseSpaceRef(r.URL.Query().Get("space"))
@@ -945,7 +944,7 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 				f.fail(w, err)
 				return
 			}
-			uri := syntax.NewSpaceURI(ref, did, record.collection, record.rkey)
+			uri := spaces.NewSpaceURI(ref, did, record.collection, record.rkey)
 			f.host.setMAC(w, r, "atproto-space-record", fixtureRecordContext(uri, recordCID))
 			_ = json.NewEncoder(w).Encode(map[string]any{"uri": uri.String(), "cid": recordCID.String(), "value": value})
 			return

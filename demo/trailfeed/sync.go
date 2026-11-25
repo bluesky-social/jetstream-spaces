@@ -7,11 +7,10 @@ import (
 	"net"
 	"slices"
 
-	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/indigo/atproto/auth"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/appclient"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 )
 
 type trailSyncBackend struct {
@@ -81,10 +80,10 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	if len(grant.GrantID) == 0 || len(grant.GrantID) > 256 {
 		return errors.New("invalid saved grant ID")
 	}
-	if !auth.ScopeAllowsSpaceRead(grant.Scopes, syntax.DID(owner), input.Space) {
+	if !spaces.ScopeAllowsSpaceRead(grant.Scopes, syntax.DID(owner), input.Space) {
 		return appclient.ErrInsufficientScope
 	}
-	delegation, err := atproto.SpaceGetDelegationToken(ctx, session.APIClient(), input.Space.String())
+	delegationToken, err := spaces.GetDelegationToken(ctx, session.APIClient(), input.Space)
 	if err != nil {
 		if errors.Is(err, ErrNoGrant) {
 			return appclient.ErrNoEligibleGrant
@@ -94,7 +93,7 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 		}
 		return appclient.ErrUnavailable
 	}
-	if delegation == nil || delegation.Token == "" || len(delegation.Token) > 8192 {
+	if delegationToken == "" || len(delegationToken) > 8192 {
 		return appclient.ErrUnavailable
 	}
 	// Keep the policy guard through the response, not just proof acquisition.
@@ -110,7 +109,7 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	if current.GrantID != grant.GrantID || current.Version != grant.Version || current.SessionID != grant.SessionID {
 		return appclient.ErrNoEligibleGrant
 	}
-	if !auth.ScopeAllowsSpaceRead(current.Scopes, syntax.DID(owner), input.Space) {
+	if !spaces.ScopeAllowsSpaceRead(current.Scopes, syntax.DID(owner), input.Space) {
 		return appclient.ErrInsufficientScope
 	}
 	var currentOwner string
@@ -126,7 +125,7 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 	}
 	var clientAttestation string
 	if a.oauth.Config.IsConfidential() {
-		clientAttestation, err = a.oauth.Config.NewClientAttestation(input.Space.SpaceAuthority())
+		clientAttestation, err = spaces.NewClientAttestation(a.oauth.Config, input.Space.SpaceAuthority())
 		if err != nil {
 			return err
 		}
@@ -144,7 +143,7 @@ func (a *App) authorizeSync(ctx context.Context, input appclient.AuthorizationRe
 		return appclient.ErrNoEligibleGrant
 	}
 	return respond(appclient.Authorization{
-		DelegationToken: delegation.Token, GrantID: grant.GrantID,
+		DelegationToken: delegationToken, GrantID: grant.GrantID,
 		ClientAttestation: clientAttestation,
 	})
 }
