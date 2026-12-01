@@ -159,7 +159,7 @@ just lint                     # run golangci-lint
 just lint-workflows           # run actionlint
 
 just test                     # unit tests with -race
-just test ./jetstreamspaces/...     # one package
+just test ./internal/core/...       # one package
 just test-integration         # full suite including storage stress tests
 just test-integration -short  # faster integration stress run
 just check                    # fmt-check, build, lint, lint-workflows, test-unit

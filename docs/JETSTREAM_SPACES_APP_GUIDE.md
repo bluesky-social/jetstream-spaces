@@ -506,6 +506,6 @@ Use controlled OAuth, PDS, and authority fixtures with the real archive for repe
 
 ## Reference implementations
 
-The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../jetstreamspaces) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
+The [trailfeed demo](../demo/trailfeed/README.md) shows the current Go integration. Its [control adapter](../demo/trailfeed/sync.go) connects saved OAuth grants to `appclient`, and its [consumer](../demo/trailfeed/projection.go) maintains the activity projection. Treat its product policies as examples, not protocol requirements. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) specifies the contract for other languages, while the [Go runtime](../internal/core) and [Jetstream protocol documentation](../jetstream/README.md) describe archive behavior.
 
 Every implementation still needs grant-generation checks, scoped projection keys, viewer access checks, and recovery fences. Changing the transport or client library does not replace those application policies.

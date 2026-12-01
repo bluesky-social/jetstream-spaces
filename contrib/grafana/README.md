@@ -83,7 +83,7 @@ sense.
 
 Keep the `datasource`, `job`, and `instance` template variables intact. Source
 metric names are documented in
-[`jetstreamspaces/metrics.go`](../../jetstreamspaces/metrics.go); archive metric names are
+[`internal/core/metrics.go`](../../internal/core/metrics.go); archive metric names are
 declared under `jetstream/internal/`. Prefer bounded labels
 (`result`, `kind`, `state`, `endpoint`, `code`) — never label by space, DID, or
 repo, or the series count will grow with the user population.
