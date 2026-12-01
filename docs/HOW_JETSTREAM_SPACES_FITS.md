@@ -4,8 +4,6 @@ jetstream-spaces turns records from protected AT Protocol Spaces into a private 
 
 Your app can use those events to maintain a database, but the stream is not tied to a database or a particular kind of app. This guide uses the [trailfeed demo](../demo/trailfeed/README.md) to show one integration: a private activity app that combines activities and cheers from different users' spaces.
 
-If you're writing TypeScript, the [Build a Shared Space App tutorial](https://atproto.com/guides/shared-space-tutorial) is the quickest way in. The rest of this page walks through the same ideas in more depth.
-
 This guide assumes familiarity with public atproto. A Personal Data Server (PDS) stores an account's records and blobs. A space authority controls access to a space. Both services must support the same draft Spaces APIs as jetstream-spaces. Read the [protocol requirements](JETSTREAM_SPACES_APP_GUIDE.md#build-an-app-with-jetstream-spaces) before choosing services.
 
 ## How the app and jetstream-spaces split the work
@@ -81,14 +79,12 @@ Separately, jetstream-spaces exposes a public HTTP listener for authority callba
 
 ## Go and TypeScript SDKs
 
-Both SDKs implement the two clients above. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the control connection for other languages.
+The Go packages below are available in this checkout. A TypeScript SDK is in development. The [app WebSocket protocol](APP_WEBSOCKET_PROTOCOL.md) defines the control connection for other languages.
 
-| Integration task | TypeScript ([`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync)) | Go |
-| --- | --- | --- |
-| App control | `SpaceSyncController` connects the daemon to your catalogue and OAuth client. | [`appclient`](../appclient) connects the daemon to your catalogue and authorization backend. |
-| Archive replay and live events | `SpaceSyncStream`, with `SpaceSyncIndexer` to dispatch record and lifecycle events. | [`jetstream`](../jetstream) with `jetstream.WithSpaces()`. |
-
-Trailfeed uses the Go packages. For the same integration in TypeScript, see the [Build a Shared Space App tutorial](https://atproto.com/guides/shared-space-tutorial) on atproto.com.
+| Integration task | Go package |
+| --- | --- |
+| App control | [`appclient`](../appclient) connects the daemon to your catalogue and authorization backend. |
+| Archive replay and live events | [`jetstream`](../jetstream) with `jetstream.WithSpaces()`. |
 
 ## Register a space and authorize synchronization
 

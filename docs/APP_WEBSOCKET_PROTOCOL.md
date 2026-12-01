@@ -1,6 +1,6 @@
 # App WebSocket protocol, version 1
 
-This document specifies the connection between an app and jetstream-spaces. You don't need it if you use an SDK: TypeScript apps can use `SpaceSyncController` from [`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync), and Go apps can use [`appclient`](../appclient). Use this document to implement a client in another language, or to debug an existing one. The [app guide](JETSTREAM_SPACES_APP_GUIDE.md) explains OAuth grants, policy guards, projections, and deployment.
+This document specifies the connection between an app and jetstream-spaces. Use it to implement a client in TypeScript or another language. The [app guide](JETSTREAM_SPACES_APP_GUIDE.md) explains OAuth grants, policy guards, projections, and deployment.
 
 This wire contract is independent of any Go implementation. Go integrations can share [`protocol`](../protocol), the public request and response structs, envelopes, error type, method and error codes, connection constants, and limits used by both the daemon and app client. [`appclient`](../appclient) is an optional convenience package for Go apps; clients in other languages need only implement this document.
 
@@ -202,8 +202,6 @@ The Go `appclient.Client.Run(ctx)` loop reconnects with a capped delay until con
 A timeout or disconnect does not prove that the remote side did no work. Reconcile the catalogue and acquire fresh proofs instead of replaying uncertain messages. Keep app grants, the projection, and the daemon archive durable across process restarts.
 
 ## TypeScript implementation notes
-
-[`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync) already implements this protocol. These notes apply if you write your own TypeScript client instead.
 
 Use a server-side Node WebSocket library that can set handshake headers, enforce payload limits, and expose control frames. The browser API and Node APIs without custom header support cannot authenticate this protocol. Represent counters with `bigint`, but serialize only their decimal strings. Keep outgoing pending calls and incoming operations in separate maps.
 

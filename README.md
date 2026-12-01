@@ -9,7 +9,7 @@ Archive, replay, and streaming service for AT Protocol Spaces.
 
 jetstream-spaces runs next to your app's backend and syncs every Space your app follows. Your app tells it which spaces to follow and lends it read access from signed-in users. jetstream-spaces fetches and verifies records from each member's PDS, keeps them in a private archive, and serves them back to your app as one Jetstream-shaped stream with replay and live updates.
 
-New to space sync? Start with the [Space Sync guide](https://atproto.com/guides/space-sync) and the [Build a Shared Space App tutorial](https://atproto.com/guides/shared-space-tutorial) on atproto.com.
+New to space sync? Start with the [Space Sync guide](https://atproto.com/guides/space-sync) on atproto.com.
 
 Docker images are available [here](https://github.com/bluesky-social/jetstream-spaces/pkgs/container/jetstream-spaces).
 
@@ -17,12 +17,12 @@ Docker images are available [here](https://github.com/bluesky-social/jetstream-s
 
 Your app talks to jetstream-spaces over two private connections: a control connection that supplies the list of spaces and read authorization, and an event stream that delivers records.
 
-| Task | TypeScript | Go |
-| --- | --- | --- |
-| App control | `SpaceSyncController` from [`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync) | [`appclient`](appclient) |
-| Archive replay and live events | `SpaceSyncStream` and `SpaceSyncIndexer` from [`@bsky/space-sync`](https://npmx.dev/package/@bsky/space-sync) | [`jetstream`](jetstream) with `jetstream.WithSpaces()` |
+| Task | Go |
+| --- | --- |
+| App control | [`appclient`](appclient) |
+| Archive replay and live events | [`jetstream`](jetstream) with `jetstream.WithSpaces()` |
 
-jetstream-spaces only reads. In TypeScript, create spaces, manage members, and write records with [`@atproto/lex-space`](https://github.com/bluesky-social/atproto/tree/main/packages/lex/lex-space). The [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) specifies the control connection for clients in other languages.
+jetstream-spaces only reads. The [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) specifies the control connection for clients in other languages.
 
 ## User Documentation
 
@@ -33,7 +33,6 @@ jetstream-spaces only reads. In TypeScript, create spaces, manage members, and w
 
 ## Examples
 
-- [Build a Shared Space App](https://atproto.com/guides/shared-space-tutorial): a TypeScript shared calendar, built step by step.
 - [demo/trailfeed](demo/trailfeed/README.md): a Go activity-sharing app, with a [Docker Compose setup](demo/trailfeed/compose.yaml).
 
 ## Compiling
@@ -71,7 +70,7 @@ jetstream-spaces listens in two places:
 
 ## Configuration
 
-Every flag can also be set with the environment variable shown. `./bin/jetstream-spaces --help` prints the full list.
+Every flag except `--allow-loopback-upstreams` can also be set with the environment variable shown. `./bin/jetstream-spaces --help` prints the full list.
 
 ### Required
 
@@ -91,29 +90,27 @@ Every flag can also be set with the environment variable shown. `./bin/jetstream
 | `--debug-addr` | `JETSTREAM_SPACES_DEBUG_ADDR` | disabled | Private Prometheus `/metrics` listener (see [contrib/grafana](contrib/grafana/README.md)). |
 | `--log-level` | `JETSTREAM_SPACES_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON on stderr. |
 
-`--listen`, `--debug-listen`, and `JETSTREAM_SPACES_DEBUG_LISTEN` are older names for `--addr` and `--debug-addr`, and still work. If both debug address variables are set, `JETSTREAM_SPACES_DEBUG_ADDR` wins.
-
 ### Sync behavior
 
 | Flag | Environment variable | Default | Description |
 | --- | --- | --- | --- |
 | `--relay-only` | `JETSTREAM_SPACES_RELAY_ONLY` | `false` | Skip importing existing records; only relay writes that arrive after registration. Leave it off if your app needs a space's existing records. |
-| `--reconcile-interval` | | `1m` | How often to re-read your app's space list and each space's writers. |
-| `--full-inventory-interval` | | `24h` | How often to list every writer in full, to catch removed writers. |
+| `--reconcile-interval` | `JETSTREAM_SPACES_RECONCILE_INTERVAL` | `1m` | How often to re-read your app's space list and reconcile each space's writers. |
+| `--full-inventory-interval` | `JETSTREAM_SPACES_FULL_INVENTORY_INTERVAL` | `24h` | How often to list every writer in full to catch removed writers (capped at 72h; a full listing also runs whenever a space's saved revision is older than 72h). |
 | `--plc-url` | `JETSTREAM_SPACES_PLC_URL` | `https://plc.directory` | PLC directory used to resolve DIDs. |
 
 ### Limits
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--max-concurrent-spaces` | `256` | Spaces being synced at once. |
-| `--max-concurrent-per-host` | `16` | Concurrent requests to any one PDS or authority. |
-| `--max-acquisitions-per-second` | `100` | Read-credential requests per second, including at startup. |
-| `--did-cache-size` | `250000` | Cached DID and handle entries. |
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--max-concurrent-spaces` | `JETSTREAM_SPACES_MAX_CONCURRENT_SPACES` | `256` | Spaces being synced at once. |
+| `--max-concurrent-per-host` | `JETSTREAM_SPACES_MAX_CONCURRENT_PER_HOST` | `16` | Concurrent requests to any one PDS or authority. |
+| `--max-acquisitions-per-second` | `JETSTREAM_SPACES_MAX_ACQUISITIONS_PER_SECOND` | `100` | Read-credential requests per second, including at startup. |
+| `--did-cache-size` | `JETSTREAM_SPACES_DID_CACHE_SIZE` | `250000` | Cached DID and handle entries. |
 
 ### Development only
 
-`--allow-loopback-upstreams` permits plain-HTTP loopback PDSes, authorities, and public Jetstream fixtures, plus an `http://localhost:<port>` public origin. Don't use it in production.
+`--allow-loopback-upstreams` (CLI-only; intentionally has no environment variable as a security measure) permits plain-HTTP loopback PDSes, authorities, and public Jetstream fixtures, plus an `http://localhost:<port>` public origin. Don't use it in production.
 
 ## Running with Docker
 
