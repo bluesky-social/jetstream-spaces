@@ -7,21 +7,33 @@
 
 Archive, replay, and streaming service for AT Protocol Spaces.
 
+jetstream-spaces runs next to your app's backend and syncs every Space your app follows. Your app tells it which spaces to follow and lends it read access from signed-in users. jetstream-spaces fetches and verifies records from each member's PDS, keeps them in a private archive, and serves them back to your app as one Jetstream-shaped stream with replay and live updates.
+
+New to space sync? Start with the [Space Sync guide](https://atproto.com/guides/space-sync) on atproto.com.
+
 Docker images are available [here](https://github.com/bluesky-social/jetstream-spaces/pkgs/container/jetstream-spaces).
+
+## Client SDKs
+
+Your app talks to jetstream-spaces over two private connections: a control connection that supplies the list of spaces and read authorization, and an event stream that delivers records.
+
+| Task | Go |
+| --- | --- |
+| App control | [`appclient`](appclient) |
+| Archive replay and live events | [`jetstream`](jetstream) with `jetstream.WithSpaces()` |
+
+jetstream-spaces only reads. The [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) specifies the control connection for clients in other languages.
 
 ## User Documentation
 
-See [how jetstream-spaces fits into your app](docs/HOW_JETSTREAM_SPACES_FITS.md) for an overview and end-to-end flows.
-
-See the [app development guide](docs/JETSTREAM_SPACES_APP_GUIDE.md) for usage and integration documentation.
-
-See the [app WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md) for the `/app` control connection specification.
-
-See [security and network boundaries](docs/SECURITY_BOUNDARY.md) for listener isolation and reverse-proxy routing.
+- [How jetstream-spaces fits into your app](docs/HOW_JETSTREAM_SPACES_FITS.md): an overview and end-to-end flows, using the trailfeed demo.
+- [App development guide](docs/JETSTREAM_SPACES_APP_GUIDE.md): the full integration reference, including authorization, recovery, and failure paths.
+- [App WebSocket protocol](docs/APP_WEBSOCKET_PROTOCOL.md): the `/app` control connection specification, for SDK implementers.
+- [Security and network boundaries](docs/SECURITY_BOUNDARY.md): listener isolation and reverse-proxy routing.
 
 ## Examples
 
-See [demo/trailfeed](demo/trailfeed/README.md) for an example Spaces app and [Docker Compose setup](demo/trailfeed/compose.yaml).
+- [demo/trailfeed](demo/trailfeed/README.md): a Go activity-sharing app, with a [Docker Compose setup](demo/trailfeed/compose.yaml).
 
 ## Compiling
 
@@ -51,11 +63,54 @@ Start the daemon:
   --data-dir ./data/jetstream-spaces
 ```
 
-`./bin/jetstream-spaces --help` lists all flags and `JETSTREAM_SPACES_*` environment variables. Pass `--debug-addr 127.0.0.1:6060` to serve Prometheus metrics on `/metrics` (see [contrib/grafana](contrib/grafana/README.md)).
+jetstream-spaces listens in two places:
 
-Use `JETSTREAM_SPACES_ADDR`, `JETSTREAM_SPACES_DEBUG_ADDR`, and `JETSTREAM_SPACES_PLC_URL` to set `--addr`, `--debug-addr`, and `--plc-url` through the environment.
-The former names `--listen`, `--debug-listen`, and `JETSTREAM_SPACES_DEBUG_LISTEN` remain supported for compatibility.
-If both debug address environment variables are set, `JETSTREAM_SPACES_DEBUG_ADDR` takes precedence.
+- `--addr` is private: only your app's backend should reach it. It serves the `/app` control connection and the event stream for every space you sync.
+- `--notification-listen` receives callbacks from space authorities. Put it behind an HTTPS reverse proxy at the address you set with `--public-origin`. See [security and network boundaries](docs/SECURITY_BOUNDARY.md#public-notification-listener-and-reverse-proxy) for the two routes to forward.
+
+## Configuration
+
+Every flag except `--allow-loopback-upstreams` can also be set with the environment variable shown. `./bin/jetstream-spaces --help` prints the full list.
+
+### Required
+
+| Flag | Environment variable | Description |
+| --- | --- | --- |
+| `--public-origin` | `JETSTREAM_SPACES_PUBLIC_ORIGIN` | Public HTTPS origin (port 443) that space authorities send notifications to. Keep it stable across restarts. |
+| `--public-jetstream-url` | `JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL` | Public Jetstream root, used only for account events such as deactivations and deletions. |
+| `--broker-token-file` | `JETSTREAM_SPACES_BROKER_TOKEN_FILE` | File containing the shared secret your app uses to authenticate the control connection. |
+
+### Listeners and storage
+
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--addr` | `JETSTREAM_SPACES_ADDR` | `127.0.0.1:3002` | Private listener for app control, the event stream, archive downloads, and status. |
+| `--notification-listen` | `JETSTREAM_SPACES_NOTIFICATION_LISTEN` | `:3004` | Public listener for authority callbacks. |
+| `--data-dir` | `JETSTREAM_SPACES_DATA_DIR` | `./data/jetstream-spaces` | Archive and sync state. Keep it durable and back it up; it also holds the secret behind per-space notification tokens. |
+| `--debug-addr` | `JETSTREAM_SPACES_DEBUG_ADDR` | disabled | Private Prometheus `/metrics` listener (see [contrib/grafana](contrib/grafana/README.md)). |
+| `--log-level` | `JETSTREAM_SPACES_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON on stderr. |
+
+### Sync behavior
+
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--relay-only` | `JETSTREAM_SPACES_RELAY_ONLY` | `false` | Skip importing existing records; only relay writes that arrive after registration. Leave it off if your app needs a space's existing records. |
+| `--reconcile-interval` | `JETSTREAM_SPACES_RECONCILE_INTERVAL` | `1m` | How often to re-read your app's space list and reconcile each space's writers. |
+| `--full-inventory-interval` | `JETSTREAM_SPACES_FULL_INVENTORY_INTERVAL` | `24h` | How often to list every writer in full to catch removed writers (capped at 72h; a full listing also runs whenever a space's saved revision is older than 72h). |
+| `--plc-url` | `JETSTREAM_SPACES_PLC_URL` | `https://plc.directory` | PLC directory used to resolve DIDs. |
+
+### Limits
+
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--max-concurrent-spaces` | `JETSTREAM_SPACES_MAX_CONCURRENT_SPACES` | `256` | Spaces being synced at once. |
+| `--max-concurrent-per-host` | `JETSTREAM_SPACES_MAX_CONCURRENT_PER_HOST` | `16` | Concurrent requests to any one PDS or authority. |
+| `--max-acquisitions-per-second` | `JETSTREAM_SPACES_MAX_ACQUISITIONS_PER_SECOND` | `100` | Read-credential requests per second, including at startup. |
+| `--did-cache-size` | `JETSTREAM_SPACES_DID_CACHE_SIZE` | `250000` | Cached DID and handle entries. |
+
+### Development only
+
+`--allow-loopback-upstreams` (CLI-only; intentionally has no environment variable as a security measure) permits plain-HTTP loopback PDSes, authorities, and public Jetstream fixtures, plus an `http://localhost:<port>` public origin. Don't use it in production.
 
 ## Running with Docker
 
