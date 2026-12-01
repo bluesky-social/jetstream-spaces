@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
+	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/internal/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/internal/testhttp"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
@@ -139,7 +139,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 		require.NoError(t, err)
 		response, err := testhttp.Client(t).Do(request)
 		if err == nil {
-			var status jetstreamspacesapi.JetstreamSpacesGetStatus_Output
+			var status jetstreamspacesapi.GetStatus_Output
 			decodeErr := json.NewDecoder(response.Body).Decode(&status)
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK && decodeErr == nil {

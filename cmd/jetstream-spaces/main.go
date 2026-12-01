@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
+	"github.com/bluesky-social/jetstream-spaces/internal/core"
+	"github.com/bluesky-social/jetstream-spaces/internal/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
-	"github.com/bluesky-social/jetstream-spaces/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/urfave/cli/v3"
@@ -106,7 +106,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 	if err != nil || brokerSecret == "" {
 		return errors.New(brokerFileError)
 	}
-	client := jetstreamspaces.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
+	client := core.DefaultHTTPClient(cmd.Bool("allow-loopback-upstreams"))
 	var logLevel slog.Level
 	if err := logLevel.UnmarshalText([]byte(cmd.String("log-level"))); err != nil {
 		return fmt.Errorf("invalid --log-level: %w", err)
@@ -131,7 +131,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 		}
 		dir.SetPLCURL(plcURL.String())
 	}
-	source, err := jetstreamspaces.New(jetstreamspaces.Options{
+	source, err := core.New(core.Options{
 		Directory:                dir,
 		BrokerSecret:             brokerSecret,
 		PublicOrigin:             cmd.String("public-origin"),
