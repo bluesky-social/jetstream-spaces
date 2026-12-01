@@ -10,7 +10,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/dunglas/httpsfv v1.1.2
 	github.com/earthboundkid/versioninfo/v2 v2.24.1
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/hyphacoop/go-dasl v0.8.0
 	github.com/ipfs/go-cid v0.6.2
 	github.com/jcalabro/atmos v0.8.0
