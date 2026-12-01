@@ -35,8 +35,8 @@ func seedLegacyMigrationHeads(t *testing.T, ctx context.Context, sink *archive.S
 	hash := lthash.New()
 	hash.Add(indexElement("com.example.record/same", recordCID))
 	heads := []repoHead{
-		{Author: "did:web:migration-a.example", Rev: syntax.NewTIDFromInteger(100).String(), Hash: hash.Sum256(), Lanes: hash.Export(), Epoch: 7},
-		{Author: "did:web:migration-b.example", Rev: syntax.NewTIDFromInteger(200).String(), Hash: hash.Sum256(), Lanes: hash.Export(), Epoch: 9},
+		{Author: "did:web:migration-a.example", Rev: syntax.NewTIDFromInteger(100).String(), Hash: hash.Sum256(), Lanes: hash.Bytes(), Epoch: 7},
+		{Author: "did:web:migration-b.example", Rev: syntax.NewTIDFromInteger(200).String(), Hash: hash.Sum256(), Lanes: hash.Bytes(), Epoch: 9},
 	}
 	sort.Slice(heads, func(i, j int) bool { return headIndexKey(ref, heads[i].Author) < headIndexKey(ref, heads[j].Author) })
 	legacy := make([][]byte, len(heads))

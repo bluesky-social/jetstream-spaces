@@ -13,6 +13,7 @@ import (
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 )
 
 // cheerRKey makes one cheer per account and activity. Retries cannot create a
@@ -131,7 +132,7 @@ func (a *App) cheerActivityForm(w http.ResponseWriter, r *http.Request) {
 		webError(w, "This activity is not available.", http.StatusNotFound)
 		return
 	}
-	subject := syntax.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
+	subject := spaces.NewSpaceURI(spaceRef, ownerDID, collection, recordKey).String()
 	var opErr error
 	var verb, notice string
 	if action == "add" {

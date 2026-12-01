@@ -50,10 +50,8 @@ type SpaceMember struct {
 	Write bool
 }
 
-type putMembersInput = atproto.MemberspacePutMembers_Input
-
-func memberInput(space, did string, read, write bool) putMembersInput {
-	return putMembersInput{Space: space, Members: []atproto.MemberspaceDefs_Member{{Did: did, Read: read, Write: write}}}
+func memberInput(space, did string, read, write bool) atproto.MemberspacePutMembers_Input {
+	return atproto.MemberspacePutMembers_Input{Space: space, Members: []*atproto.MemberspaceDefs_Member{{Did: did, Read: read, Write: write}}}
 }
 
 func initWebStore(ctx context.Context, store *Store) error {

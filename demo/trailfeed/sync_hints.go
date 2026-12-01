@@ -14,7 +14,7 @@ import (
 const hintRetryBudget = 3 * time.Second
 
 func (a *App) ownSpaceRef(did string) syntax.SpaceRef {
-	return syntax.SpaceRef("at://" + did + "/space/" + a.cfg.SpaceType + "/self")
+	return syntax.NewSpaceRef(syntax.DID(did), syntax.NSID(a.cfg.SpaceType), "self")
 }
 
 // notifySpaceHint runs after the caller releases policyMu. Hint delivery never

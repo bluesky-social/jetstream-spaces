@@ -14,8 +14,8 @@ import (
 const (
 	trailType  = "rehab.syndrome.trailfeed"
 	boardType  = "com.example.board"
-	trailSpace = "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/rehab.syndrome.trailfeed/self"
-	boardSpace = "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/self"
+	trailSpace = "at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/rehab.syndrome.trailfeed/self"
+	boardSpace = "at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/self"
 )
 
 func TestSpaceTypeFilterParity(t *testing.T) {

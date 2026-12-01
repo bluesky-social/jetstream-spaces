@@ -28,7 +28,6 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
@@ -36,6 +35,7 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
@@ -543,7 +543,7 @@ func newLoadSnapshot(records []fixtureRecord) (*loadSnapshot, error) {
 		path := record.collection.String() + "/" + record.rkey.String()
 		hash.Add([]byte(path + "/" + c.String()))
 	}
-	s.hash, s.lanes = hash.Sum256(), hash.Export()
+	s.hash, s.lanes = hash.Sum256(), hash.Bytes()
 	return s, nil
 }
 func (s *loadSnapshot) commit(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID) (*spaces.Commit, error) {
@@ -945,7 +945,7 @@ func (f *loadFixture) pds(w http.ResponseWriter, r *http.Request) {
 				f.fail(w, err)
 				return
 			}
-			uri := syntax.NewSpaceURI(ref, did, record.collection, record.rkey)
+			uri := spaces.NewSpaceURI(ref, did, record.collection, record.rkey)
 			f.host.setMAC(w, r, "atproto-space-record", fixtureRecordContext(uri, recordCID))
 			_ = json.NewEncoder(w).Encode(map[string]any{"uri": uri.String(), "cid": recordCID.String(), "value": value})
 			return

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var refA = mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/a")
-var refB = mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/b")
+var refA = mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/a")
+var refB = mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/b")
 
 func mustRef(raw string) syntax.SpaceRef {
 	ref, err := syntax.ParseSpaceRef(raw)

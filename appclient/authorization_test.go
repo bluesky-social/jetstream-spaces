@@ -27,7 +27,7 @@ func TestAuthorizationStrictRequestBounds(t *testing.T) {
 		calls++
 		return ErrNoEligibleGrant
 	}})
-	for _, raw := range []string{`null`, `[]`, `{}`, `{} {}`, `{"space":"` + refA.String() + `","unexpected":true}`, `{"space":"at://handle.example/space/com.example.board/a"}`, authorizationBody(make([]string, 9)), authorizationBody([]string{strings.Repeat("界", 257)}), strings.Repeat(" ", 16<<10) + authorizationBody(nil), `{"space":"` + refA.String() + `","excludeGrantIds":null}`} {
+	for _, raw := range []string{`null`, `[]`, `{}`, `{} {}`, `{"space":"` + refA.String() + `","unexpected":true}`, `{"space":"at:space/handle.example/com.example.board/a"}`, authorizationBody(make([]string, 9)), authorizationBody([]string{strings.Repeat("界", 257)}), strings.Repeat(" ", 16<<10) + authorizationBody(nil), `{"space":"` + refA.String() + `","excludeGrantIds":null}`} {
 		_, err := invoke(s, "getAuthorization", raw)
 		assertCode(t, err, "InvalidRequest")
 	}

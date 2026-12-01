@@ -141,6 +141,8 @@ func (m *Manager) notifySpaceUpdate(w http.ResponseWriter, r *http.Request) {
 	receipt := sourceReceipt{Space: ref}
 	valid := true
 	switch {
+	case input.Update == nil:
+		valid = false
 	case input.Update.SpaceDefs_RepoWrite != nil:
 		update := input.Update.SpaceDefs_RepoWrite
 		did, didErr := syntax.ParseDID(update.Repo)

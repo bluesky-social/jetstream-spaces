@@ -85,7 +85,7 @@ func TestCatalogueSnapshotExpiresAfterIdleTimeout(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
+		refC := mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/c")
 		backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}}
 		s := server(t, backend)
 		defer s.catalogue.clear()
@@ -112,7 +112,7 @@ func TestCatalogueContinuationAdmissionRenewsExpiry(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
+		refC := mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/c")
 		s := server(t, &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}})
 		defer s.catalogue.clear()
 		first := page(t, s, `{"limit":1}`)
@@ -141,7 +141,7 @@ func TestCatalogueResponseFailureRetiresSnapshot(t *testing.T) {
 
 	for _, continuation := range []bool{false, true} {
 		t.Run(map[bool]string{false: "first-page", true: "continuation"}[continuation], func(t *testing.T) {
-			refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
+			refC := mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/c")
 			backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}}
 			s := server(t, backend)
 			defer s.catalogue.clear()
@@ -200,7 +200,7 @@ func TestCatalogueFailedResponseDoesNotRetireReplacement(t *testing.T) {
 func TestCatalogueFailedResponseDoesNotRetireLaterPage(t *testing.T) {
 	t.Parallel()
 
-	refC := mustRef("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/space/com.example.board/c")
+	refC := mustRef("at:space/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.example.board/c")
 	backend := &memoryBackend{spaces: []syntax.SpaceRef{refA, refB, refC}}
 	s := server(t, backend)
 	defer s.catalogue.clear()

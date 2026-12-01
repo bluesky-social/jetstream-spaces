@@ -47,7 +47,7 @@ func localAddress(t *testing.T) string {
 func identityCLIArgs(t *testing.T, plcURL string, allowLoopback bool, providerCalls *atomic.Int32) []string {
 	t.Helper()
 	const did = "did:plc:abcdefghijklmnopqrstuvwx"
-	space := "at://" + did + "/space/com.example.board/test"
+	space := "at:space/" + did + "/com.example.board/test"
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/network.bsky.jetstream.subscribeEvents" {
 			http.NotFound(w, r)
@@ -264,7 +264,7 @@ func TestCLIIdentityLoopbackRequiresExplicitOptIn(t *testing.T) {
 			}
 		}
 		method := syntax.NSID("com.atproto.space.notifySpaceUpdate")
-		body, _ := json.Marshal(map[string]any{"space": "at://" + did + "/space/com.example.board/test", "token": "wrong-token", "update": map[string]string{"$type": "com.atproto.space.notifySpaceUpdate#spaceDeleted"}})
+		body, _ := json.Marshal(map[string]any{"space": "at:space/" + did + "/com.example.board/test", "token": "wrong-token", "update": map[string]string{"$type": "com.atproto.space.notifySpaceUpdate#spaceDeleted"}})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+notificationAddress+"/xrpc/"+method.String(), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		response, err := testhttp.Client(t).Do(req)

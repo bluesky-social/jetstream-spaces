@@ -9,12 +9,12 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/require"
 )

@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/agnostic"
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
@@ -31,6 +31,7 @@ import (
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -233,7 +234,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 		delegation := f.signedToken(f.userKey, jwt.MapClaims{"iss": "did:web:user.example", "aud": "did:web:authority.example", "space": input.Space, "exp": time.Now().Add(lifetime).Unix(), "jti": fmt.Sprint(f.serial)})
 		out := protocol.GetAuthorizationResult{Space: input.Space, DelegationToken: delegation, GrantID: grant}
 		if f.confidential {
-			attestation, err := f.config.NewClientAttestation("did:web:authority.example")
+			attestation, err := spaces.NewClientAttestation(&f.config, "did:web:authority.example")
 			if err != nil {
 				f.t.Error(err)
 				authorizationFixtureError(w, 500, "InternalError")
@@ -404,7 +405,7 @@ func (f *authorizationFixture) serveHTTP(w http.ResponseWriter, r *http.Request)
 				_ = json.NewEncoder(w).Encode(ops)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(atproto.SpaceListRepoOps_Output{Ops: []atproto.SpaceListRepoOps_OpEntry{}})
+			_ = json.NewEncoder(w).Encode(agnostic.SpaceListRepoOps_Output{Ops: []*agnostic.SpaceListRepoOps_OpEntry{}})
 		}
 	default:
 		http.NotFound(w, r)

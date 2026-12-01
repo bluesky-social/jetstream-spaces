@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/jetstream-spaces/appclient"
 	"github.com/stretchr/testify/assert"
@@ -25,7 +26,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 	require.NoError(t, err)
 	app.appClient = client
 	owner := webOwnerDID
-	space := "at://" + owner + "/space/com.example.trailfeed/self"
+	space := "at:space/" + owner + "/com.example.trailfeed/self"
 	var created, got, put bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -55,7 +56,7 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"members": []any{}})
 		case "/xrpc/com.atproto.memberspace.putMembers":
-			var input putMembersInput
+			var input atproto.MemberspacePutMembers_Input
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Error(err)
 				return
@@ -87,7 +88,7 @@ func TestCreateOwnSpaceRejectsPublicPolicy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	app.appClient = client
-	space := "at://" + webOwnerDID + "/space/com.example.trailfeed/self"
+	space := "at:space/" + webOwnerDID + "/com.example.trailfeed/self"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/xrpc/com.atproto.space.createSpace":

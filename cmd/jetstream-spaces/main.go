@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstreamspaces"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/urfave/cli/v3"
 )

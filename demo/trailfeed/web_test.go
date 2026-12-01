@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 const (
 	webOwnerDID  = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 	webReaderDID = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
-	webSpaceRef  = "at://" + webOwnerDID + "/space/com.example.trailfeed/self"
+	webSpaceRef  = "at:space/" + webOwnerDID + "/com.example.trailfeed/self"
 )
 
 func webTestApp(t *testing.T) *App {
@@ -115,7 +116,7 @@ func TestWebUncertainRevocationStaysDeniedUntilConfirmedAdd(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":"UncertainOutcome"}`))
 		case "/xrpc/com.atproto.memberspace.putMembers":
-			var input putMembersInput
+			var input atproto.MemberspacePutMembers_Input
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&input))
 			assert.False(t, input.Space != webSpaceRef || input.Members[0].Did != webReaderDID || !input.Members[0].Read || input.Members[0].Write, "bad reader policy: %+v", input)
 			w.WriteHeader(http.StatusOK)

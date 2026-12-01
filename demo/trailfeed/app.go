@@ -13,10 +13,10 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/appclient"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 )
 
 const (

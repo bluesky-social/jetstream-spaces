@@ -16,8 +16,8 @@ import (
 const (
 	projOwner      = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 	projOther      = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
-	projSpace      = "at://" + projOwner + "/space/com.example.trailfeed/self"
-	projOtherSpace = "at://" + projOther + "/space/com.example.trailfeed/self"
+	projSpace      = "at:space/" + projOwner + "/com.example.trailfeed/self"
+	projOtherSpace = "at:space/" + projOther + "/com.example.trailfeed/self"
 	projCollection = "com.example.trailactivity"
 	projCheer      = "com.example.trailcheer"
 	projSpaceType  = "com.example.trailfeed"

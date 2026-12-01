@@ -18,8 +18,8 @@ import (
 	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
-	"github.com/bluesky-social/indigo/atproto/spaces"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )
@@ -306,7 +306,7 @@ func (a *App) readRouteBlob(ctx context.Context, activity Activity) (routeView, 
 	}
 	options := spaces.CredentialExchangeOptions{}
 	if a.oauth.Config.IsConfidential() {
-		attestation, err := a.oauth.Config.NewClientAttestation(ref.SpaceAuthority())
+		attestation, err := spaces.NewClientAttestation(a.oauth.Config, ref.SpaceAuthority())
 		if err != nil {
 			return routeView{}, err
 		}
