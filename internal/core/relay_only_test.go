@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func relayStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime, done func(jetstreamspacesapi.JetstreamSpacesGetStatus_Output) bool) jetstreamspacesapi.JetstreamSpacesGetStatus_Output {
+func relayStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime, done func(jetstreamspacesapi.GetStatus_Output) bool) jetstreamspacesapi.GetStatus_Output {
 	t.Helper()
 	for {
 		status := authorizationStatus(t, ctx, runtime)
@@ -65,7 +65,7 @@ func TestRelayOnlyBootRegistersEverySpaceWithoutBackfill(t *testing.T) {
 	if repoCalls, listCalls, _ := f.counts(); repoCalls != 0 || listCalls != 0 {
 		t.Fatalf("relay-only readiness downloaded or inventoried writers: repo=%d list=%d", repoCalls, listCalls)
 	}
-	status := relayStatus(t, ctx, runtime, func(status jetstreamspacesapi.JetstreamSpacesGetStatus_Output) bool {
+	status := relayStatus(t, ctx, runtime, func(status jetstreamspacesapi.GetStatus_Output) bool {
 		if len(status.Sources) != 3 {
 			return false
 		}
@@ -137,7 +137,7 @@ func TestRelayOnlyNotifiedWriterSnapshotsThenRelaysOps(t *testing.T) {
 	ref := f.refs[0]
 	repo := f.repos[ref]
 	manager, runtime, _ := startAuthorizationFixture(t, ctx, f, t.TempDir(), "fixture-broker")
-	relayStatus(t, ctx, runtime, func(status jetstreamspacesapi.JetstreamSpacesGetStatus_Output) bool {
+	relayStatus(t, ctx, runtime, func(status jetstreamspacesapi.GetStatus_Output) bool {
 		return status.CompletedSpaces == 1
 	})
 	if repoCalls, _, _ := f.counts(); repoCalls != 0 {

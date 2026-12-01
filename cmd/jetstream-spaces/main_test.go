@@ -139,7 +139,7 @@ func runUntilIdentityFailure(t *testing.T, args []string) {
 		require.NoError(t, err)
 		response, err := testhttp.Client(t).Do(request)
 		if err == nil {
-			var status jetstreamspacesapi.JetstreamSpacesGetStatus_Output
+			var status jetstreamspacesapi.GetStatus_Output
 			decodeErr := json.NewDecoder(response.Body).Decode(&status)
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK && decodeErr == nil {

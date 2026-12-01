@@ -36,7 +36,7 @@ func TestAuthorizationStatusPaginationPreservesTotalsAndCoverage(t *testing.T) {
 		}
 		response, err := server.Client().Get(server.URL + "?" + query.Encode())
 		require.NoError(t, err)
-		var page jetstreamspacesapi.JetstreamSpacesGetStatus_Output
+		var page jetstreamspacesapi.GetStatus_Output
 		err = json.NewDecoder(response.Body).Decode(&page)
 		_ = response.Body.Close()
 		if err != nil || response.StatusCode != 200 {

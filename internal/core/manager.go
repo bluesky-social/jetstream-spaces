@@ -1044,7 +1044,7 @@ func optionalString(value string) *string {
 	return &value
 }
 
-func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.JetstreamSpacesGetStatus_Output {
+func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.GetStatus_Output {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	connected := m.accountClient != nil && m.accountClient.Stats().LiveConnected
@@ -1071,11 +1071,11 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 	if limit > 0 {
 		end = min(end, start+limit)
 	}
-	out := &jetstreamspacesapi.JetstreamSpacesGetStatus_Output{
+	out := &jetstreamspacesapi.GetStatus_Output{
 		Phase: m.phase, Error: optionalString(m.globalError), KnownSpaces: int64(len(refs)), CompletedSpaces: completed,
 		ArchiveId: optionalString(m.archiveID),
-		Sources:   make([]jetstreamspacesapi.JetstreamSpacesGetStatus_Source, 0, end-start),
-		Account:   jetstreamspacesapi.JetstreamSpacesGetStatus_Account{Connected: connected, ReceivedCursor: strconv.FormatUint(m.accountReceived, 10), AppliedCursor: strconv.FormatUint(m.accountApplied, 10), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
+		Sources:   make([]*jetstreamspacesapi.GetStatus_Source, 0, end-start),
+		Account:   &jetstreamspacesapi.GetStatus_Account{Connected: connected, ReceivedCursor: strconv.FormatUint(m.accountReceived, 10), AppliedCursor: strconv.FormatUint(m.accountApplied, 10), Error: optionalString(m.accountError), ReplayGapAt: optionalString(m.replayGapAt)},
 	}
 	now := time.Now()
 	for _, ref := range refs[start:end] {
@@ -1094,7 +1094,7 @@ func (m *Manager) statusPage(after string, limit int) *jetstreamspacesapi.Jetstr
 			}
 			w.mu.Unlock()
 		}
-		source := jetstreamspacesapi.JetstreamSpacesGetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
+		source := &jetstreamspacesapi.GetStatus_Source{Space: ref.String(), Complete: m.completed[ref], Error: optionalString(m.errors[ref.String()]), Authorization: &state, CredentialExpiresAt: expiry}
 		out.Sources = append(out.Sources, source)
 	}
 	if end < len(refs) && end > start {

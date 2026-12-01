@@ -452,14 +452,14 @@ func startAuthorizationFixture(t *testing.T, ctx context.Context, f *authorizati
 	return manager, runtime, stop
 }
 
-func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime) jetstreamspacesapi.JetstreamSpacesGetStatus_Output {
+func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Runtime) jetstreamspacesapi.GetStatus_Output {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+runtime.Addr()+"/xrpc/network.bsky.jetstream.spaces.getStatus?limit=1000", nil)
 	require.NoError(t, err)
 	response, err := testhttp.Client(t).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
-	var status jetstreamspacesapi.JetstreamSpacesGetStatus_Output
+	var status jetstreamspacesapi.GetStatus_Output
 	if response.StatusCode != 200 {
 		t.Fatalf("status HTTP %d", response.StatusCode)
 	}
@@ -467,7 +467,7 @@ func authorizationStatus(t *testing.T, ctx context.Context, runtime *archive.Run
 	return status
 }
 
-func waitAuthorizationState(t *testing.T, ctx context.Context, runtime *archive.Runtime, expected string) jetstreamspacesapi.JetstreamSpacesGetStatus_Output {
+func waitAuthorizationState(t *testing.T, ctx context.Context, runtime *archive.Runtime, expected string) jetstreamspacesapi.GetStatus_Output {
 	t.Helper()
 	for {
 		status := authorizationStatus(t, ctx, runtime)
