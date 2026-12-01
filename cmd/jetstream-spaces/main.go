@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bluesky-social/jetstream-spaces/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
 	"github.com/bluesky-social/jetstream-spaces/internal/core"
+	"github.com/bluesky-social/jetstream-spaces/internal/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/spaces"
 	"github.com/prometheus/client_golang/prometheus"

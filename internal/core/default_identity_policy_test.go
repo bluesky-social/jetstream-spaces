@@ -14,7 +14,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	"github.com/bluesky-social/jetstream-spaces/identitycache"
+	"github.com/bluesky-social/jetstream-spaces/internal/identitycache"
 	"github.com/stretchr/testify/require"
 )
 

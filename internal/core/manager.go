@@ -24,9 +24,9 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
-	"github.com/bluesky-social/jetstream-spaces/identitycache"
+	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/internal/api/jetstreamspaces"
 	"github.com/bluesky-social/jetstream-spaces/internal/appwire"
+	"github.com/bluesky-social/jetstream-spaces/internal/identitycache"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/spaces"

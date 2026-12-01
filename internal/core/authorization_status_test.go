@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
-	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/api/jetstreamspaces"
+	jetstreamspacesapi "github.com/bluesky-social/jetstream-spaces/internal/api/jetstreamspaces"
 	"github.com/stretchr/testify/require"
 )
 
