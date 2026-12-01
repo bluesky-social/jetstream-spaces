@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
@@ -193,7 +194,7 @@ func TestWorkerRenewsRegistrationAndCredentialWithoutReplacingInFlightHandle(t *
 	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/xrpc/com.atproto.space.authorizeSpaceSync":
-			var input spaces.AuthorizeSpaceSyncInput
+			var input atproto.SpaceAuthorizeSpaceSync_Input
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Space != ref.String() || input.DelegationToken == nil || input.CredentialKey == "" {
 				t.Errorf("invalid renewal credential body: %+v %v", input, err)
 			}

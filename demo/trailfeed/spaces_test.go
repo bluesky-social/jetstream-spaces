@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/jetstream-spaces/appclient"
 	"github.com/stretchr/testify/assert"
@@ -55,12 +56,12 @@ func TestCreateOwnSpaceUsesCurrentSpaceAPI(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"members": []any{}})
 		case "/xrpc/com.atproto.memberspace.putMembers":
-			var input putMembersInput
+			var input atproto.MemberspacePutMembers_Input
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Error(err)
 				return
 			}
-			assert.False(t, input.Space != space || input.Members[0].DID != owner || !input.Members[0].Read || !input.Members[0].Write, "unexpected putMember input: %+v", input)
+			assert.False(t, input.Space != space || input.Members[0].Did != owner || !input.Members[0].Read || !input.Members[0].Write, "unexpected putMember input: %+v", input)
 			put = true
 			_ = json.NewEncoder(w).Encode(map[string]any{})
 		default:

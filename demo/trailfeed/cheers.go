@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/spaces"
@@ -43,14 +44,14 @@ func (a *App) createCheer(ctx context.Context, api *atclient.APIClient, viewer *
 		Space: own.Space, Repo: viewer.DID, Collection: a.cfg.CheerCollection,
 		Rkey: rkey, Record: raw,
 	}
-	var result createRecordOutput
+	var result atproto.SpaceCreateRecord_Output
 	if err := nativeRPC(ctx, api, "com.atproto.space.createRecord", nil, input, &result); err != nil {
 		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.Name == "RecordAlreadyExists" {
 			return nil
 		}
 		return err
 	}
-	uri, err := syntax.ParseSpaceURI(result.URI)
+	uri, err := syntax.ParseSpaceURI(result.Uri)
 	if err != nil || uri.SpaceRef().String() != own.Space || uri.Repo().String() != viewer.DID ||
 		uri.Collection().String() != a.cfg.CheerCollection || uri.RecordKey().String() != rkey {
 		return errors.New("host returned a different cheer address")

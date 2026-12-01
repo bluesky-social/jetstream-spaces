@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/indigo/dasl/star"
-	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 )

@@ -24,9 +24,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 	jetstream "github.com/bluesky-social/jetstream-spaces/jetstream"
@@ -34,7 +36,6 @@ import (
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/protocol"
 	"github.com/bluesky-social/jetstream-spaces/spaces"
-	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/ipfs/go-cid"
@@ -542,7 +543,7 @@ func newLoadSnapshot(records []fixtureRecord) (*loadSnapshot, error) {
 		path := record.collection.String() + "/" + record.rkey.String()
 		hash.Add([]byte(path + "/" + c.String()))
 	}
-	s.hash, s.lanes = hash.Sum256(), hash.Export()
+	s.hash, s.lanes = hash.Sum256(), hash.Bytes()
 	return s, nil
 }
 func (s *loadSnapshot) commit(ref syntax.SpaceRef, did syntax.DID, rev syntax.TID) (*spaces.Commit, error) {
@@ -744,7 +745,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/xrpc/com.atproto.space.authorizeSpaceSync":
-		var input spaces.AuthorizeSpaceSyncInput
+		var input atproto.SpaceAuthorizeSpaceSync_Input
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			f.fail(w, err)
 			return
@@ -794,7 +795,7 @@ func (f *loadFixture) authority(w http.ResponseWriter, r *http.Request) {
 		}
 		f.notifyTokens.Store(ref, input.Notify.Token)
 		f.registrations.Add(1)
-		_ = json.NewEncoder(w).Encode(spaces.AuthorizeSpaceSyncOutput{Credential: token})
+		_ = json.NewEncoder(w).Encode(atproto.SpaceAuthorizeSpaceSync_Output{Credential: token})
 	case "/xrpc/com.atproto.space.listWriters":
 		f.inventories.Add(1)
 		ref, err := syntax.ParseSpaceRef(r.URL.Query().Get("space"))

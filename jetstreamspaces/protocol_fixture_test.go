@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
@@ -283,15 +284,15 @@ type fixtureWriterPage struct {
 }
 
 func (p fixtureWriterPage) MarshalJSON() ([]byte, error) {
-	out := spaces.ListWritersOutput{Repos: make([]spaces.ListWritersReposElem, 0, len(p.Repos)), Cursor: p.Cursor}
+	out := atproto.SpaceListWriters_Output{Repos: make([]*atproto.SpaceListWriters_Output_Repos_Elem, 0, len(p.Repos)), Cursor: p.Cursor}
 	for _, entry := range p.Repos {
-		var update spaces.ListWritersReposElem
+		var update atproto.SpaceListWriters_Output_Repos_Elem
 		if entry.Removed {
-			update.RepoRemoved = &spaces.DefsRepoRemoved{Repo: entry.Did, SpaceRev: entry.SpaceRev}
+			update.SpaceDefs_RepoRemoved = &atproto.SpaceDefs_RepoRemoved{Repo: entry.Did, SpaceRev: entry.SpaceRev}
 		} else {
-			update.RepoWrite = &spaces.DefsRepoWrite{Repo: entry.Did, RepoRev: entry.RepoRev, SpaceRev: entry.SpaceRev, Data: entry.Data}
+			update.SpaceDefs_RepoWrite = &atproto.SpaceDefs_RepoWrite{Repo: entry.Did, RepoRev: entry.RepoRev, SpaceRev: entry.SpaceRev, Data: entry.Data}
 		}
-		out.Repos = append(out.Repos, update)
+		out.Repos = append(out.Repos, &update)
 	}
 	return json.Marshal(out)
 }

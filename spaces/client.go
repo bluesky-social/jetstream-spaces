@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/bluesky-social/indigo/api/agnostic"
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	lexutil "github.com/bluesky-social/indigo/lex/util"
 	"github.com/ipfs/go-cid"
 )
 
@@ -182,8 +185,15 @@ func (s *Space) ListWriters(ctx context.Context, opts ListWritersOptions) (*Writ
 	if err != nil {
 		return nil, err
 	}
-	out, err := xrpcListWriters(ctx, rpc, opts.Cursor, opts.Limit, s.ref.String())
-	if err != nil {
+	params := map[string]any{"space": s.ref.String()}
+	if opts.Cursor != nil {
+		params["cursor"] = *opts.Cursor
+	}
+	if opts.Limit != nil {
+		params["limit"] = *opts.Limit
+	}
+	var out atproto.SpaceListWriters_Output
+	if err := rpc.LexDo(ctx, lexutil.Query, "", "com.atproto.space.listWriters", params, nil, &out); err != nil {
 		return nil, err
 	}
 	if out.Repos == nil {
@@ -194,8 +204,10 @@ func (s *Space) ListWriters(ctx context.Context, opts ListWritersOptions) (*Writ
 		var repo, revision string
 		var info WriterInfo
 		switch {
-		case entry.RepoWrite != nil:
-			update := entry.RepoWrite
+		case entry == nil:
+			return nil, fmt.Errorf("unsupported writer-set update")
+		case entry.SpaceDefs_RepoWrite != nil:
+			update := entry.SpaceDefs_RepoWrite
 			repo, revision = update.Repo, update.SpaceRev
 			parsed, err := syntax.ParseTID(update.RepoRev)
 			if err != nil {
@@ -205,8 +217,8 @@ func (s *Space) ListWriters(ctx context.Context, opts ListWritersOptions) (*Writ
 				return nil, fmt.Errorf("writer digest must be 32 bytes")
 			}
 			info.RepoRev, info.Data = parsed, [32]byte(update.Data)
-		case entry.RepoRemoved != nil:
-			update := entry.RepoRemoved
+		case entry.SpaceDefs_RepoRemoved != nil:
+			update := entry.SpaceDefs_RepoRemoved
 			repo, revision, info.Removed = update.Repo, update.SpaceRev, true
 		default:
 			return nil, fmt.Errorf("unsupported writer-set update")
@@ -261,7 +273,11 @@ func (r *Repo) ListOps(ctx context.Context, opts ListOpsOptions) (*OpsPage, erro
 	if opts.ExcludeValues != nil {
 		req.QueryParams.Set("excludeValues", fmt.Sprint(*opts.ExcludeValues))
 	}
-	var out ListRepoOpsOutput
+	var out struct {
+		Commit *Commit                              `json:"commit,omitempty"`
+		Cursor *string                              `json:"cursor,omitempty"`
+		Ops    []*agnostic.SpaceListRepoOps_OpEntry `json:"ops"`
+	}
 	authentication, err := r.getMACJSON(ctx, req, repoMACType, maxOpsPageResponseSize, &out)
 	if err != nil {
 		return nil, err
@@ -274,6 +290,9 @@ func (r *Repo) ListOps(ctx context.Context, opts ListOpsOptions) (*OpsPage, erro
 	}
 	page := &OpsPage{Ops: make([]Operation, len(out.Ops)), Cursor: out.Cursor, Head: out.Commit}
 	for i, entry := range out.Ops {
+		if entry == nil {
+			return nil, fmt.Errorf("invalid null operation entry")
+		}
 		rev, err := syntax.ParseTID(entry.Rev)
 		if err != nil {
 			return nil, fmt.Errorf("invalid operation revision: %w", err)
@@ -286,7 +305,7 @@ func (r *Repo) ListOps(ctx context.Context, opts ListOpsOptions) (*OpsPage, erro
 		if err != nil {
 			return nil, fmt.Errorf("invalid operation record key: %w", err)
 		}
-		current, err := optionalRecordCID(entry.CID)
+		current, err := optionalRecordCID(entry.Cid)
 		if err != nil {
 			return nil, fmt.Errorf("invalid operation CID: %w", err)
 		}
@@ -309,26 +328,27 @@ func (r *Repo) GetRecord(ctx context.Context, collection syntax.NSID, rkey synta
 	req := r.streamRequest("com.atproto.space.getRecord", "application/json")
 	req.QueryParams.Set("collection", collection.String())
 	req.QueryParams.Set("rkey", rkey.String())
-	var out getRecordOutput
+	var out agnostic.SpaceGetRecord_Output
 	authentication, err := r.getMACJSON(ctx, req, recordMACType, maxRecordResponseSize, &out)
 	if err != nil {
 		return nil, err
 	}
-	uri, err := syntax.ParseSpaceURI(out.URI)
+	uri, err := syntax.ParseSpaceURI(out.Uri)
 	if err != nil {
 		return nil, fmt.Errorf("invalid returned space record URI: %w", err)
 	}
 	if uri != NewSpaceURI(r.space.ref, r.author, collection, rkey) {
 		return nil, fmt.Errorf("returned space record URI does not match the request")
 	}
-	recordCID, err := parseRecordCID(out.CID)
+	recordCID, err := parseRecordCID(out.Cid)
 	if err != nil {
 		return nil, fmt.Errorf("invalid returned record CID: %w", err)
 	}
 	if err := verifyRecordMAC(uri, recordCID, authentication); err != nil {
 		return nil, err
 	}
-	object, err := decodeRecordJSON(out.Value)
+	raw := optionalRawValue(out.Value)
+	object, err := decodeRecordJSON(raw)
 	if err != nil {
 		return nil, fmt.Errorf("invalid returned record: %w", err)
 	}
@@ -339,12 +359,14 @@ func (r *Repo) GetRecord(ctx context.Context, collection syntax.NSID, rkey synta
 	if err := verifyBlockIntegrity(encoded, recordCID); err != nil {
 		return nil, err
 	}
-	return &Record{URI: uri, CID: recordCID, Value: out.Value}, nil
+	return &Record{URI: uri, CID: recordCID, Value: raw}, nil
 }
 
 func (r *Repo) GetLatestCommit(ctx context.Context) (*Commit, error) {
 	req := r.streamRequest("com.atproto.space.getLatestCommit", "application/json")
-	var out getLatestCommitOutput
+	var out struct {
+		Commit *Commit `json:"commit"`
+	}
 	authentication, err := r.getMACJSON(ctx, req, repoMACType, maxCommitResponseSize, &out)
 	if err != nil {
 		return nil, err

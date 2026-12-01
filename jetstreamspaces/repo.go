@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
+	"github.com/bluesky-social/indigo/atproto/spaces/lthash"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/archive"
 	"github.com/bluesky-social/jetstream-spaces/jetstream/segment"
 	"github.com/bluesky-social/jetstream-spaces/spaces"
-	"github.com/bluesky-social/jetstream-spaces/spaces/lthash"
 	"github.com/ipfs/go-cid"
 )
 
@@ -345,7 +345,7 @@ func (w *worker) stageSnapshot(parent context.Context, did syntax.DID, previous 
 	if previous != nil {
 		epoch = previous.Epoch + 1
 	}
-	stage.head = repoHead{did, verified.Commit.Revision.String(), verified.Commit.Data, hash.Export(), epoch}
+	stage.head = repoHead{did, verified.Commit.Revision.String(), verified.Commit.Data, hash.Bytes(), epoch}
 	stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(repoPrefix(w.ref, did) + "head"), Value: marshalRepoHead(stage.head)})
 	stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(headIndexKey(w.ref, did)), Value: []byte(did.String())})
 	stage.reset = true
@@ -577,7 +577,7 @@ func (w *worker) stageOps(parent context.Context, did syntax.DID, previous repoH
 			return nil, localFailureOf(err)
 		}
 	}
-	stage.head = repoHead{did, terminal.Revision.String(), terminal.Data, hash.Export(), previous.Epoch + 1}
+	stage.head = repoHead{did, terminal.Revision.String(), terminal.Data, hash.Bytes(), previous.Epoch + 1}
 	if stage.head.Rev != previous.Rev || stage.head.Hash != previous.Hash {
 		stage.mutations = append(stage.mutations, archive.Mutation{Key: []byte(repoPrefix(w.ref, did) + "head"), Value: marshalRepoHead(stage.head)})
 	}

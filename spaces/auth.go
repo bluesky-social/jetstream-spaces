@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/auth"
@@ -117,7 +118,7 @@ func (a *credentialAuth) DoWithAuth(c *http.Client, req *http.Request, endpoint 
 // GetDelegationToken explicitly obtains a short-lived delegation through an
 // existing OAuth-authenticated PDS client. It does not create a space handle.
 func GetDelegationToken(ctx context.Context, pds lexutil.LexClient, ref syntax.SpaceRef) (string, error) {
-	out, err := xrpcGetDelegationToken(ctx, pds, ref.String())
+	out, err := atproto.SpaceGetDelegationToken(ctx, pds, ref.String())
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +151,7 @@ func (c *Client) ExchangeCredential(ctx context.Context, ref syntax.SpaceRef, de
 	if delegationToken != "" {
 		delegation = &delegationToken
 	}
-	var notify *AuthorizeSpaceSyncNotify
+	var notify *atproto.SpaceAuthorizeSpaceSync_Notify
 	if opts.Notify != nil {
 		endpoint, err := url.Parse(opts.Notify.Endpoint)
 		if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
@@ -159,9 +160,9 @@ func (c *Client) ExchangeCredential(ctx context.Context, ref syntax.SpaceRef, de
 		if opts.Notify.Token == "" || len(opts.Notify.Token) > 512 {
 			return nil, fmt.Errorf("notification token must contain 1 to 512 bytes")
 		}
-		notify = &AuthorizeSpaceSyncNotify{Endpoint: opts.Notify.Endpoint, Token: opts.Notify.Token}
+		notify = &atproto.SpaceAuthorizeSpaceSync_Notify{Endpoint: opts.Notify.Endpoint, Token: opts.Notify.Token}
 	}
-	out, err := xrpcAuthorizeSpaceSync(ctx, rpc, &AuthorizeSpaceSyncInput{
+	out, err := atproto.SpaceAuthorizeSpaceSync(ctx, rpc, &atproto.SpaceAuthorizeSpaceSync_Input{
 		Space:             ref.String(),
 		CredentialKey:     keyID,
 		DelegationToken:   delegation,
