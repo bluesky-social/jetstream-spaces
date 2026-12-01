@@ -24,6 +24,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v3"
 )
 
 func brokerFile(t *testing.T, secret string) string {
@@ -351,6 +352,81 @@ func TestCLIRequiresValidPublicOrigin(t *testing.T) {
 				args = append(args, "--public-origin", origin)
 			}
 			require.Error(t, newApp().Run(context.Background(), args), "missing or invalid public origin accepted")
+		})
+	}
+}
+
+//nolint:paralleltest // Sets process-wide environment variables.
+func TestCLIOperationalEnvVars(t *testing.T) {
+	t.Setenv("JETSTREAM_SPACES_PUBLIC_ORIGIN", "https://app.example")
+	t.Setenv("JETSTREAM_SPACES_PUBLIC_JETSTREAM_URL", "https://jetstream.example")
+	t.Setenv("JETSTREAM_SPACES_RECONCILE_INTERVAL", "2m30s")
+	t.Setenv("JETSTREAM_SPACES_FULL_INVENTORY_INTERVAL", "12h")
+	t.Setenv("JETSTREAM_SPACES_MAX_CONCURRENT_SPACES", "32")
+	t.Setenv("JETSTREAM_SPACES_MAX_CONCURRENT_PER_HOST", "4")
+	t.Setenv("JETSTREAM_SPACES_MAX_ACQUISITIONS_PER_SECOND", "25")
+	t.Setenv("JETSTREAM_SPACES_DID_CACHE_SIZE", "10000")
+	t.Setenv("JETSTREAM_SPACES_ALLOW_LOOPBACK_UPSTREAMS", "true")
+
+	var (
+		reconcile     time.Duration
+		fullInventory time.Duration
+		maxSpaces     int
+		maxPerHost    int
+		maxAcq        int
+		didCacheSize  int
+		allowLoopback bool
+	)
+	app := newApp()
+	app.Action = func(_ context.Context, cmd *cli.Command) error {
+		reconcile = cmd.Duration("reconcile-interval")
+		fullInventory = cmd.Duration("full-inventory-interval")
+		maxSpaces = cmd.Int("max-concurrent-spaces")
+		maxPerHost = cmd.Int("max-concurrent-per-host")
+		maxAcq = cmd.Int("max-acquisitions-per-second")
+		didCacheSize = cmd.Int("did-cache-size")
+		allowLoopback = cmd.Bool("allow-loopback-upstreams")
+		return nil
+	}
+	require.NoError(t, app.Run(t.Context(), []string{"jetstream-spaces"}))
+	require.Equal(t, 150*time.Second, reconcile)
+	require.Equal(t, 12*time.Hour, fullInventory)
+	require.Equal(t, 32, maxSpaces)
+	require.Equal(t, 4, maxPerHost)
+	require.Equal(t, 25, maxAcq)
+	require.Equal(t, 10000, didCacheSize)
+	require.False(t, allowLoopback, "allow-loopback-upstreams must stay CLI-only")
+
+	// CLI flags still take precedence over environment variables.
+	require.NoError(t, app.Run(t.Context(), []string{"jetstream-spaces", "--max-concurrent-spaces", "64", "--reconcile-interval", "45s"}))
+	require.Equal(t, 64, maxSpaces)
+	require.Equal(t, 45*time.Second, reconcile)
+}
+
+//nolint:paralleltest // Sets process-wide environment variables.
+func TestCLIOperationalEnvVarsRejectNonPositiveValues(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		val  string
+		want string
+	}{
+		{"JETSTREAM_SPACES_RECONCILE_INTERVAL", "0s", "--reconcile-interval must be positive"},
+		{"JETSTREAM_SPACES_FULL_INVENTORY_INTERVAL", "-1h", "--full-inventory-interval must be positive"},
+		{"JETSTREAM_SPACES_MAX_CONCURRENT_SPACES", "0", "--max-concurrent-spaces must be positive"},
+		{"JETSTREAM_SPACES_MAX_CONCURRENT_PER_HOST", "-2", "--max-concurrent-per-host must be positive"},
+		{"JETSTREAM_SPACES_MAX_ACQUISITIONS_PER_SECOND", "0", "--max-acquisitions-per-second must be positive"},
+		{"JETSTREAM_SPACES_DID_CACHE_SIZE", "0", "--did-cache-size must be positive"},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			t.Setenv(tc.env, tc.val)
+			err := newApp().Run(t.Context(), []string{
+				"jetstream-spaces",
+				"--public-origin", "https://app.example",
+				"--public-jetstream-url", "https://jetstream.example",
+				"--broker-token-file", brokerFile(t, "secret"),
+				"--data-dir", t.TempDir(),
+			})
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }
