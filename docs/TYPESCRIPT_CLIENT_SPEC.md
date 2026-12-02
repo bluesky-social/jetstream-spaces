@@ -1,11 +1,11 @@
 # TypeScript client specification (`@bsky/jetstream-spaces`)
 
-This document specifies `@bsky/jetstream-spaces`, a Node.js-only TypeScript package that backend apps use to work with a space-sync daemon.
+This document specifies `@bsky/jetstream-spaces`, a Node.js-only TypeScript package that backend apps use to work with a jetstream-spaces daemon.
 
 The package contains two independent clients:
 
-- **`SpaceSyncController`** holds the daemon's `/app` control connection. The daemon asks over it for the app's catalogue of managed spaces and for fresh authorization to read each space; the controller answers with the app's OAuth client. The app sends new-space hints over it.
-- **`SpaceSyncStream`** reads what the daemon synced: its private event stream and archive (`network.bsky.jetstream.spaces.*`), with typed and validated records, an indexer, and a cursor-tracking runner.
+- **`JetstreamSpacesController`** holds the daemon's `/app` control connection. The daemon asks over it for the app's catalogue of managed spaces and for fresh authorization to read each space; the controller answers with the app's OAuth client. The app sends new-space hints over it.
+- **`JetstreamSpacesStream`** reads what the daemon synced: its private event stream and archive (`network.bsky.jetstream.spaces.*`), with typed and validated records, an indexer, and a cursor-tracking runner.
 
 An app runs exactly one controller per daemon (the daemon refuses a second control connection) and any number of stream consumers, in any process.
 
@@ -13,7 +13,7 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 ## References
 
-- **Daemon** (wire contract and behavior): `bluesky-social/jetstream-spaces`. Paths in this document are relative to that tree. The control protocol is `docs/APP_WEBSOCKET_PROTOCOL.md`; app obligations are in `docs/SPACE_SYNC_APP_GUIDE.md`.
+- **Daemon** (wire contract and behavior): `bluesky-social/jetstream-spaces`. Paths in this document are relative to that tree. The control protocol is `docs/APP_WEBSOCKET_PROTOCOL.md`; app obligations are in `docs/JETSTREAM_SPACES_APP_GUIDE.md`.
 - **API model for the stream client**: Inspired by `@bsky/jetstream` (repo: `bluesky-social/bsky`, folder: `packages/jetstream`). `@bsky/jetstream-spaces` must not depend on it though. Its behaviors are restated below wherever they matter. there is no `mode: "spaces"` in that package, and repository docs that suggest one are wrong (issue #14).
 - **atproto packages** (branch `permissioned-data` of `bluesky-social/atproto`): `@atproto/lex-schema`, `lex-data`, `lex-json`, `lex-cbor`, `lex-client`, `lex-space`, `space`, `syntax`, `ws-client`, and `oauth-client` (peer).
 
@@ -21,9 +21,9 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 | Topic                                      | Decision                                                                                                                                                                                                                                                                                                                         | Rationale                                                                                                                          |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Control socket lifecycle                   | Explicit and dedicated: `SpaceSyncController.start()` owns the socket and nothing else.                                                                                                                                                                                                                                          | One connection per daemon; the app decides which process holds it.                                                                 |
+| Control socket lifecycle                   | Explicit and dedicated: `JetstreamSpacesController.start()` owns the socket and nothing else.                                                                                                                                                                                                                                    | One connection per daemon; the app decides which process holds it.                                                                 |
 | Grant IDs                                  | Derived by the library from the OAuth session; never in the package's public API.                                                                                                                                                                                                                                                | The daemon only uses them to skip a grant on retry.                                                                                |
-| Policy guard, lock, recheck before writing | None. **Departs from** `APP_WEBSOCKET_PROTOCOL.md:128` and app guide §5, which require a recheck under the app's policy guard until the write completes.                                                                                                                                                                         | A credential issued during a sign-out race fails at its next refresh; `notifySignedOut(did)` drops in-flight work. Owner decision. |
+| Policy guard, lock, recheck before writing | None. **Departs from** `APP_WEBSOCKET_PROTOCOL.md:138` and app guide §5, which require a recheck under the app's policy guard until the write completes.                                                                                                                                                                         | A credential issued during a sign-out race fails at its next refresh; `notifySignedOut(did)` drops in-flight work. Owner decision. |
 | Local scope check                          | None.                                                                                                                                                                                                                                                                                                                            | The PDS refuses a delegation the session's scope does not cover.                                                                   |
 | Callback errors                            | `getCatalog`/`getReaders` must not throw; if they do, `onError`, which rethrows by default (the process exits).                                                                                                                                                                                                                  | They are app bugs.                                                                                                                 |
 | Trust                                      | The daemon is a trusted internal service: nothing it sends is validated beyond what decoding needs; message sizes are not asserted. Data the app supplies (catalogue, readers, authorization) and records (authored by arbitrary atproto users) are validated.                                                                   | Owner decision.                                                                                                                    |
@@ -31,13 +31,12 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 | Event kinds                                | `commit`, `sync`, `scope`, `account`. No `identity`: the daemon produces none.                                                                                                                                                                                                                                                   | `jetstream/archive/sink.go:251` is the only producer path; no `KindIdentity` producer exists.                                      |
 | Cursor                                     | `@bsky/jetstream`'s `CursorStore` (a number). A replaced archive is detected by sequence regression. **Departs from** app guide §11, which binds the cursor to `getStatus.archiveId`.                                                                                                                                            | Keeps the established shape; exact detection is a follow-up.                                                                       |
 | Compression                                | Dict available at `network.bsky.jetstream.spaces.getZstdDictionary` (loaded when websocket is being setup, with a re-fetch on reconnect (in case the backend updates the dict)). Enabled on the `subscribeEvents` websocket by default (`compress: false` options out). Archive segment blocks are zstd frames, decoded on Node. |                                                                                                                                    |
-| Platform                                   | Node.js 22.19 or newer only. Node built-ins (`node:dns`, `node:zlib`, `node:crypto`) are used directly; there is no browser or other-runtime build.                                                                                                                                                                              | Upgrade headers; zstd with dictionaries; the archive must never reach browsers.                                                    |
+| Platform                                   | Node.js 22.19 or newer only. Node built-ins (`node:zlib`, `node:crypto`) are used directly; there is no browser or other-runtime build.                                                                                                                                                                                          | Upgrade headers; zstd with dictionaries; the archive must never reach browsers.                                                    |
 
 ## Package
 
 - **Name and module**: `@bsky/jetstream-spaces`, ESM only (`"type": "module"`), one entry point (`exports["."]` → `dist/index.js`), `sideEffects: false`, `engines.node >= 22.19.0`.
 - **Runtime**: Node.js 22.19 or newer, only. The code imports Node built-ins where it needs them:
-  - `node:dns`: the control connection's `lookup`, a `dns.lookup` wrapper that fails with `"<hostname> resolves outside the local network"` unless every resolved address is in one of the ranges the `service` host check accepts (loopback, private, IPv6 unique-local, link-local);
   - `node:zlib`: `zstdDecompressSync(frame, { maxOutputLength })` for archive blocks (added in Node 22.15.0 and 23.8.0), and with `{ dictionary }` for compressed live frames (dictionaries since Node 22.19.0 and 24.6.0, nodejs/node#59240); still experimental;
   - `node:crypto`: synchronous SHA-256 (`createHash`) for archive record CIDs.
 
@@ -45,7 +44,7 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 - **Build**: `tsconfig.build.json` (`types: ["node"]`) compiles `src` except the generated `src/lexicons`, which is a referenced project of its own, `tsconfig.lexicons.json` (writing `dist/lexicons`). Both write their `.tsbuildinfo` into `dist` (excluded from the package with `"!dist/*.tsbuildinfo"`). Tests use `tsconfig.tests.json` (`noEmit`), which references the lexicons project too.
 - **Strictness** (`tsconfig.base.json`, on top of atproto's base config; the generated `src/lexicons` alone is compiled without `exactOptionalPropertyTypes`, see **XRPC over HTTP**): `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `noImplicitReturns`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `allowUnusedLabels: false`, `allowUnreachableCode: false`, `isolatedModules`, `verbatimModuleSyntax`, `erasableSyntaxOnly` (no enums, no parameter properties), `useDefineForClassFields`; `module: Node20`, `moduleResolution: node16`, `target: ES2023`, `composite`, declarations and source maps. Built with TypeScript 6 (`@typescript/typescript6`, `tsc6`).
-- **Dependencies**: `@atproto/lex-cbor`, `lex-client`, `lex-data`, `lex-json`, `lex-schema`, `lex-space`, `space`, `syntax`, `ws-client`, and `ipaddr.js` (IP literal parsing and ranges). Peer: `@atproto/oauth-client >= 0.8.5`. Dev: `@atproto/lex`, for code generation only.
+- **Dependencies**: `@atproto/lex-cbor`, `lex-client`, `lex-data`, `lex-json`, `lex-schema`, `lex-space`, `space`, `syntax`, and `ws-client`. Peer: `@atproto/oauth-client >= 0.8.5`. Dev: `@atproto/lex`, for code generation only.
 - **atproto tooling**: atproto data and requests go through the `@atproto/lex-*` packages, never hand-rolled code:
   - **XRPC over HTTP** is made with `xrpc()` from `@atproto/lex-client`, on an agent built from the service URL and the caller's `fetch` (`AgentConfig.fetch`), with the daemon's methods described by lex-schema definitions **generated** with `@atproto/lex` from the repository's lexicon documents, as atproto's packages do: a `lexicons.json` manifest (checked in) lists the methods and resolves them from `lexicons/network/bsky/jetstream/spaces/*.json` and, for the public definitions they reference, `jetstream/lexicons/` (directory resolvers, locked by CID); `lex install` symlinks the documents into the package's `lexicons/` and `lex build --clear --indexFile --lib @atproto/lex-schema` writes `src/lexicons/`, both git-ignored. The build runs `lex install --ci` then `lex build` first (`prebuild`), failing when a document drifted from the manifest. The generator types an optional property as `p?: T` while `l.optional()` infers `T | undefined`, which `exactOptionalPropertyTypes` rejects, so `src/lexicons` is its own TypeScript project with that flag off; hand-written code sees it through its declarations. This covers `planSnapshot`, `getBlock` and `getZstdDictionary`, and `com.atproto.space.getDelegationToken` through `@atproto/lex-space`'s `delegationTokenProviderFor`. Responses from the trusted daemon are not validated (`validateResponse: false`). Failures are lex-client's `XrpcFailure`s (`XrpcResponseError`, `XrpcFetchError`, `XrpcInvalidResponseError`), and their `shouldRetry()` decides what is retried.
   - **One exception**, `getSegment`: `xrpc()` buffers binary responses whole (`@atproto/lex-rpc` `response.ts:309-365`, re-exported by lex-client), while segments are 256 MiB by default (`jetstream/internal/ingest/config.go:31`) and a broken download resumes with `Range` (§2.4, §5.3). It is fetched with the agent's `fetch` and streamed; its URL (`nsid`, `parameters.toURLSearchParams`) comes from the generated `getSegment` schema, and its failures are reported as lex-client's (`XrpcFetchError`, `XrpcResponse.fromFetchResponse`). **NOTE**: switch it to `xrpc()` if and when `xrpc()` supports streaming responses.
@@ -55,18 +54,18 @@ Out of scope: browsers (see [Platform](#platform)); the daemon's status endpoint
 
 The `@atproto/ws-client` features both clients rely on: `websocket(url, options)` as an async iterable of messages across reconnects, with `dataMode` (`'text'` or `'binary'`; a frame of the other kind fails with `DataModeError`), an async URL function awaited before each dial (`() => Awaitable<string>`), `headers`, `protocols`, `signal`, `onConnect(sender)`/`onDisconnect()` bracketing each connection, `beforeReconnect()` (awaited, alongside the backoff, before each redial), `handshakeTimeoutMs`, `maxReconnectSeconds`, `stableConnectionMs`, `heartbeat: { intervalMs, timeoutMs }`, `highWaterMark`, `lookup` (Node), `shouldReconnect(error)`, `onReconnect(error, { attempt })`; a `Sender` with `send(message): Promise<void>` (resolves once flushed on Node), `close(code, reason?)` (ends that connection only; 1006 drops it without a closing handshake) and `protocol`; the error classes `HandshakeRejectedError` (`.status`), `HandshakeTimeoutError`, `HeartbeatTimeoutError`, `CloseError`, `SocketError`, `IdleTimeoutError`, `BufferOverflowError`, `DataModeError`, `MessageTooBigError`; `CloseCode`. Its reconnect delay is `min(1000 × (2^attempt + U(−0.5, 0.5)), maxReconnectSeconds × 1000)` ms, with `attempt` counting failures since the last connection that stayed open `stableConnectionMs`.
 
-## Part 1: `SpaceSyncController`
+## Part 1: `JetstreamSpacesController`
 
 ### Public API
 
 ```ts
-export class SpaceSyncController implements AsyncDisposable {
+export class JetstreamSpacesController implements AsyncDisposable {
   private constructor()
 
   /** Resolves once the first control connection is established. */
   static start(
-    options: SpaceSyncController.Options
-  ): Promise<SpaceSyncController>
+    options: JetstreamSpacesController.Options
+  ): Promise<JetstreamSpacesController>
 
   /** Whether a control connection is currently up (e.g. for a health check). */
   readonly connected: boolean
@@ -85,9 +84,9 @@ export class SpaceSyncController implements AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void> // = close()
 }
 
-export declare namespace SpaceSyncController {
+export declare namespace JetstreamSpacesController {
   interface Options {
-    /** The daemon's private root (`--listen`), e.g. `http://127.0.0.1:3002`. */
+    /** The daemon's private root (`--addr`), e.g. `http://127.0.0.1:3002`. */
     service: string
     /** Shared with the daemon's `--broker-token-file` (trimmed contents). */
     brokerSecret: string
@@ -124,13 +123,13 @@ export declare namespace SpaceSyncController {
   }
 }
 
-class ReaderError extends SpaceSyncError {
+class ReaderError extends JetstreamSpacesError {
   // error: 'NoEligibleGrant' | 'Unavailable'
   readonly did: DidString
   readonly space: SpaceRef
 }
 
-class SpaceSyncError extends LexError<ErrorCode> {} // message = the code; `cause` carries local detail, never sent
+class JetstreamSpacesError extends LexError<ErrorCode> {} // message = the code; `cause` carries local detail, never sent
 ```
 
 Usage:
@@ -143,9 +142,9 @@ const oauthClient = new OAuthClient({
   onSessionDeleted: (did) => emitter.emit('sessionDeleted', did)
 })
 
-await using controller = await SpaceSyncController.start({
+await using controller = await JetstreamSpacesController.start({
   service: 'http://127.0.0.1:3002',
-  brokerSecret: await readFile('/run/secrets/space-sync-broker', 'utf8').then(
+  brokerSecret: await readFile('/run/secrets/jetstream-spaces-broker', 'utf8').then(
     (s) => s.trim()
   ),
   // Used internally to mint client attestations, and delegation tokens
@@ -174,7 +173,7 @@ db.addSpaces(oauthSession.did, spaces)
 
 ### Options
 
-- **`service`**: the daemon's private root (its `--listen`), checked on its exact spelling against `^(https?)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::([0-9]*))?/?$` (case-insensitive): no credentials, path, query, fragment or surrounding whitespace; a port, if present, in 1-65535 (an empty port is rejected). The host must be `localhost` (any case), a four-part dotted-decimal IPv4 literal (no `127.1`, no leading zeros), or a bracketed IPv6 literal without a zone, in the loopback, private (10/8, 172.16/12, 192.168/16), unique-local (fc00::/7) or link-local (169.254/16, fe80::/10) ranges, an IPv4-mapped IPv6 address being judged by its IPv4 address. The control URL is `ws://` (for `http`) or `wss://` (for `https`), the host, the port if given, and the path `/app`. Violations reject `start()` with a `TypeError`.
+- **`service`**: the daemon's private root (its `--addr`), checked on its exact spelling against `^(https?)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::([0-9]*))?/?$` (case-insensitive): no credentials, path, query, fragment or surrounding whitespace; a port, if present, in 1-65535 (an empty port is rejected). As in the Go client (`internal/appwire/client.go:20`), the host is not restricted: a DNS name, a dotted-decimal IPv4 address, or a bracketed IPv6 address without a zone. A numeric host that the WHATWG URL parser would read as a different address (`127.1`, octal `010.0.0.2`, hex `0x7f.1`) or refuse (`sync.123`) is rejected, since Go hands such a name, as spelled, to its resolver. The daemon's private listener belongs on loopback or an internal network (`docs/APP_WEBSOCKET_PROTOCOL.md`). The control URL is `ws://` (for `http`) or `wss://` (for `https`), the host, the port if given, and the path `/app`. Violations reject `start()` with a `TypeError`.
 - **`brokerSecret`**: the trimmed contents of the daemon's `--broker-token-file`, matching `^[\x21-\x7e]+$` (nonempty, visible ASCII, bytes 33-126). It is not trimmed for the caller: a stray newline is an error. Sent as `Authorization: Bearer <secret>`; never logged, never in an error message, never enumerable on the controller.
 - **`oauthClient`**: sessions are restored from it by DID.
 - **`getCatalog({ signal })`**: every space the app wants synced, from one consistent read; called once per catalogue traversal. Must not throw.
@@ -187,21 +186,21 @@ db.addSpaces(oauthSession.did, spaces)
 
 ### Lifecycle
 
-1. `start()` validates the options (synchronous failures reject the returned promise), creates the authorizer, then dials. It resolves when the first connection is established (upgrade accepted and the subprotocol selected), retrying transient failures until then with the reconnect policy below. It rejects with the error when a refusal would recur, with the last dial's error once `maxStartAttempts` consecutive dials have failed (e.g. the daemon is down, or `localhost` resolves outside the local network), and with `signal.reason` when `signal` aborts first.
+1. `start()` validates the options (synchronous failures reject the returned promise), creates the authorizer, then dials. It resolves when the first connection is established (upgrade accepted and the subprotocol selected), retrying transient failures until then with the reconnect policy below. It rejects with the error when a refusal would recur, with the last dial's error once `maxStartAttempts` consecutive dials have failed (e.g. the daemon is down), and with `signal.reason` when `signal` aborts first.
 2. After `start()`, the controller reconnects until closed. A recurring refusal on a later dial ends it: `connected` becomes false, no further dial happens, and the error goes to `onError`.
-3. `close()`, disposal and aborting `signal` stop reconnecting, close the socket normally (1000), fail pending outgoing calls with `SpaceSyncError('Unavailable')`, abort the signal of every in-flight callback, and resolve once those callbacks have returned. `close()` is idempotent and never rejects.
+3. `close()`, disposal and aborting `signal` stop reconnecting, close the socket normally (1000), fail pending outgoing calls with `JetstreamSpacesError('Unavailable')`, abort the signal of every in-flight callback, and resolve once those callbacks have returned. `close()` is idempotent and never rejects.
 
 ### Connection
 
-- **Upgrade**: `GET /app` with `Authorization: Bearer <secret>`, `Sec-WebSocket-Protocol: spacesync.app.v1`, and no `Origin`. The connection is refused unless the server selects that subprotocol.
+- **Upgrade**: `GET /app` with `Authorization: Bearer <secret>`, `Sec-WebSocket-Protocol: jetstreamspaces.app.v1`, and no `Origin`. The connection is refused unless the server selects that subprotocol.
 - **Transport**: `websocketTransport(options)` wraps `@atproto/ws-client`'s `websocket()`. Its defaults (each overridable, except the connection-scoped `signal`, `dataMode`, `headers`, `protocols`, `onConnect`, `onDisconnect` and `beforeReconnect`; `idleTimeoutMs` is not offered because the control channel is legitimately silent between requests):
   - `handshakeTimeoutMs: 12000` (a dial that has not upgraded by then is abandoned and retried);
   - `maxReconnectSeconds: 5` and `stableConnectionMs: 20000` (the backoff restarts only after a connection that lived 20s);
   - `heartbeat: { intervalMs: 20000, timeoutMs: 10000 }` (WebSocket ping frames; a missing pong replaces the connection);
   - `highWaterMark: 8 MiB` (two bytes per UTF-16 code unit: a maximal 4 MiB message must not pause the socket on its own, since a paused socket stops answering pings);
   - `lookup`: the local-only `dns.lookup` wrapper unless given (so `localhost` must resolve to local addresses only);
-  - `shouldReconnect: spaceSyncShouldReconnect`.
-- **Reconnect policy** (`spaceSyncShouldReconnect`): a `HandshakeRejectedError` with status 400, 401, 403 or 404 is permanent; any other status (notably 409, another app connection still active, and 503) is retried. `CloseError` (including 1000 when the daemon restarts), `SocketError`, `HandshakeTimeoutError`, `HeartbeatTimeoutError`, `IdleTimeoutError`, `BufferOverflowError`, `DataModeError` and `MessageTooBigError` are retried. Anything else is fatal.
+  - `shouldReconnect: jetstreamSpacesShouldReconnect`.
+- **Reconnect policy** (`jetstreamSpacesShouldReconnect`): a `HandshakeRejectedError` with status 400, 401, 403 or 404 is permanent; any other status (notably 409, another app connection still active, and 503) is retried. `CloseError` (including 1000 when the daemon restarts), `SocketError`, `HandshakeTimeoutError`, `HeartbeatTimeoutError`, `IdleTimeoutError`, `BufferOverflowError`, `DataModeError` and `MessageTooBigError` are retried. Anything else is fatal.
 - **Redial gate**: each redial waits (`beforeReconnect`) until the callbacks the lost connection cancelled have returned.
 - **`AppTransport`** is the seam for tests: `connect(url, { signal, headers, protocols, onConnect(sender), onDisconnect(), beforeReconnect(error) })` (`beforeReconnect` receives the failure that ended the previous dial or connection, so `start()` can reject with the last dial's error) returns an async iterable of text messages across reconnects; `AppSender` has `send(message): Promise<void>` and `close(code, reason?)`.
 
@@ -209,10 +208,10 @@ db.addSpaces(oauthSession.did, spaces)
 
 - **Envelopes**: each text message is one JSON object: a request `{"id","method","params"}`, a result `{"id","result"}` or an error `{"id","error"}`. Messages from the daemon are parsed with `JSON.parse` and typed, not validated; an unparseable message throws out of the receive loop, which is fatal (`onError` after `start()`).
 - **IDs**: decimal strings; `bigint` internally. Each connection numbers its outgoing requests from `"1"`, strictly increasing, allocated in wire order; at `2^64 − 1` exhausted, calls fail `Unavailable`. Incoming and outgoing IDs live in separate maps.
-- **Outgoing calls**: at most 256 pending per connection (`Unavailable` beyond). Each has the request deadline, including its write; a caller `signal` aborts locally without telling the daemon. A late or duplicate response for a retired ID is ignored. Answers: the `result` object, or the daemon's code as `SpaceSyncError`. When the connection closes, pending calls reject `Unavailable`; calls never move to a later connection, and nothing is replayed.
+- **Outgoing calls**: at most 256 pending per connection (`Unavailable` beyond). Each has the request deadline, including its write; a caller `signal` aborts locally without telling the daemon. A late or duplicate response for a retired ID is ignored. Answers: the `result` object, or the daemon's code as `JetstreamSpacesError`. When the connection closes, pending calls reject `Unavailable`; calls never move to a later connection, and nothing is replayed.
 - **Incoming requests**: dispatched concurrently in arrival order without waiting for each other; an unknown method (including `constructor`, `__proto__`: handlers live in a `Map`) is answered `MethodNotFound`. Each operation is answered exactly once:
   - the handler's result, written and flushed;
-  - a `SpaceSyncError` thrown by the handler: its code;
+  - a `JetstreamSpacesError` thrown by the handler: its code;
   - any other error, or a handler returning without answering: `InternalServerError`, reported to `onError`; the message carries the code only.
   - At the deadline, a pending operation is answered `Unavailable` and its handler's signal aborts (`TimeoutError`); a later `respond()` rejects `Unavailable`. An operation whose response is still being written at its deadline sits on a stalled socket: the connection is dropped at once with 1006, so the late response can never reach the daemon.
   - When the connection closes, every operation is cancelled (signal aborted, `respond()` rejects `Unavailable`).
@@ -248,19 +247,19 @@ Params `{ space, excludeGrantIds? }` (the space reference is split without valid
 
 **Result checks** (before writing): the delegation token as in step 2.3 (else `Unavailable`); `grantId` nonempty, well-formed (no lone surrogates), at most 256 Unicode code points; `clientAttestation`, when nonempty, well-formed UTF-8 of at most 8192 bytes, and omitted when empty; `space` a valid space reference; a `grantId` in `excludeGrantIds` answers `NoEligibleGrant`. Any other violation is `InternalServerError` (a bug, reported). The response is written once; it is never cached or replayed.
 
-**Grant ID** (`grantIdOf(session)`): `base64url(SHA-256(UTF-8(JSON.stringify([session.did, key, scope]))))` without padding (43 characters), where `scope = (await session.getTokenInfo(false)).scope` and `key = JSON.stringify` of the RFC 7638 members of `session.server.dpopKey.bareJwk`, in lexicographic order: `EC` → `crv, kty, x, y`; `OKP` → `crv, kty, x`; `RSA` → `e, kty, n`. Every one of them must be present. Another key type, no key, or a missing member fails the reader with `Unavailable` (step 2.1; reported to `onReaderError`). `bareJwk` and not `publicJwk`: the latter is `undefined` for a generated private key without `key_ops`, which is what DPoP keys are. The OAuth client generates a DPoP key per authorization (`oauth-client.ts:255`) and keeps it across refreshes (`session-getter.ts:92-128`), so the ID is stable across refreshes and restarts, and changes with new consent or a narrowed scope. The daemon uses grant IDs only to exclude a grant while retrying one credential acquisition (`spacesync/worker.go:187,327,334`; at most 8, `spacesync/authorization.go:50`).
+**Grant ID** (`grantIdOf(session)`): `base64url(SHA-256(UTF-8(JSON.stringify([session.did, key, scope]))))` without padding (43 characters), where `scope = (await session.getTokenInfo(false)).scope` and `key = JSON.stringify` of the RFC 7638 members of `session.server.dpopKey.bareJwk`, in lexicographic order: `EC` → `crv, kty, x, y`; `OKP` → `crv, kty, x`; `RSA` → `e, kty, n`. Every one of them must be present. Another key type, no key, or a missing member fails the reader with `Unavailable` (step 2.1; reported to `onReaderError`). `bareJwk` and not `publicJwk`: the latter is `undefined` for a generated private key without `key_ops`, which is what DPoP keys are. The OAuth client generates a DPoP key per authorization (`oauth-client.ts:255`) and keeps it across refreshes (`session-getter.ts:92-128`), so the ID is stable across refreshes and restarts, and changes with new consent or a narrowed scope. The daemon uses grant IDs only to exclude a grant while retrying one credential acquisition (`jetstreamspaces/worker.go:187,317,324`; at most 8, `jetstreamspaces/authorization.go:73`).
 
 **`notifySignedOut(did)`**: marks every in-flight attempt for that DID; a marked attempt is dropped before writing (step 2.5). The mark does not outlive those attempts: later requests restore the session again, which fails once the OAuth client deleted it. Apps wire it to `new OAuthClient({ onSessionDeleted: (did) => controller.notifySignedOut(did) })` and call it explicitly for logouts handled elsewhere.
 
 ### `notifySpaceAvailable(space)`
 
-Canonicalizes `space` (invalid → `TypeError`), sends `{"method":"notifySpaceAvailable","params":{"space"}}` once on the current connection, and resolves on `{}` once the daemon durably accepted the hint. Rejects with `SpaceSyncError('Unavailable')` without a connection, at capacity, or past the deadline, and with the daemon's code otherwise. It makes one attempt: the app owns retries. Per the protocol (`:152-159`): commit the space to the catalogue first; retry `Unavailable` (also returned when the daemon's bounded hint queue is full) with exponential backoff, jitter and one total deadline; stop on permanent codes (`InvalidRequest`, `MethodNotFound`) and on cancellation; resubmitting the same space after a timeout is safe; on giving up, keep the catalogue entry and report locally (periodic reconciliation recovers it).
+Canonicalizes `space` (invalid → `TypeError`), sends `{"method":"notifySpaceAvailable","params":{"space"}}` once on the current connection, and resolves on `{}` once the daemon durably accepted the hint. Rejects with `JetstreamSpacesError('Unavailable')` without a connection, at capacity, or past the deadline, and with the daemon's code otherwise. It makes one attempt: the app owns retries. Per the protocol (`:152-159`): commit the space to the catalogue first; retry `Unavailable` (also returned when the daemon's bounded hint queue is full) with exponential backoff, jitter and one total deadline; stop on permanent codes (`InvalidRequest`, `MethodNotFound`) and on cancellation; resubmitting the same space after a timeout is safe; on giving up, keep the catalogue entry and report locally (periodic reconciliation recovers it).
 
 Removing a space needs no call: omit it from the catalogue (the revision changes) and return `undefined` from `getReaders` for it.
 
 ### Internal seam
 
-The connection loop talks to a provider with `listManagedSpaces(ctx)` and `getAuthorization({ space, excludeGrantIds }, { signal, respond(authorization) })` (`respond` writes once and resolves when flushed). The OAuth authorizer is its only implementation; a static `SpaceSyncController.startWithProvider(options, provider, notifySignedOut?)` starts a controller over a substitute provider (tests).
+The connection loop talks to a provider with `listManagedSpaces(ctx)` and `getAuthorization({ space, excludeGrantIds }, { signal, respond(authorization) })` (`respond` writes once and resolves when flushed). The OAuth authorizer is its only implementation; a static `JetstreamSpacesController.startWithProvider(options, provider, notifySignedOut?)` starts a controller over a substitute provider (tests).
 
 ### Acceptance tests
 
@@ -272,11 +271,11 @@ An implementation is accepted when automated tests demonstrate every behavior be
 - **Substitute provider**: the controller can be started over a test provider (catalogue and authorization handlers) instead of the OAuth authorizer.
 - **Fake OAuth client and PDS**: sessions restorable by DID, each with a configurable DPoP public key, granted scope and restore failure; the session's `fetchHandler` answers `com.atproto.space.getDelegationToken` with a configurable response or failure, and records each call. A real key generator (e.g. `@atproto/jwk-jose`) and a keyset for confidential clients.
 - **Fast reconnects**: reconnect delays can be capped (e.g. 50ms) so retries happen within a test.
-- **Go fixture** (skipped when Go is unavailable): a program built from this repository that serves `/app` with the daemon's own wire peer (`internal/appwire`) and checks each authorization with the daemon's authorization source (`spacesync.NewAuthorizationSource`), reporting what it observed.
+- **Go fixture** (skipped when Go is unavailable): a program built from this repository that serves `/app` with the daemon's own wire peer (`internal/appwire`) and checks each authorization with the daemon's authorization source (`jetstreamspaces.NewAuthorizationSource`), reporting what it observed.
 
 **Lifecycle and connection** ([Lifecycle](#lifecycle), [Connection](#connection)):
 
-- **C1** The upgrade carries `Authorization: Bearer <secret>`, offers `spacesync.app.v1` and has no `Origin` header.
+- **C1** The upgrade carries `Authorization: Bearer <secret>`, offers `jetstreamspaces.app.v1` and has no `Origin` header.
 - **C2** `start()` resolves only once a connection is established, and `connected` is then true.
 - **C3** A 401 (wrong secret) rejects `start()` with `HandshakeRejectedError` (`status` 401) after exactly one upgrade attempt; 400, 403 and 404 are not retried either.
 - **C4** While the daemon answers 409 or 503 (fewer than `maxStartAttempts` times), `start()` stays pending and keeps retrying; it resolves once an upgrade is accepted. After `maxStartAttempts` consecutive failed dials (e.g. 3, with the daemon refusing with 503), `start()` rejects with the last error and stops dialing.
@@ -284,7 +283,7 @@ An implementation is accepted when automated tests demonstrate every behavior be
 - **C6** Aborting `signal` before the first connection rejects `start()` with the signal's reason.
 - **C7** Disposal, `close()` and aborting `signal` each close the socket with code 1000, stop redialing, and resolve only after cancelled callbacks have returned; `close()` again resolves.
 - **C8** A recurring refusal on a redial after `start()` reaches `onError` and stops the controller: `connected` is false and no further upgrade is attempted.
-- **C9** When the daemon drops the connection, pending calls reject with `SpaceSyncError('Unavailable')`, the controller reconnects, and the new connection's request IDs restart at `"1"`. Nothing from the old connection is replayed (hints, proofs).
+- **C9** When the daemon drops the connection, pending calls reject with `JetstreamSpacesError('Unavailable')`, the controller reconnects, and the new connection's request IDs restart at `"1"`. Nothing from the old connection is replayed (hints, proofs).
 - **C10** A redial happens only after the callbacks the lost connection cancelled have returned.
 - **C11** A dial whose upgrade never completes is abandoned after the handshake timeout (`HandshakeTimeoutError` reported to `onReconnect`) and retried.
 - **C12** Liveness uses WebSocket ping frames, never JSON messages; a daemon that stops answering pings is replaced (`HeartbeatTimeoutError` reported to `onReconnect`).
@@ -331,17 +330,17 @@ An implementation is accepted when automated tests demonstrate every behavior be
 
 **Options** ([Options](#options)):
 
-- **C41** Accepted services include `http://127.0.0.1:3002`, `http://localhost`, `https://[::1]:443/`, `http://10.0.0.2`, `http://[fe80::1]`; rejected ones include public hosts and addresses, `127.1`, leading zeros, a path or `/../`, an empty port or query, a port outside 1-65535, credentials, an IPv6 zone, and an IPv4-mapped public address. The URL becomes `ws(s)://…/app`.
+- **C41** Accepted services include `http://127.0.0.1:3002`, `http://localhost`, `https://[::1]:443/`, `http://10.0.0.2`, `http://[fe80::1]` and, as in the Go client, DNS names and public addresses (`http://jetstream-spaces:3002`, `https://sync.example.com`, `http://8.8.8.8:3002`); rejected ones include `127.1`, leading zeros, a path or `/../`, an empty port or query, a port outside 1-65535, credentials, and an IPv6 zone. The URL becomes `ws(s)://…/app`.
 - **C42** The broker secret is used as given (not trimmed); whitespace, control and non-ASCII characters are rejected; `requestTimeoutMs` outside (0, 12000] is a `RangeError`; all of these reject `start()` before any connection; the secret never appears in errors or in the controller's enumerable state.
-- **C43** A `localhost` that resolves to a non-local address fails the dial; with no other address, `start()` rejects after `maxStartAttempts` dials.
+- **C43** The transport installs no `lookup`, as the Go client restricts no resolved address; a `lookup` given in the transport options is passed through.
 
 **Interop with the daemon's code** (Go fixture; skipped without Go):
 
 - **C44** Served by the daemon's wire peer, the client answers two catalogue pages (`limit: 1`, then the returned cursor) with one revision and no final cursor; two authorizations with `excludeGrantIds: ["old"]` whose proofs the daemon's authorization source accepts; a refusal (`SpaceNotManaged`) the daemon records as `spaceNotManaged`; and `MethodNotFound` for an unknown method. A hint sent by the client is received.
 
-## Part 2: `SpaceSyncStream`
+## Part 2: `JetstreamSpacesStream`
 
-`SpaceSyncStream` reads one space-sync daemon's private event stream and sealed archive (`network.bsky.jetstream.spaces.*`) for one space type at a time. `SpaceSyncIndexer` dispatches those events to typed handlers, and `SpaceSyncRunner` drives an indexer with durable cursor tracking. This part is meant to be complete enough to rebuild the client from scratch.
+`JetstreamSpacesStream` reads one jetstream-spaces daemon's private event stream and sealed archive (`network.bsky.jetstream.spaces.*`) for one space type at a time. `JetstreamSpacesIndexer` dispatches those events to typed handlers, and `JetstreamSpacesRunner` drives an indexer with durable cursor tracking. This part is meant to be complete enough to rebuild the client from scratch.
 
 Conventions:
 
@@ -354,10 +353,10 @@ Conventions:
 ### 1. Overview
 
 ```
-SpaceSyncStream ──live()──────► subscribeEvents (WebSocket)        ──► live events
+JetstreamSpacesStream ──live()──────► subscribeEvents (WebSocket)        ──► live events
                 ──snapshot()──► planSnapshot + getSegment/getBlock ──► archive events
                 ──replay()────► archive, then subscribeEvents      ──► both, no gap/dup
-                ──runner(indexer)──► SpaceSyncRunner ──► SpaceSyncIndexer handlers + CursorStore
+                ──runner(indexer)──► JetstreamSpacesRunner ──► JetstreamSpacesIndexer handlers + CursorStore
 ```
 
 Every read takes a **space type** (a lex-schema `Space`, or the lexicon namespace exporting it as `main`). Live subscriptions ask the daemon for that type (`spaceTypes`), but archive plans have no space filter and a bounded replay's live phase subscribes unfiltered, so the client also keeps the events of the requested type and drops the rest (section 4.4).
@@ -422,7 +421,7 @@ ws(s)://<service host>/xrpc/network.bsky.jetstream.spaces.subscribeEvents
 
 **Compression** (on by default; `compress: false` disables it). Before **each** dial, the client fetches the daemon's current dictionary with `xrpc()` (`network.bsky.jetstream.spaces.getZstdDictionary`, a `GET` without parameters), so a dictionary changed by a daemon upgrade is picked up on the next reconnect:
 
-- The response is a raw zstd structured dictionary (RFC 8878 §5), `application/octet-stream`, with `ETag: "zstd-dict-<id>"`, `X-Zstd-Dictionary-Id: <id>` and `Cache-Control: public, max-age=31536000, immutable`; it supports conditional GETs (`jetstream/internal/xrpcapi/getzstddictionary.go:44-62`). The client keeps the last dictionary it fetched (bytes, ID, ETag) on the `SpaceSyncStream` and sends `If-None-Match: <etag>` in the request `headers` on every attempt, retries included, so a retry picks up a new dictionary whenever the daemon has one; a `304`, which `xrpc()` reports as an `XrpcInvalidResponseError` whose `response.status` is 304 (`@atproto/lex-rpc` `response.ts:217-226`), reuses it.
+- The response is a raw zstd structured dictionary (RFC 8878 §5), `application/octet-stream`, with `ETag: "zstd-dict-<id>"`, `X-Zstd-Dictionary-Id: <id>` and `Cache-Control: public, max-age=31536000, immutable`; it supports conditional GETs (`jetstream/internal/xrpcapi/getzstddictionary.go:44-62`). The client keeps the last dictionary it fetched (bytes, ID, ETag) on the `JetstreamSpacesStream` and sends `If-None-Match: <etag>` in the request `headers` on every attempt, retries included, so a retry picks up a new dictionary whenever the daemon has one; a `304`, which `xrpc()` reports as an `XrpcInvalidResponseError` whose `response.status` is 304 (`@atproto/lex-rpc` `response.ts:217-226`), reuses it.
 - The dictionary ID is read from the dictionary itself: bytes 0-3 are the magic `0xEC30A437` (little-endian), bytes 4-7 the ID as a little-endian u32. Missing magic → `MalformedError`.
 - A transient failure (one whose `shouldRetry()` is true: a network failure, or a retryable status: 408, 425, 429, 500, 502, 503, 504, 522, 524) is retried in place with the stream's `retry` policy (§5.3 defaults; `onRetry` gets `target: { kind: 'dictionary' }`), honoring `Retry-After`. It has to be: the fetch runs inside the URL function `@atproto/ws-client` awaits before each dial, and an error thrown there ends the stream instead of going through `shouldReconnect` (`ws-client` `websocket.ts:182`). A permanent failure, or exhausting `maxAttempts`, fails the read with `DictionaryFetchError { status? }`.
 - A compressed read runs the WebSocket in binary mode, an uncompressed one (`compress: false`) in text mode: `@atproto/ws-client` fails a connection on a frame of the other kind (`DataModeError`).
@@ -442,19 +441,19 @@ The server pings every 30s (`handler.go:32`), answers client pings, and closes t
 | `$type` fragment | Fields                                                                    | Notes                                                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `#commit`        | `seq, did, space?, time, rev, operation, collection, rkey, record?, cid?` | `record` (atproto JSON, `encoder.go:152-160`) and `cid` are present unless `operation` is `delete`. `space` is absent for public records, which the daemon does not produce. |
-| `#sync`          | `seq, did, space?, time, sync: {did, rev, seq, time}`                     | the daemon writes `seq: 0` and an RFC 3339 `time` into the payload (`spacesync/repo.go:256-261`)                                                                             |
+| `#sync`          | `seq, did, space?, time, sync: {did, rev, seq, time}`                     | the daemon writes `seq: 0` and an RFC 3339 `time` into the payload (`jetstreamspaces/repo.go:258-263`)                                                                       |
 | `#scope`         | `seq, time, space, operation, did?, cause?, lastKnownRev?`                | `operation` is `repoRemoved` (has `did`) or `spaceDeleted` (no `did`)                                                                                                        |
-| `#account`       | `seq, did, time, account: {did, active, status?, seq?, time?}`            | unscoped; recovery-generated accounts omit `seq` and `time` (`spacesync/account_recovery.go:228-242`)                                                                        |
-| `#identity`      | —                                                                         | the lexicon allows it; the daemon emits none (no `KindIdentity` producer in `spacesync/`). The client skips it.                                                              |
+| `#account`       | `seq, did, time, account: {did, active, status?, seq?, time?}`            | unscoped; recovery-generated accounts omit `seq` and `time` (`jetstreamspaces/account_recovery.go:223-237`)                                                                  |
+| `#identity`      | —                                                                         | the lexicon allows it; the daemon emits none (no `KindIdentity` producer in `jetstreamspaces/`). The client skips it.                                                        |
 | `#info`          | `name, message?`                                                          | see above                                                                                                                                                                    |
 
 Known causes are listed below. Others MUST be accepted.
 
-| Scope operation | Cause                         | Producer                                     |
-| --------------- | ----------------------------- | -------------------------------------------- |
-| `repoRemoved`   | `catalogueWithdrawn`          | `spacesync/scheduled_work.go:212`            |
-| `repoRemoved`   | `authorityInventoryWithdrawn` | `spacesync/receiver.go:653`, `worker.go:687` |
-| `spaceDeleted`  | `authenticatedAuthority`      | `spacesync/receiver.go:438`                  |
+| Scope operation | Cause                         | Producer                                           |
+| --------------- | ----------------------------- | -------------------------------------------------- |
+| `repoRemoved`   | `catalogueWithdrawn`          | `jetstreamspaces/scheduled_work.go:196`            |
+| `repoRemoved`   | `authorityInventoryWithdrawn` | `jetstreamspaces/receiver.go:651`, `worker.go:676` |
+| `spaceDeleted`  | `authenticatedAuthority`      | `jetstreamspaces/receiver.go:439`                  |
 
 **Server-side filtering**, which the client relies on (`filterv2.go:108-140,168-255`):
 
@@ -774,12 +773,12 @@ Archive rows are pre-filtered by the same rule during decoding (section 5.6), so
 
 #### 4.5 Filters: server versus client
 
-| Filter        | Sent to the server                                            | Applied by the client                      | Validation (errors)                                                                                                                                                                                                                                                                                                     |
-| ------------- | ------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| space type    | live: yes (`spaceTypes`). planSnapshot, bounded live: no      | always (4.4)                               | —                                                                                                                                                                                                                                                                                                                       |
-| `collections` | live: yes. planSnapshot: yes. bounded replay's live phase: no | archive rows: yes. bounded live phase: yes | each entry must name a collection the space type declares; a namespace wildcard `ns.*` is rejected, since it names no record type → `TypeError('space-sync: <nsid> is not a collection of <space>')`, thrown synchronously by `live()`/`snapshot()`/`replay()`. Duplicates are collapsed. More than 100 → `RangeError`. |
-| `kinds`       | live: yes. planSnapshot: yes. bounded live phase: no          | archive and bounded live phase: yes        | more than 5 → `RangeError`. With `collections` non-empty and `kinds` non-empty but lacking `'commit'` → `TypeError('collections filter can never apply: kinds excludes 'commit' ...')`. Values outside `Kind` are a type error.                                                                                         |
-| `dids`        | same as `kinds`                                               | same as `kinds`                            | more than 10 000 → `RangeError`                                                                                                                                                                                                                                                                                         |
+| Filter        | Sent to the server                                            | Applied by the client                      | Validation (errors)                                                                                                                                                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| space type    | live: yes (`spaceTypes`). planSnapshot, bounded live: no      | always (4.4)                               | —                                                                                                                                                                                                                                                                                                                             |
+| `collections` | live: yes. planSnapshot: yes. bounded replay's live phase: no | archive rows: yes. bounded live phase: yes | each entry must name a collection the space type declares; a namespace wildcard `ns.*` is rejected, since it names no record type → `TypeError('jetstream-spaces: <nsid> is not a collection of <space>')`, thrown synchronously by `live()`/`snapshot()`/`replay()`. Duplicates are collapsed. More than 100 → `RangeError`. |
+| `kinds`       | live: yes. planSnapshot: yes. bounded live phase: no          | archive and bounded live phase: yes        | more than 5 → `RangeError`. With `collections` non-empty and `kinds` non-empty but lacking `'commit'` → `TypeError('collections filter can never apply: kinds excludes 'commit' ...')`. Values outside `Kind` are a type error.                                                                                               |
+| `dids`        | same as `kinds`                                               | same as `kinds`                            | more than 10 000 → `RangeError`                                                                                                                                                                                                                                                                                               |
 
 The limit and conflict checks run at the first pull of the live source, and again before each `planSnapshot`. The rules mirror the server's 400s, so a bad filter fails locally instead of being misread as `CursorTooOld` inside a replay. The client caps `kinds` at 5, as the server does, although the client's `Kind` has only 4 values.
 
@@ -851,7 +850,7 @@ loop:
   yield page
   prev = cursor; cursor = page.plannedThroughSeq
   if cursor >= pinned: return                                       // incl. empty archive (0 >= 0)
-  if cursor <= prev: throw Error('space-sync: planSnapshot made no progress: ...')
+  if cursor <= prev: throw Error('jetstream-spaces: planSnapshot made no progress: ...')
 ```
 
 A first page whose tip is below `afterSeq` is legitimate: the cursor was saved from the live tail. It plans nothing.
@@ -972,12 +971,12 @@ A block's own escape determines its format. The client does not cross-check it a
 - Kept payloads are copied out of the decompressed buffer.
 - The decoder also returns `lastSeq`: the maximum seq of rows inside the read's seq window, kept or not (0 if none). Without a selector, it covers all rows.
 
-Row fields as stored (`jetstream/segment/event.go`; producers in `spacesync/`):
+Row fields as stored (`jetstream/segment/event.go`; producers in `jetstreamspaces/`):
 
 - Commits carry `space, did, collection, rkey, rev`, plus the payload (the DAG-CBOR record) unless the row is a delete. A delete has no payload.
-- Sync carries `space, did, rev` and a CBOR payload `{did, rev, seq: 0, time}` (`spacesync/repo.go:256-261`).
-- AccountStatus carries `did` and a CBOR payload `{did, active, status?, seq?, time?}`, with `space = ""` (`spacesync/account.go:423`, `account_recovery.go:228-242`).
-- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `spacesync/manager.go:1008-1040`, `receiver.go:437-443`).
+- Sync carries `space, did, rev` and a CBOR payload `{did, rev, seq: 0, time}` (`jetstreamspaces/repo.go:258-263`).
+- AccountStatus carries `did` and a CBOR payload `{did, active, status?, seq?, time?}`, with `space = ""` (`jetstreamspaces/account.go:431`, `account_recovery.go:223-237`).
+- Scope carries `space`, `did` (empty for `spaceDeleted`) and a canonical DAG-CBOR payload `{cause?, operation, lastKnownRev?}` (`jetstream/segment/scope.go:31-58`; producers `jetstreamspaces/manager.go:1001-1033`, `receiver.go:438-444`).
 
 #### 5.5 Row to event
 
@@ -1025,7 +1024,7 @@ loop:
     onError?.(err)
     resume = max(lastEmitted, resume)
     if ++replans > maxReplans:
-      throw Error('space-sync: archive re-plan made no progress (resume=… prev=… cycles=…)', { cause: err })
+      throw Error('jetstream-spaces: archive re-plan made no progress (resume=… prev=… cycles=…)', { cause: err })
 ```
 
 The termination bound is the counter alone, because a failure before the first batch keeps `resume` where it was. Snapshot batches are mapped through the space filter (4.4) and shaped (8.3). `snapshot()` reads only sealed data. The unsealed tail is reachable only through the live stream, via `replay()`.
@@ -1066,7 +1065,7 @@ loop:
     prev = resume
     resume = max(lastDelivered ?? cutover, cutover)
     if ++replans > maxReplans || resume <= prev:
-      throw Error('space-sync: replay re-plan made no progress (...)', { cause: err })
+      throw Error('jetstream-spaces: replay re-plan made no progress (...)', { cause: err })
     // loop: re-read the archive from resume, then reconnect
 ```
 
@@ -1101,7 +1100,7 @@ class MemoryCursorStore implements CursorStore   // in memory; load() → last s
 
 The stored value is the seq of the last event whose handling, and all handling before it, completed. Reads only `load()`. Saving is the runner's job (section 10). Live reads use the loaded value as an inclusive wire cursor plus a dedup floor. Archive reads use it as the exclusive `afterSeq`.
 
-`ArchiveChangedError extends Error { name: 'ArchiveChangedError'; expectedSeq: number; receivedSeq: number }`, with message `space-sync: the archive changed (expected seq >= <expected>, got <received>)`. It is fatal: the iterator or the run rejects. It is raised when:
+`ArchiveChangedError extends Error { name: 'ArchiveChangedError'; expectedSeq: number; receivedSeq: number }`, with message `jetstream-spaces: the archive changed (expected seq >= <expected>, got <received>)`. It is fatal: the iterator or the run rejects. It is raised when:
 
 1. a live event (in `live()`, or in the live phase of `replay()`) has `seq < requested`, where `requested` is the cursor sent on the connection that delivered it; or
 2. during one archive read, including its re-plans and CursorTooOld re-reads, a plan page reports a (capped) sealed tip below the tip pinned earlier in that read.
@@ -1161,10 +1160,10 @@ At run time each checks: `ev.kind === 'commit'`, the operation matches, and, if 
 
 At the type level, `NarrowedEvent<E, O, T>` keeps the commit arms whose operation can be `O` and whose collection can overlap `T`. It narrows `collection` to the more specific of the arm's type and `T`, and narrows a `$type`'d lex-map record with lex-schema's `TypedRecord<T, R>` (as `$isTypeOf` does). With no lexicon, only the operation narrows.
 
-### 9. `SpaceSyncIndexer`
+### 9. `JetstreamSpacesIndexer`
 
 ```ts
-new SpaceSyncIndexer<S>(space: SpaceSchema<S>, options?: { concurrency?: number /* 16 */ })
+new JetstreamSpacesIndexer<S>(space: SpaceSchema<S>, options?: { concurrency?: number /* 16 */ })
   .commit(collection, { put, del })                  // collection: record schema of S
   .space({ deleted, authorRemoved, authorReset })
   .account(handler)
@@ -1174,15 +1173,15 @@ new SpaceSyncIndexer<S>(space: SpaceSchema<S>, options?: { concurrency?: number 
 
 `.commit()`:
 
-- The collection's NSID must be one `S` declares. The parameter type is `SpaceCollectionSchema<S, R>` (`@atproto/lex-space`). At run time an undeclared collection throws `TypeError('space-sync: <nsid> is not a collection of <space>')`.
-- **Both** `put` and `del` must be functions, else `TypeError('space-sync: .commit(<nsid>) requires a <put|del> handler')`.
+- The collection's NSID must be one `S` declares. The parameter type is `SpaceCollectionSchema<S, R>` (`@atproto/lex-space`). At run time an undeclared collection throws `TypeError('jetstream-spaces: <nsid> is not a collection of <space>')`.
+- **Both** `put` and `del` must be functions, else `TypeError('jetstream-spaces: .commit(<nsid>) requires a <put|del> handler')`.
 - Registering a collection again replaces the earlier registration.
 
-`.space(handlers)`: each of `deleted`, `authorRemoved` and `authorReset` must be a function, else `TypeError('space-sync: .space() requires a <name> handler')`. Handlers are copied at registration.
+`.space(handlers)`: each of `deleted`, `authorRemoved` and `authorReset` must be a function, else `TypeError('jetstream-spaces: .space() requires a <name> handler')`. Handlers are copied at registration.
 
 `.account(handler)` replaces any earlier account handler.
 
-`assertComplete()` throws `TypeError('space-sync: the indexer for <space> needs .space() handlers')` or `'... needs an .account() handler'`. `SpaceSyncRunner`'s constructor (and so `stream.runner()`) and `run()` call it.
+`assertComplete()` throws `TypeError('jetstream-spaces: the indexer for <space> needs .space() handlers')` or `'... needs an .account() handler'`. `JetstreamSpacesRunner`'s constructor (and so `stream.runner()`) and `run()` call it.
 
 Getters:
 
@@ -1255,11 +1254,11 @@ Properties:
 - The first handler error stops dispatch. In-flight handlers settle, and events that were queued behind it settle without being acked. The run then rejects with that error.
 - An abort stops dispatch at the next event. The run resolves once in-flight handlers settle.
 
-### 10. `SpaceSyncRunner` and cursor tracking
+### 10. `JetstreamSpacesRunner` and cursor tracking
 
 #### 10.1 Runner
 
-`stream.runner(indexer)` returns `new SpaceSyncRunner(stream, indexer)`. The constructor calls `indexer.assertComplete()`.
+`stream.runner(indexer)` returns `new JetstreamSpacesRunner(stream, indexer)`. The constructor calls `indexer.assertComplete()`.
 
 | Mode                | Source                                                                                        | Options                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -1313,24 +1312,24 @@ When the cursor loads and saves:
 **Exports** (re-exported from the package index):
 
 ```ts
-class SpaceSyncStream {
-  constructor(service: string | SpaceSyncStream.Options) // TypeError unless http(s) URL
+class JetstreamSpacesStream {
+  constructor(service: string | JetstreamSpacesStream.Options) // TypeError unless http(s) URL
   readonly service: string
   live<S, const C extends readonly CollectionFilter<S>[] = readonly []>(
     space: SpaceSchema<S>,
-    options?: SpaceSyncStream.LiveOptions<C>
+    options?: JetstreamSpacesStream.LiveOptions<C>
   ): AsyncGenerator<SpaceEvent<S, C>>
   snapshot<S, C>(
     space: SpaceSchema<S>,
-    options?: SpaceSyncStream.SnapshotOptions<C>
+    options?: JetstreamSpacesStream.SnapshotOptions<C>
   ): AsyncGenerator<SpaceEvent<S, C>>
   replay<S, C>(
     space: SpaceSchema<S>,
-    options?: SpaceSyncStream.ReplayOptions<C>
+    options?: JetstreamSpacesStream.ReplayOptions<C>
   ): AsyncGenerator<SpaceEvent<S, C>>
-  runner<S>(indexer: SpaceSyncIndexer<S>): SpaceSyncRunner<S>
+  runner<S>(indexer: JetstreamSpacesIndexer<S>): JetstreamSpacesRunner<S>
 }
-export declare namespace SpaceSyncStream {
+export declare namespace JetstreamSpacesStream {
   export type Options = {
     service: string // the daemon's private root, e.g. http://127.0.0.1:3002
     fetch?: typeof fetch // archive requests; default global fetch
@@ -1368,7 +1367,7 @@ export declare namespace SpaceSyncStream {
 
 Other exports:
 
-- **Indexer and runner**: `SpaceSyncIndexer` (§9) with types `SpaceSyncIndexerOptions`, `HandlerContext`, `CommitHandlers<S, R, V>` (`put` and `del` required), `SpaceHandlers<S>`, `PutEvent<S, R, V>`, `DelEvent<S, R>`, `SpaceDeletedEvent<S>`, `AuthorRemovedEvent<S>`, `AuthorResetEvent<S>` and `AccountUpdate` (the account handler's event, distinct from the stream's `AccountEvent`). `SpaceSyncRunner<S>` (§10) with `RunnerLiveOptions`, `RunnerSnapshotOptions` and `RunnerReplayOptions`.
+- **Indexer and runner**: `JetstreamSpacesIndexer` (§9) with types `JetstreamSpacesIndexerOptions`, `HandlerContext`, `CommitHandlers<S, R, V>` (`put` and `del` required), `SpaceHandlers<S>`, `PutEvent<S, R, V>`, `DelEvent<S, R>`, `SpaceDeletedEvent<S>`, `AuthorRemovedEvent<S>`, `AuthorResetEvent<S>` and `AccountUpdate` (the account handler's event, distinct from the stream's `AccountEvent`). `JetstreamSpacesRunner<S>` (§10) with `RunnerLiveOptions`, `RunnerSnapshotOptions` and `RunnerReplayOptions`.
 - **Cursors and helpers**: `CursorStore`, `MemoryCursorStore`; `isCreate`, `isUpdate`, `isDelete`, `isPut`, `EventLexicon`, `NarrowedEvent`.
 - **Transport**: `websocketLiveTransport(options?)`, `liveShouldReconnect(error)`, `LiveTransport`, and `WebsocketLiveTransportOptions` (ws-client `WebSocketOptions<'binary'>` minus `signal`/`dataMode`/`idleTimeoutMs`, plus `idleTimeoutMs?: number | false`; the transport sets each read's data mode, section 4.6).
 - **Errors** (§12), including `DictionaryFetchError`.
@@ -1380,7 +1379,7 @@ Not offered: wire records in what reads yield (every record is converted to atpr
 
 | Error                                           | Shape                                                                                 | Thrown or reported when                                                                                                                                                                                                                                                                               | Fatal?                                     |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `TypeError`                                     | —                                                                                     | `new SpaceSyncStream` with an unparsable or non-http(s) service; an undeclared collection or wildcard filter (synchronously at the call); `collections` with `kinds` lacking `commit` (first pull); indexer registration and completeness (§9.1)                                                      | yes                                        |
+| `TypeError`                                     | —                                                                                     | `new JetstreamSpacesStream` with an unparsable or non-http(s) service; an undeclared collection or wildcard filter (synchronously at the call); `collections` with `kinds` lacking `commit` (first pull); indexer registration and completeness (§9.1)                                                | yes                                        |
 | `RangeError`                                    | —                                                                                     | filter limits; cursor outside `[0, 1e15)`; invalid `afterSeq`/`beforeSeq`; `snapshotBufferBytes <= 0`; `blockConcurrency` not a positive integer; `idleTimeoutMs <= 0`                                                                                                                                | yes                                        |
 | `MalformedError`                                | `extends Error`, name `MalformedError`                                                | live: an undecodable frame → `onError`, the frame is skipped. Archive: undecodable segment, block, zstd frame or row, or an unknown plan entry mode → thrown. A fetched dictionary that is not a zstd structured dictionary → thrown. Records: the `cause` of a `RecordValidationError` (section 8.3) | live frames no; archive and dictionary yes |
 | `XrpcSubscriptionError`                         | `extends LexError` (`error` code, `message`)                                          | an error frame (`ConsumerTooSlow`, `InternalError`) → `onError`; the connection is redialed                                                                                                                                                                                                           | no                                         |
@@ -1388,7 +1387,7 @@ Not offered: wire records in what reads yield (every record is converted to atpr
 | `RecordValidationError`                         | `{ did, collection, rkey, seq, cause }`                                               | a put skipped because its record is not valid atproto data or not a `$type`'d object (§8.3) → `onError`. A record failing its schema is not an error here: it is yielded as an `InvalidPutCommit`                                                                                                     | no                                         |
 | `DownloadError`                                 | `{ entry?: PlanEntry, status?: number, cause? }`                                      | a segment or block download failed after retries → `onError`, then a re-plan                                                                                                                                                                                                                          | no, until `maxReplans` is exceeded         |
 | `DictionaryFetchError`                          | `{ status?: number, cause? }`                                                         | the dictionary fetch before a dial failed permanently, or kept failing past the `retry` policy's `maxAttempts` (§2.2, Compression)                                                                                                                                                                    | yes                                        |
-| `Error` (plain)                                 | message prefix `space-sync:`                                                          | planSnapshot made no progress; archive or replay re-plan budget exhausted (`cause` = the last error)                                                                                                                                                                                                  | yes                                        |
+| `Error` (plain)                                 | message prefix `jetstream-spaces:`                                                    | planSnapshot made no progress; archive or replay re-plan budget exhausted (`cause` = the last error)                                                                                                                                                                                                  | yes                                        |
 | `HandshakeRejectedError` (`@atproto/ws-client`) | `{ status, headers }`                                                                 | live upgrade refused with 4xx (in `replay()`, 400 is CursorTooOld first, §6.3)                                                                                                                                                                                                                        | yes                                        |
 | `XrpcFailure` (`@atproto/lex-client`)           | `XrpcResponseError` (`status`, `error`), `XrpcFetchError`, `XrpcInvalidResponseError` | planSnapshot failure (thrown); the `cause` of a `DownloadError` or a `DictionaryFetchError`                                                                                                                                                                                                           | planSnapshot: yes                          |
 
