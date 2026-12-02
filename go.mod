@@ -13,7 +13,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/hyphacoop/go-dasl v0.8.0
 	github.com/ipfs/go-cid v0.6.2
-	github.com/jcalabro/atmos v0.8.0
+	github.com/jcalabro/atmos v0.9.1
 	github.com/jcalabro/gloom v0.1.0
 	github.com/jcalabro/gt v0.0.14
 	github.com/klauspost/compress v1.20.5

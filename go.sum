@@ -95,6 +95,8 @@ github.com/ipfs/go-ipld-format v0.6.0 h1:VEJlA2kQ3LqFSIm5Vu6eIlSxD/Ze90xtc4Meten
 github.com/ipfs/go-ipld-format v0.6.0/go.mod h1:g4QVMTn3marU3qXchwjpKPKgJv+zF+OlaKMyhJ4LHPg=
 github.com/jcalabro/atmos v0.8.0 h1:r1VGcG6aXa6e65oHsYBdrw4Dh/EAgxglnYQujg6VpGI=
 github.com/jcalabro/atmos v0.8.0/go.mod h1:eB5yDecPpv2aPVtMZsNPSGdjcKD944t0hQ1S+9Ay77U=
+github.com/jcalabro/atmos v0.9.1 h1:Wo5pOH6aGjv3O5/Ptg5Slclj68FBrQjIAWG89ELwS8k=
+github.com/jcalabro/atmos v0.9.1/go.mod h1:CpNJyEBPTxWYhYH2ytb6G+50QdXtc/FLTAX1eRrUB5s=
 github.com/jcalabro/gloom v0.1.0 h1:Z8VTAMrdRNXr11tt9c5pIpDDJxAHg3QIBrHFt5x2I2M=
 github.com/jcalabro/gloom v0.1.0/go.mod h1:6uAawINljQYLN3a2YsekJ8LDYT/SobmJyfeKrSjHVx0=
 github.com/jcalabro/gt v0.0.14 h1:m5Go+0xX+Atb3PbS1rLuNrFWiO0w1bdZlAoxbBITzXc=
