@@ -1,0 +1,8 @@
+/node_modules/
+/dist/
+*.tsbuildinfo
+# Lexicon documents symlinked by `lex install` from the repository's canonical
+# lexicons (see "resolvers" in lexicons.json), and the schemas `lex build`
+# generates from them before each build (prebuild).
+/lexicons/
+/src/lexicons/

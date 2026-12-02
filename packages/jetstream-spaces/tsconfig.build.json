@@ -1,0 +1,15 @@
+{
+  // The library: Node.js only (Node built-ins are imported where needed).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "ESNext.Disposable"],
+    "types": ["node"],
+    "rootDir": "./src",
+    "outDir": "./dist",
+    // In dist, so cleaning dist forces a rebuild.
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo",
+  },
+  "include": ["./src"],
+  "exclude": ["./src/lexicons"],
+  "references": [{ "path": "./tsconfig.lexicons.json" }],
+}
