@@ -12,6 +12,8 @@ github.com/bluesky-social/gttp v0.1.2 h1:eXxtRXSu6TyqzEqZVLrYr+QYQ7097KzE32BE0Wn
 github.com/bluesky-social/gttp v0.1.2/go.mod h1:P2qG8rJ2W5ZX9ZpXeTfIMelED5EJs4TlNnWqLkQIrEY=
 github.com/bluesky-social/indigo v0.0.0-20261130212241-c6fa5eee6ba5 h1:/mc43r3uB7mQ01nedeabHtUxkPwifTBDyyr06x1Vf80=
 github.com/bluesky-social/indigo v0.0.0-20261130212241-c6fa5eee6ba5/go.mod h1:yKebJQm6wJf7Vz/Ov/7AowAmd9ceNnG2Q6OK3C4Z/hk=
+github.com/bluesky-social/indigo v0.0.0-20261210085629-ef4180c2d8e1 h1:Ros3cPZZzcEoU/icRe1lLyR0hvXOH09mIyEaAlZBVDE=
+github.com/bluesky-social/indigo v0.0.0-20261210085629-ef4180c2d8e1/go.mod h1:5RL8JbRyf2cAuEks1w5a8cowomNRPH4O0KE0VUArCGM=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
